@@ -21,6 +21,11 @@
 // todavía se guarda. (Soltar los candados desde el planificador, como hacía
 // el prototipo, confundía a TSan: el unlock lo hacía "otro hilo".)
 //
+// main es la única fibra anclada: corre siempre en el trabajador 0, el hilo
+// original del proceso (scar_listo la deja en su lugar, `anclada`, y nadie más
+// la toma). Las librerías que exigen el hilo que las inició (SDL, OpenGL)
+// siguen andando desde main sin SCAR_TAREAS=hilos.
+//
 // Lo que el runtime guarda "por hilo" (__scar_ctx, el registro de dueñas
 // vivas, el estado de rand()) es por tarea: el
 // planificador lo guarda en la fibra al salir y lo repone al entrar
@@ -161,6 +166,8 @@ typedef struct ScarFibra {
     void *arg;
     void *resultado;
     void *tarea;                // el TaskContext (NULL para main)
+    int anclada;                // main: solo corre en el trabajador 0 (scar_listo)
+    int fuera_del_cero;         // se está mudando del trabajador 0 (scar_mudar_fuera_del_cero)
     struct ScarFibra *sig;      // en una cola de listas
     atomic_int guardando;       // está dejando su hilo: no ponerla en cola todavía
     // la espera en una ScarCond (una a la vez)
@@ -198,6 +205,14 @@ typedef struct ScarTrab {
     ScarFibra *cab, *cola;
     atomic_int n;
     _Atomic(ScarFibra *) siguiente;
+    // solo en el trabajador 0: main, lista para correr (ver scar_listo). Nadie
+    // más la toma: no se roba ni va a una cola
+    _Atomic(ScarFibra *) anclada;
+    // main está en `anclada` porque cedió el turno ella misma (scar_ceder): la
+    // próxima vez que el trabajador 0 busca trabajo, primero le toca a otra
+    // fibra si hay. Si no, un bucle de main que espera cediendo (el de
+    // scar_tarea_recoger) volvía a correr siempre y la hija no corría nunca.
+    atomic_int anclada_cedio;
     _Atomic long long siguiente_desde;   // ns: desde cuándo espera la de "siguiente"
     int racha_siguiente;                 // despertadas seguidas por "siguiente" (justicia)
     atomic_int bloqueado;                // su tarea está en una llamada que bloquea (scar_bloqueo_entrar)
@@ -286,6 +301,8 @@ void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 
 // ---- colas ----
 static void scar_trab_crear_si_hace_falta(void);
+static void scar_trab_crear(int forzar);
+static void scar_ceder_al_plan(void (*despues)(void *), void *arg);
 
 // Hay trabajo nuevo en una cola: si un trabajador duerme, se lo despierta; si
 // no y quien lo puso está ocupado corriendo una fibra (o no es un trabajador),
@@ -324,7 +341,41 @@ static void scar_despertar_un_trabajador(void) {
 // si hace falta se crea otro hilo para que las demás tareas sigan. Al volver,
 // el hilo sigue con su tarea (si por un rato corren más hilos que núcleos, el
 // que sobra se duerme en cuanto se queda sin trabajo).
-static void scar_bloqueo_entrar_real(void) {
+// Una tarea que va a bloquear su hilo y corre en el trabajador 0 se muda antes
+// a otro: el 0 es el único donde corre main, y si se quedaba ahí, main esperaba
+// a que la llamada volviera (una extern fn que duerme, un connect, un fread de
+// un tubo: la ventana del ajedrez se trababa mientras el motor externo pensaba).
+// Pasa a la cola global marcada `fuera_del_cero`, que el 0 no toma, y se
+// despierta a otro trabajador (se crea uno si no hay). Después sigue allá: una
+// tarea que llama seguido no se muda cada vez. Solo donde la tarea no tiene
+// nada atado a su hilo: sin candados de C tomados (el worker de FFI usa
+// SCAR_BLOQUEANDO_FIJO) y antes de armar el guardia de una extern fn, que es por
+// hilo (por eso el envoltorio la llama primero).
+static void scar_a_otro_trabajador(void *p) {
+    ScarFibra *f = p;
+    f->sig = NULL;
+    scar_giro_tomar(&scar_global_mu);
+    if (scar_global_cola) scar_global_cola->sig = f; else scar_global_cab = f;
+    scar_global_cola = f;
+    atomic_fetch_add_explicit(&scar_global_n, 1, memory_order_relaxed);
+    scar_giro_soltar(&scar_global_mu);
+    scar_barrera();
+    // el 0 está acá, despierto: el dormido que se despierta es otro
+    if (atomic_load(&scar_n_dormidos) > 0) scar_despertar_dormido();
+}
+static void scar_mudar_fuera_del_cero_real(void) {
+    ScarTrab *t = scar_yo;
+    if (!t || t->id != 0 || !t->actual || t->actual->anclada) return;
+    if (atomic_load(&scar_trab_creados) < 2) scar_trab_crear(1);
+    if (atomic_load(&scar_trab_creados) < 2) return;   // no hay otro hilo: se queda
+    ScarFibra *f = t->actual;
+    f->fuera_del_cero = 1;
+    scar_ceder_al_plan(scar_a_otro_trabajador, f);
+    f->fuera_del_cero = 0;   // ya corre en otro trabajador
+}
+
+static void scar_bloqueo_entrar_real(int puede_mudarse) {
+    if (puede_mudarse) scar_mudar_fuera_del_cero_real();
     ScarTrab *t = scar_yo;
     if (!t || !t->actual) return;
     atomic_fetch_add(&scar_trab_bloqueados, 1);
@@ -353,16 +404,23 @@ static void scar_bloqueo_salir_real(void) {
     atomic_fetch_sub(&scar_trab_bloqueados, 1);
 }
 #undef SCAR_BLOQUEANDO
+#undef SCAR_BLOQUEANDO_FIJO
 #undef scar_bloqueo_entrar
 #undef scar_bloqueo_salir
-#define scar_bloqueo_entrar() do { if (scar_livianas) scar_bloqueo_entrar_real(); } while (0)
+#undef scar_mudar_fuera_del_cero
+// scar_bloqueo_entrar no muda la tarea: la usa el envoltorio de una extern fn,
+// que ya la mudó antes de armar su guardia (scar_mudar_fuera_del_cero)
+#define scar_bloqueo_entrar() do { if (scar_livianas) scar_bloqueo_entrar_real(0); } while (0)
 #define scar_bloqueo_salir() do { if (scar_livianas) scar_bloqueo_salir_real(); } while (0)
-#define SCAR_BLOQUEANDO(expr) __extension__ ({ scar_bloqueo_entrar(); __typeof__(expr) __scar_r = (expr); scar_bloqueo_salir(); __scar_r; })
+#define scar_mudar_fuera_del_cero() do { if (scar_livianas) scar_mudar_fuera_del_cero_real(); } while (0)
+#define SCAR_BLOQUEANDO(expr) __extension__ ({ if (scar_livianas) scar_bloqueo_entrar_real(1); __typeof__(expr) __scar_r = (expr); scar_bloqueo_salir(); __scar_r; })
+#define SCAR_BLOQUEANDO_FIJO(expr) __extension__ ({ scar_bloqueo_entrar(); __typeof__(expr) __scar_r = (expr); scar_bloqueo_salir(); __scar_r; })
 
 // Pone una fibra lista para correr. Desde una fibra, con como_siguiente: en
 // "siguiente" de su trabajador (la que estaba ahí pasa a la cola, donde otros
 // la pueden robar). Desde el planificador: en la cola del trabajador. Desde
 // afuera de los trabajadores: en la cola global.
+static void scar_listo_anclada(ScarFibra *f, int cedio);
 static void scar_listo(ScarFibra *f, int como_siguiente) {
     // la fibra puede estar todavía guardando su contexto en otro hilo (unos
     // cientos de ns): esperar a que termine
@@ -372,6 +430,10 @@ static void scar_listo(ScarFibra *f, int como_siguiente) {
 #elif defined(__aarch64__)
         __asm__ __volatile__("yield");
 #endif
+    }
+    if (f->anclada) {
+        scar_listo_anclada(f, 0);
+        return;
     }
     ScarTrab *t = scar_yo;
     if (t) {
@@ -406,6 +468,23 @@ static void scar_listo(ScarFibra *f, int como_siguiente) {
     scar_despertar_un_trabajador();
 }
 
+// main vuelve siempre al trabajador 0, el hilo del proceso que la arrancó: una
+// librería que exige ser llamada desde el hilo que la inició (SDL y su ventana,
+// OpenGL) seguía andando solo mientras ningún otro trabajador se la robara (bug 1
+// de ajedrez-scar: con GPU, la ventana dejaba de dibujarse). `cedio`: main dejó
+// el turno ella misma (ver anclada_cedio).
+static void scar_listo_anclada(ScarFibra *f, int cedio) {
+    ScarTrab *cero = &scar_trab[0];
+    atomic_store_explicit(&cero->anclada_cedio, cedio, memory_order_relaxed);
+    atomic_store_explicit(&cero->anclada, f, memory_order_release);
+    scar_barrera();
+    if (atomic_load(&cero->durmiendo)) {
+        pthread_mutex_lock(&cero->dormir_mu);
+        pthread_cond_signal(&cero->dormir_cv);
+        pthread_mutex_unlock(&cero->dormir_mu);
+    }
+}
+
 static ScarFibra *scar_cola_sacar(ScarTrab *t) {
     if (atomic_load_explicit(&t->n, memory_order_relaxed) == 0) return NULL;
     scar_giro_tomar(&t->mu);
@@ -423,6 +502,21 @@ static ScarFibra *scar_global_sacar(void) {
     if (atomic_load_explicit(&scar_global_n, memory_order_relaxed) == 0) return NULL;
     scar_giro_tomar(&scar_global_mu);
     ScarFibra *f = scar_global_cab;
+    if (f && f->fuera_del_cero && scar_yo && scar_yo->id == 0) {
+        // se está mudando del 0 (scar_mudar_fuera_del_cero): la toma otro. El 0
+        // toma la primera de la cola que no se esté mudando (puede haber varias
+        // mudándose seguidas), si hay
+        ScarFibra *ant = f, *g = f->sig;
+        while (g && g->fuera_del_cero) { ant = g; g = g->sig; }
+        if (g) {
+            ant->sig = g->sig;
+            if (scar_global_cola == g) scar_global_cola = ant;
+            g->sig = NULL;
+            atomic_fetch_sub_explicit(&scar_global_n, 1, memory_order_relaxed);
+        }
+        scar_giro_soltar(&scar_global_mu);
+        return g;
+    }
     if (f) {
         scar_global_cab = f->sig;
         if (!scar_global_cab) scar_global_cola = NULL;
@@ -654,12 +748,29 @@ static void scar_ceder_al_plan(void (*despues)(void *), void *arg) {
 }
 
 static void scar_reponer(void *f) { scar_listo((ScarFibra *)f, 0); }
+static void scar_reponer_anclada(void *f) { scar_listo_anclada((ScarFibra *)f, 1); }
 
 // ceder el turno: la fibra vuelve a la cola recién cuando ya está guardada
 static void scar_ceder(void) {
     ScarFibra *f = scar_fibra_actual();
-    if (f) scar_ceder_al_plan(scar_reponer, f);
+    if (f) scar_ceder_al_plan(f->anclada ? scar_reponer_anclada : scar_reponer, f);
     else sched_yield();
+}
+
+// ¿esta fibra le está ocupando el trabajador 0 a main, que espera para correr?
+// (main solo corre ahí: ver scar_listo)
+static inline int scar_main_espera(void) {
+    ScarTrab *t = scar_yo;
+    return t && t->id == 0 && t->actual && !t->actual->anclada
+        && atomic_load_explicit(&t->anclada, memory_order_relaxed)
+        && !atomic_load_explicit(&t->anclada_cedio, memory_order_relaxed);
+}
+// Cede el trabajador 0 a main si main espera; esta tarea vuelve a la cola, de
+// donde la toma otro trabajador. Solo desde un lugar donde se puede ceder (sin
+// candados de C tomados): los safepoints y las vueltas de las esperas de I/O
+// (socket, tubo), que esperan en tramos de 20 ms sin dormir la fibra.
+static inline void scar_ceder_a_main(void) {
+    if (scar_livianas && scar_main_espera()) scar_ceder();
 }
 
 // ¿hay un plazo vencido sin disparar? (lo mira una tarea que no espera nunca)
@@ -673,6 +784,7 @@ static inline int scar_plazo_vencido(void) {
 static inline int scar_hay_otras(void) {
     ScarTrab *t = scar_yo;
     return t && (atomic_load_explicit(&t->siguiente, memory_order_relaxed)
+                 || atomic_load_explicit(&t->anclada, memory_order_relaxed)
                  || atomic_load_explicit(&t->n, memory_order_relaxed) > 0
                  || atomic_load_explicit(&scar_global_n, memory_order_relaxed) > 0);
 }
@@ -774,7 +886,8 @@ static int scar_detectar_deadlock(ScarTrab *t) {
         || atomic_load(&scar_n_dormidos) != atomic_load(&scar_trab_creados)) return 0;
     for (int i = 0; i < creados; i++) {
         if (atomic_load_explicit(&scar_trab[i].n, memory_order_relaxed) > 0
-            || atomic_load_explicit(&scar_trab[i].siguiente, memory_order_relaxed)) return 0;
+            || atomic_load_explicit(&scar_trab[i].siguiente, memory_order_relaxed)
+            || atomic_load_explicit(&scar_trab[i].anclada, memory_order_relaxed)) return 0;
     }
     // después de mirar las colas: un trabajador que robó de una cola que ya se
     // vio vacía se anotó en scar_buscando antes de robar, así que acá se ve
@@ -802,8 +915,28 @@ static int scar_detectar_deadlock(ScarTrab *t) {
 }
 
 // ---- trabajadores ----
+static ScarFibra *scar_buscar_otra(ScarTrab *t, int vuelta);
 static ScarFibra *scar_buscar_trabajo(ScarTrab *t, int vuelta) {
     scar_plazos_disparar();
+    // main antes que nada (solo la tiene el trabajador 0), salvo que haya cedido
+    // el turno ella misma: entonces una vuelta para otra fibra, y después main
+    ScarFibra *f = NULL;
+    if (atomic_load_explicit(&t->anclada, memory_order_relaxed)) {
+        if (!atomic_load_explicit(&t->anclada_cedio, memory_order_relaxed)
+            || !(f = scar_buscar_otra(t, vuelta))) {
+            atomic_store_explicit(&t->anclada_cedio, 0, memory_order_relaxed);
+            f = atomic_exchange(&t->anclada, NULL);
+            if (f) return f;
+        } else {
+            // la otra corre ahora; main, en cuanto ésta ceda
+            atomic_store_explicit(&t->anclada_cedio, 0, memory_order_relaxed);
+            return f;
+        }
+    }
+    return scar_buscar_otra(t, vuelta);
+}
+
+static ScarFibra *scar_buscar_otra(ScarTrab *t, int vuelta) {
     ScarFibra *f = atomic_load_explicit(&t->siguiente, memory_order_relaxed)
         ? atomic_exchange(&t->siguiente, NULL) : NULL;
     if (f) return f;
@@ -877,6 +1010,7 @@ static void *scar_bucle_trabajador(void *p) {
         long long prox = atomic_load(&scar_proximo_plazo);
         long long ahora = scar_mono_ns();
         if (!f && (atomic_load_explicit(&t->siguiente, memory_order_relaxed)
+                   || atomic_load_explicit(&t->anclada, memory_order_relaxed)
                    || atomic_load_explicit(&t->n, memory_order_relaxed) > 0
                    || atomic_load_explicit(&scar_global_n, memory_order_relaxed) > 0
                    || prox <= ahora)) {
@@ -923,10 +1057,13 @@ static void *scar_bucle_trabajador(void *p) {
     return NULL;
 }
 
-static void scar_trab_crear_si_hace_falta(void) {
+static void scar_trab_crear_si_hace_falta(void) { scar_trab_crear(0); }
+// forzar: aunque ya corran tantos como núcleos (lo usa la mudanza del 0, que
+// necesita al menos otro hilo)
+static void scar_trab_crear(int forzar) {
     pthread_mutex_lock(&scar_trab_crear_mu);
     int i = atomic_load(&scar_trab_creados);
-    if (i < SCAR_MAX_TRAB && i - atomic_load(&scar_trab_bloqueados) < scar_n_trab) {
+    if (i < SCAR_MAX_TRAB && (forzar || i - atomic_load(&scar_trab_bloqueados) < scar_n_trab)) {
         scar_trab[i].id = i;
         pthread_mutex_init(&scar_trab[i].dormir_mu, NULL);
         pthread_cond_init(&scar_trab[i].dormir_cv, &scar_cond_mono_attr);
@@ -987,6 +1124,7 @@ static int scar_correr_main(int (*fn)(int, char **), int argc, char **argv) {
         fprintf(stderr, "[PANIC] main murió: no hay memoria para su pila (SCAR_TAREAS=livianas)\n");
         return 1;
     }
+    f->anclada = 1;
     scar_yo = &scar_trab[0];
     scar_listo(f, 0);
     scar_bucle_trabajador(&scar_trab[0]);

@@ -242,7 +242,10 @@ class Metodos:
         un panic en la espera lo suelte."""
         panic = panic_c(self.has_tasks)
         ahora = "scar_monotonic_now()" if self.has_tasks else "__scar_io_monotonic_now()"
-        cancel = "        scar_cancel_check();\n" if self.has_tasks else ""
+        # con tasks, cada vuelta de la espera mira si la cancelaron y le deja el
+        # trabajador 0 a main si espera (ver scar_ceder_a_main en planificador.c)
+        cancel = ("        scar_cancel_check();\n#ifdef SCAR_PLANIFICADOR\n"
+                  "        scar_ceder_a_main();\n#endif\n") if self.has_tasks else ""
         usados = self._read_bytes_usados
         c = ""
         for elem in ("i32", "u8"):

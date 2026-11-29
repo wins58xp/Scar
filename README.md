@@ -28,7 +28,7 @@ largo mientras alguien la mira.
 Cada programa corre de dos maneras, con la misma salida: con un intérprete
 (`scar run`) o compilado a C y a un binario nativo (`scar build`).
 
-> **Esto es un alfa (0.4.0).** El lenguaje funciona y está probado, pero
+> **Esto es un alfa (0.4.1).** El lenguaje funciona y está probado, pero
 > todavía puede cambiar. Lo que trae cada versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Instalar

@@ -507,6 +507,10 @@ class Programa:
                 normal_ret = "    return __scar_gr;\n"
             extern_guarded_wrappers.append(
                 f"static {ret_c_type} scar_extern_guarded_{name}({guard_param_list}) {{\n"
+                # una tarea en el trabajador 0 se muda antes de la llamada, que
+                # puede bloquear el hilo: el 0 es el de main (planificador.c). Va
+                # antes del guardia, que es por hilo
+                f"    scar_mudar_fuera_del_cero();\n"
                 f"    scar_extern_guard_fnname = \"{name}\";\n"
                 f"    scar_extern_guard_active = 1;\n"
                 f"    if (SCAR_SIGSETJMP(scar_extern_guard_env) != 0) {{\n"

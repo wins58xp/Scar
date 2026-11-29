@@ -3,7 +3,7 @@ C de cada task (args, thread fn, cancelación), spawn, y la inyección y
 aceptación de canales.
 """
 
-from parser import FnDecl, FieldAccess
+from parser import FnDecl, FieldAccess, StrLit
 from types_ import TypeAnn, T_I32, T_VOID
 
 from .comun import CHAN_MARK, CodegenError, literal_c, MAP_MARK, TASK_MARK, VEC_MARK
@@ -66,25 +66,24 @@ class Tareas:
                 # un str fresco escrito en el spawn (`spawn usa("n" + "m")`) no tiene
                 # otra dueña: pasa a la hija
                 str_owned[p.name] = "true"
-            elif root_name is None or not self._is_owner(root_name):
+            elif isinstance(arg_expr, StrLit):
+                # un literal es estático: nunca se libera, la hija lo puede leer
+                # todo lo que viva
                 str_owned[p.name] = "false"
             else:
-                # Si la raíz es un parámetro str de task (origen "cond:<flag>"), ser
-                # dueña se decide en runtime: se reenvía su flag, no un `true` fijo (con
-                # el `true`, una task que recibía un literal y lo reenviaba le hacía
-                # liberar un literal a su hija).
-                origin = self._owner_origin(root_name) or ""
-                if origin.startswith("cond:") or origin == "plain":
-                    # una variable str de quien lanza sigue siendo suya: la hija recibe una
-                    # copia propia. Con el mismo puntero, `for ... { spawn t(x) }` hacía que
-                    # cada hija se creyera dueña del mismo texto (double free). Un str es un
-                    # valor: copiarlo no cambia lo que hace el programa.
-                    self.needs_str_concat = True
-                    args_code[j_arg] = f"scar_str_concat({args_code[j_arg]}, \"\")"
-                    str_owned[p.name] = "true"
-                    copiados.add(j_arg)
-                else:
-                    str_owned[p.name] = "false"
+                # Cualquier otro str (una variable de quien lanza, un parámetro
+                # prestado, lo que devuelve una fn que no da un str fresco): la hija
+                # recibe una copia propia. La tarea puede seguir viva cuando el
+                # préstamo ya terminó: con el mismo puntero, `fn empezar(ruta: str)
+                # { spawn t(ruta) }` hacía que quien prestó `ruta` la liberara al
+                # volver mientras la hija la leía (use-after-free, bug 2 de
+                # ajedrez-scar), y `for ... { spawn t(x) }` hacía que cada hija se
+                # creyera dueña del mismo texto (double free). Un str es un valor:
+                # copiarlo no cambia lo que hace el programa.
+                self.needs_str_concat = True
+                args_code[j_arg] = f"scar_str_concat({args_code[j_arg]}, \"\")"
+                str_owned[p.name] = "true"
+                copiados.add(j_arg)
         # cada argumento cruza a la hija como en el checker (_move_if_needed): si
         # su raíz era dueña acá, deja de serlo
         self._capture_args_reading_moved_fields(call.args, params, args_code, env, out, pad)

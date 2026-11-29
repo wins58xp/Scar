@@ -1,5 +1,36 @@
 # Cambios
 
+## 0.4.1
+
+Solo arreglos, sobre la 0.4.0. Los encontró un programa de ajedrez escrito entero
+en SCAR (con ventana, un motor que piensa en tareas y uno externo por socket). No
+trae nada nuevo del lenguaje.
+
+### Arreglos
+
+- **`main` ya no cambia de hilo con tareas livianas.** Después de esperar un
+  canal, un join o un sleep, `main` podía seguir en otro hilo; SDL (y OpenGL)
+  exigen el hilo que creó la ventana, y con GPU la ventana dejaba de dibujarse.
+  Ahora `main` corre siempre en el hilo del proceso: ya no hace falta
+  `SCAR_TAREAS=hilos` para un programa con ventana y tareas. Una tarea que
+  espera en C (una extern fn, un socket, un archivo) ya no puede dejar a `main`
+  sin su hilo.
+- **Un `str` prestado que se pasa a `spawn`** (`fn empezar(ruta: str) { spawn
+  t(ruta) }`) ya no se libera mientras la tarea lo usa: la tarea recibe su
+  propia copia. Antes era un use-after-free en el binario.
+- **Sacar un campo del dato de un `match`** (`match v.get(i) { Some(s) =>
+  f(P { e: s.e }) }`) ya no libera ese campo dos veces: sale de `s` sin copiar.
+  Después de eso, el `Option` del `match` queda movido (si es una variable
+  `match o`, usar `o` otra vez es un error de compilación, como al mover `s`
+  entera); antes el intérprete veía el mismo `Vec` en los dos lados.
+- Con `SCAR_TAREAS=hilos`, un programa con tareas ya no pierde 768 bytes al
+  terminar.
+- **Un `Result` que se descarta se libera.** `dame(i)` suelto, con `dame` que
+  devuelve `Result<str>`, perdía el texto de adentro en el binario (un bloque por
+  llamada). Lo mismo con `Result<Vec<T>>`, `Result` de un struct y los métodos
+  que dan un `Result` nuevo (`f.read_all()`, `s.read()`). Ahora se libera igual
+  que si se hubiera guardado en un `let` sin usarlo.
+
 ## 0.4.0
 
 Los números de todos los tamaños, los pedazos que se guardan, se devuelven y se

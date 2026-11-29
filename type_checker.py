@@ -289,6 +289,10 @@ class TypeEnv:
         # (p -> o): mover p mueve o (el nativo lo saca de o, como
         # Option::take; sin esto el intérprete seguiría viendo a o lleno).
         self.payload_of = {}
+        # Lo mismo cuando el Option es un campo (`while let Some(p) = c.quiza`, y
+        # el match sobre c.quiza): p -> "c.quiza". Solo lo usa el movimiento de un
+        # campo de p (_move_if_needed), que deja movido ese camino.
+        self.payload_of_camino = {}
         # Nombres marcados movidos porque se movió el contenido de un
         # `while let Some(x) = o` (o queda en None, no colgando): la regla de
         # los loops (_check_loop_body) no los cuenta.
@@ -354,6 +358,21 @@ class TypeEnv:
             if name in env.vars:
                 break
             env = env.parent
+
+    def payload_source(self, name):
+        """Si `name` es el contenido de un `while let Some(name) = o` (ver
+        payload_of), ("var", "o"); si es el de `while let Some(name) = c.quiza`
+        (payload_of_camino), ("camino", "c.quiza"); si no, None."""
+        env = self
+        while env is not None:
+            if name in env.payload_of:
+                return ("var", env.payload_of[name])
+            if name in env.payload_of_camino:
+                return ("camino", env.payload_of_camino[name])
+            if name in env.vars:
+                return None
+            env = env.parent
+        return None
 
     def is_moved(self, name):
         owner = self._owner(name)
@@ -1800,6 +1819,10 @@ class Checker:
                     stmt.copia_ligada = True
             if isinstance(stmt.expr, Ident) and inner_ty.name in self.structs:
                 inner_env.payload_of[stmt.pattern] = stmt.expr.name
+            elif isinstance(stmt.expr, FieldAccess) and inner_ty.name in self.structs:
+                camino_src = self._camino_campo(stmt.expr)
+                if camino_src is not None:
+                    inner_env.payload_of_camino[stmt.pattern] = camino_src
             # Para simetría de lenguaje con struct/spawn: si lo
             # que desestructura este 'while let' es un chan.recv() sobre
             # Chan<str>, `stmt.pattern` queda dueña de un buffer de heap
@@ -2701,6 +2724,24 @@ class Checker:
             if not arg_ty.is_copy():
                 env.mark_moved_path(camino)
                 self._donde_mov[root_name] = (arg_expr, self._motivo_mov)
+                # `while let Some(s) = o` (y el match sobre o, que se baja a eso):
+                # s es el CONTENIDO de o, así que sacarle un campo saca ese campo
+                # de adentro de o. Como al mover s entera (payload_of), o queda
+                # movida: si no, el intérprete veía el mismo Vec en o y en el
+                # destino (un alias invisible) y el nativo lo liberaba dos veces,
+                # al soltar el destino y al soltar o (bug 3 de ajedrez-scar). A
+                # diferencia de mover s entera, o no queda en None (sigue Some,
+                # con el campo vacío): no va a moved_por_payload, así que un loop
+                # que vuelve a leer o es un error, como con cualquier variable de
+                # afuera movida en el cuerpo.
+                src = env.payload_source(root_name)
+                if src is not None:
+                    tipo_src, nombre_src = src
+                    if tipo_src == "var":
+                        env.mark_moved(nombre_src)
+                    else:
+                        env.mark_moved_path(nombre_src)
+                    self._donde_mov[nombre_src.split(".")[0]] = (arg_expr, self._motivo_mov)
             return
         # Un préstamo (ver `borrowed`/`_is_borrowing_get`) nunca
         # puede "moverse" -- moverlo transferiría la propiedad a un

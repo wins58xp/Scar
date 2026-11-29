@@ -312,6 +312,19 @@ class _Analyzer:
             state[name] = frozenset([FRESH])
         else:
             state.pop(name, None)
+        # La ligada es el struct de adentro de un Option propio (`while let
+        # Some(s) = v.get(i)`, o el match sobre él, que va por una variable
+        # oculta que solo recibió ese valor): como una dueña local fresca, un
+        # `return s.campo` entrega ese campo, que el codegen saca de s
+        # (Codegen._raiz_con_campos_propios). Sin esto, quien llamaba no
+        # liberaba lo devuelto.
+        opt_fresco = (isinstance(stmt.expr, MethodCall)
+                      and stmt.expr.method in _MALLOC_SCRUTINEE_METHODS) or (
+            isinstance(stmt.expr, Ident) and state.get(("optlocal", stmt.expr.name)) == _FRESH_ATOMS)
+        if inner is not None and self.is_struct is not None and self.is_struct(inner) and opt_fresco:
+            state[("local", name)] = frozenset([FRESH])
+        else:
+            state.pop(("local", name), None)
 
     def _opt_fuente(self, ty, ret_ty):
         """Option<S> o Result<S> con S el struct que devuelve la fn: el único
@@ -346,6 +359,15 @@ class _Analyzer:
             state[("opt", nombre)] = _FRESH_ATOMS
         else:
             state.pop(("opt", nombre), None)
+        # un Option<S> propio de cualquier struct S (no solo el que devuelve la
+        # fn): la ligada de un while let sobre él es una dueña local, y un
+        # `return s.campo` entrega ese campo (ver _bind_while_let)
+        payload = _option_payload(ty)
+        if (payload is not None and self.is_struct is not None and self.is_struct(payload)
+                and self._opt_fresca(expr, ty, types_env)):
+            state[("optlocal", nombre)] = _FRESH_ATOMS
+        else:
+            state.pop(("optlocal", nombre), None)
 
     # ---- recorrido ----
     def _invalidar_alias(self, stmt, state):

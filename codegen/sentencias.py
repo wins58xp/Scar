@@ -472,6 +472,15 @@ class Sentencias:
         """El valor de una variable que nace dueña de un valor fresco: el código de
         C de la expresión, con el caso de un Result<str> que viene de una
         temporal, y su origen de propiedad."""
+        code, origin = self._valor_fresco_y_origen(stmt.expr, env, ty, code)
+        self._mark_owner(stmt.name, origin)
+        return code
+
+    def _valor_fresco_y_origen(self, expr, env, ty, code):
+        """(código, origen) de un valor fresco que pasa a tener dueña: la de un
+        `let`, o el temporal de un valor descartado (_gen_expr_stmt). Las dos
+        con la misma regla: si no, `f()` suelto con f -> Result<str> liberaba
+        solo el .err y perdía el .value (encontrado con ajedrez-scar)."""
         # Dueña solo si el lado derecho es un valor nuevo en el heap
         # (_let_creates_fresh_owner) o un None que empieza vacío. Un `let x`
         # que redeclara otra x del mismo scope deja la anterior sin liberar
@@ -481,53 +490,52 @@ class Sentencias:
         # scar_malloc).
         if (
             ty.name == "Result" and ty.args and ty.args[0].name == "str"
-            and isinstance(stmt.expr, Call) and isinstance(stmt.expr.callee, Ident)
-            and stmt.expr.callee.name in self.result_str_value_origin
+            and isinstance(expr, Call) and isinstance(expr.callee, Ident)
+            and expr.callee.name in self.result_str_value_origin
         ):
             # Una fn/task que siempre devuelve Ok(x) con x de origen conocido
             # (_resolve_result_str_value_origin): el .value también es propio y el
             # origen lo dice.
-            origin = f"result_str:{self.result_str_value_origin[stmt.expr.callee.name]}"
+            origin = f"result_str:{self.result_str_value_origin[expr.callee.name]}"
         elif (
             ty.name == "Result" and ty.args and ty.args[0].name == "str"
-            and isinstance(stmt.expr, Call) and isinstance(stmt.expr.callee, Ident)
-            and stmt.expr.callee.name in self.extern_sigs
+            and isinstance(expr, Call) and isinstance(expr.callee, Ident)
+            and expr.callee.name in self.extern_sigs
         ):
             # Una extern fn: scar_ffi_read_str arma el .value con scar_malloc, así
             # que siempre es propio.
             origin = "result_str:plain"
         elif (
             ty.name == "Result" and ty.args and ty.args[0].name == "str"
-            and isinstance(stmt.expr, MethodCall)
-            and self._is_fresh_result_producer(stmt.expr, env)
+            and isinstance(expr, MethodCall)
+            and self._is_fresh_result_producer(expr, env)
         ):
             # `f.read_all()`, `s.read()`: el .value es un str propio.
             origin = "result_str:plain"
         elif (
             ty.name == "Result" and ty.args and ty.args[0].name == "str"
-            and isinstance(stmt.expr, FieldAccess)
-            and self._campo_de_temporal(stmt.expr, env) is not None
+            and isinstance(expr, FieldAccess)
+            and self._campo_de_temporal(expr, env) is not None
         ):
             # `let r = mk().r`: el Result que el struct poseía trae su .value propio
             origin = "result_str:plain"
         elif (
             ty.name == "Result" and ty.args and ty.args[0].name == "str"
-            and isinstance(stmt.expr, (OkExpr, ErrExpr))
+            and isinstance(expr, (OkExpr, ErrExpr))
         ):
             # `let r = Ok(...)`: el Result es dueño de su .value; lo fresco se
             # toma, lo demás se copia, un Err lo deja NULL.
-            if isinstance(stmt.expr, OkExpr) and not self._let_creates_fresh_owner(
-                    stmt.expr.expr, marca_new_generico(stmt.expr.expr), env):
+            if isinstance(expr, OkExpr) and not self._let_creates_fresh_owner(
+                    expr.expr, marca_new_generico(expr.expr), env):
                 code = self._clone_value_expr(ty, code)
             origin = "result_str:plain"
-        elif self._option_payload_is_malloc(stmt.expr, ty, env):
+        elif self._option_payload_is_malloc(expr, ty, env):
             # `let o = c.recv()` / `v.get(i)` / `v.pop()` con Option<Struct>: el
             # contenido es una copia propia en un bloque malloc.
             origin = "opt_malloc"
         else:
             origin = "plain"
-        self._mark_owner(stmt.name, origin)
-        return code
+        return code, origin
 
     def _gen_break_stmt(self, stmt, env, out, indent, rest, pad):
         self._gen_break(env, out, pad)
@@ -693,19 +701,23 @@ class Sentencias:
             and disc_ty.name != "str"
             and (
                 (isinstance(stmt.expr, MethodCall)
-                 and stmt.expr.method in ("pop", "remove", "get", "recv", "try_recv", "join", "replace"))
-                or (isinstance(stmt.expr, (Call, TryExpr))
-                    and disc_ty.name != "Result")
+                 and (stmt.expr.method in ("pop", "remove", "get", "recv", "try_recv", "join", "replace")
+                      # `f.read_all()`, `s.read()`: el mismo Result fresco que en un let
+                      or self._is_fresh_result_producer(stmt.expr, env)))
+                or isinstance(stmt.expr, (Call, TryExpr))
             )
             and self._is_ownable_type(disc_ty)
             and self._let_creates_fresh_owner(stmt.expr, marca_new_generico(stmt.expr), env)
         ):
+            # el mismo origen que tendría con un let (el .value de un Result<str>
+            # se libera solo si es propio)
+            code, origin = self._valor_fresco_y_origen(stmt.expr, env, disc_ty, code)
             tmp = self._new_tmp()
             out.append(f"{pad}{self.c_type(disc_ty)} {tmp} = {code};")
             self._flush_pending_expr_temps(out, pad)
             tmp_env = dict(env)
             tmp_env[tmp] = disc_ty
-            self._emit_owner_frees({tmp: "plain"}, tmp_env, out, pad)
+            self._emit_owner_frees({tmp: origin}, tmp_env, out, pad)
             return
         out.append(f"{pad}(void)({code});")
         self._flush_pending_expr_temps(out, pad)
@@ -1338,6 +1350,14 @@ class Sentencias:
                 self._take_result.add(stmt.expr.name)
         else:
             self._opt_payload_of.pop(stmt.pattern, None)
+        prev_de_campo = self._ligadas_de_campo
+        self._ligadas_de_campo = set(prev_de_campo) - {stmt.pattern}
+        if (isinstance(stmt.expr, FieldAccess) and self._is_option_struct(val_ty)
+                and isinstance(lugar, Ident) and self._raiz_con_campos_propios(lugar.name)):
+            # `while let Some(p) = c.quiza` con c viva: p es el struct de adentro de
+            # c.quiza, y sacarle un campo lo deja vacío ahí (el checker deja movido
+            # c.quiza)
+            self._ligadas_de_campo.add(stmt.pattern)
         # Mismo safepoint que WhileStmt (cada 256 vueltas).
         self._push_owner_scope()  # Cuerpo del while-let, scope propio
         # Si la ligada queda dueña de lo que trae (recv() de Chan<str>/
@@ -1374,6 +1394,7 @@ class Sentencias:
             self._emit_owner_frees(body_owners, inner_env, out, inner_pad)
         self._vivos_cerrar(body_owners, out, inner_pad)
         self._opt_payload_of = prev_payload
+        self._ligadas_de_campo = prev_de_campo
         if por_puntero:
             self._ligadas_ptr.discard(stmt.pattern)
         out.append(f"{pad}}}")
@@ -1794,6 +1815,11 @@ class Sentencias:
                     f"}}\n"
                     f"static int scar_main_real(int argc, char** argv) {{\n"
                     f"    (void)argc; (void)argv;\n"
+                    # con SCAR_TAREAS=hilos main corre en un hilo propio
+                    # (scar_main_en_pila): al terminar suelta su registro de
+                    # dueñas vivas, como sin tareas (eran los 768 B que el LEEME
+                    # de ajedrez-scar le achacaba a gui.ventana)
+                    f"    scar_main_al_terminar_poner(scar_vivos_liberar_registro);\n"
                     f"{SCAR_RAND_SEED_LINE if self.needs_rand else ''}"
                     f"{'    scar_extern_install_guard();' + chr(10) if self.extern_sigs else ''}"
                     f"{_raiz_inicio_c('main')}"

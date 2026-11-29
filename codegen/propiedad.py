@@ -171,7 +171,7 @@ class Propiedad:
                 self._note_owner_transfer(arg_expr, ty)
                 return code
         if (isinstance(arg_expr, FieldAccess) and isinstance(arg_expr.obj, Ident)
-                and self._is_owner(arg_expr.obj.name)):
+                and self._raiz_con_campos_propios(arg_expr.obj.name)):
             tmp = self._new_tmp()
             out.append(f"{pad}{self.c_type(ty)} {tmp} = {code};")
             self._try_neutralize_extracted_field(arg_expr, ty, env, out, pad)
@@ -725,7 +725,7 @@ class Propiedad:
         if not (isinstance(expr, FieldAccess) and isinstance(expr.obj, Ident)):
             return False
         container_name = expr.obj.name
-        if not self._is_owner(container_name):
+        if not self._raiz_con_campos_propios(container_name):
             # b ya no es dueña: no hay contenedor vivo que preservar
             return False
         if compuesto:
@@ -749,7 +749,17 @@ class Propiedad:
         if f_ty.name not in (VEC_MARK, MAP_MARK) and f_ty.name not in self.structs and not compuesto:
             return False
         return (isinstance(f_expr, FieldAccess) and isinstance(f_expr.obj, Ident)
-                and self._is_owner(f_expr.obj.name))
+                and self._raiz_con_campos_propios(f_expr.obj.name))
+
+    def _raiz_con_campos_propios(self, name) -> bool:
+        """True si los campos de `name` son de alguien vivo que los liberará: una
+        dueña, o el contenido de un Option<Struct> dueño (`while let Some(s) = o`
+        y el match sobre o, _opt_payload_of: s apunta al struct de adentro de o).
+        Sacar un campo de esos lo deja vacío en su lugar; compartirlo lo liberaba
+        dos veces (bug 3 de ajedrez-scar: `match v.get(i) { Some(s) =>
+        f(P { e: s.e }) }`)."""
+        return (self._is_owner(name) or name in self._opt_payload_of
+                or name in self._ligadas_de_campo)
 
     @staticmethod
     def _es_lugar(e) -> bool:
@@ -911,7 +921,7 @@ class Propiedad:
     def _moves_owned_field(self, arg_expr, ty) -> bool:
         return (ty is not None and ty.name in (VEC_MARK, MAP_MARK)
                 and isinstance(arg_expr, FieldAccess) and isinstance(arg_expr.obj, Ident)
-                and self._is_owner(arg_expr.obj.name))
+                and self._raiz_con_campos_propios(arg_expr.obj.name))
 
     def _capture_args_reading_moved_fields(self, args, tys, args_code, env, out, pad, prestados=()):
         """_move_arg_out vacía el campo antes de la llamada: si otro argumento de

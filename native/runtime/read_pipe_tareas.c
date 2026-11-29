@@ -4,6 +4,9 @@ static Result_str scar_read_pipe(int32_t fd) {
 @@CHEQUEO_FD@@    double __scar_deadline = scar_monotonic_now() + SCAR_IO_TIMEOUT_SECONDS;
     for (;;) {
         scar_cancel_check();
+        #ifdef SCAR_PLANIFICADOR
+        scar_ceder_a_main();   // esta espera no puede tener a main sin su hilo
+        #endif
         double __scar_remaining = __scar_deadline - scar_monotonic_now();
         if (__scar_remaining <= 0) {
             scar_panic(

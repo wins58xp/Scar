@@ -367,6 +367,9 @@ static inline void scar_safepoint(void) {
         // 39_cancelacion_durante_send llenaba la memoria.)
         if (scar_livianas && (scar_progreso_local & 0xFFFu) == 0
             && (scar_hay_otras() || scar_plazo_vencido())) scar_ceder();
+        // main espera el trabajador 0 (el único donde corre): no hacerla
+        // esperar 4096 safepoints, que en una ventana se ve
+        else scar_ceder_a_main();
 #endif
     }
     scar_cancel_check();

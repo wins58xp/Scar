@@ -52,8 +52,10 @@ typedef struct ScarHilo {
 // extern fn): con tareas livianas, planificador.c lo redefine para que la
 // tarea suelte su lugar mientras tanto y las demás sigan en otro hilo
 #define SCAR_BLOQUEANDO(expr) (expr)
+#define SCAR_BLOQUEANDO_FIJO(expr) (expr)
 #define scar_bloqueo_entrar() ((void)0)
 #define scar_bloqueo_salir() ((void)0)
+#define scar_mudar_fuera_del_cero() ((void)0)
 #define __scar_ctx (scar_tls()->ctx)
 #define scar_vivos (scar_tls()->vivos)
 #define scar_nvivos (scar_tls()->nvivos)

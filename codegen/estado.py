@@ -272,6 +272,10 @@ class Estado:
         # En `while let Some(p) = o` (o dueña de un Option<Struct>), p es el
         # contenido de o: mover p lo saca de o (o.tag = 0, como Option::take).
         self._opt_payload_of = {}
+        # Lo mismo con el Option en un campo de una dueña (`while let Some(p) =
+        # c.quiza`): p apunta al struct de adentro de c.quiza. Solo sirve para
+        # sacarle un campo a p (_raiz_con_campos_propios).
+        self._ligadas_de_campo = set()
         self._take_result = set()  # dueñas Result<Struct> cuyo Ok(x) se puede mover
         self.map_nombres = {}  # c_name de un Map -> (entrada, sufijo, K, V)
         self._pending_takes = []

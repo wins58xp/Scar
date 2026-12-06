@@ -233,6 +233,10 @@ typedef struct ScarTrab {
     // una fibra de la lista nunca está liberada.
     ScarGiro park_mu;
     struct ScarFibra *park_cab;
+    // cuántas veces este trabajador pasó a correr una fibra. Solo lo escribe su
+    // propio hilo (sin RMW: el camino caliente no paga nada); el detector de
+    // deadlock suma los de todos para saber si algo corrió entre dos miradas
+    _Atomic unsigned long corridas;
 #if defined(__SANITIZE_THREAD__)
     void *tsan_plan;
 #endif
@@ -699,6 +703,8 @@ static void scar_plazos_disparar(void) {
 
 // ---- cambios de contexto ----
 static void scar_cambiar_a_fibra(ScarTrab *t, ScarFibra *f) {
+    atomic_store_explicit(&t->corridas,
+        atomic_load_explicit(&t->corridas, memory_order_relaxed) + 1, memory_order_relaxed);
     t->actual = f;
     scar_tls_restaurar(f);
 #if defined(__SANITIZE_ADDRESS__)
@@ -935,6 +941,26 @@ static inline void scar_park_quitar(ScarFibra *f) {
 // Despierta a una fibra parqueada como "trabada": vuelve de su espera con
 // SCAR_TRABADA y panickea con el mensaje de deadlock de siempre, por el camino
 // de siempre (cancela hermanas, suelta lo vivo, el join lo propaga).
+//
+// Una sola mirada no basta: con más hilos que núcleos el sistema puede
+// suspender a un trabajador en medio de un traspaso y la foto muestra "todos
+// dormidos, colas vacías" un instante que no es un deadlock (pasaba ~1 de cada
+// 500 corridas del cuarto de agentes en una máquina de 2 núcleos, con dos
+// programas a la vez). Como en modo hilos (dos plazos sin progreso), se
+// confirma: la primera mirada positiva anota la hora y cuántas fibras habían
+// corrido; recién una mirada positiva SCAR_DEADLOCK_CONFIRMAR_NS después, sin
+// que haya corrido ninguna fibra entremedio, da el deadlock. Un deadlock de
+// verdad sigue igual de quieto y se informa unos 50 ms más tarde (lo que
+// duerme un trabajador ocioso antes de volver a mirar).
+#define SCAR_DEADLOCK_CONFIRMAR_NS 20000000LL
+static _Atomic long long scar_dl_desde = 0;            // ns de la primera mirada positiva (0: ninguna)
+static _Atomic unsigned long long scar_dl_corridas = 0; // fibras corridas hasta esa mirada
+static unsigned long long scar_corridas_total(int creados) {
+    unsigned long long s = 0;
+    for (int i = 0; i < creados; i++)
+        s += atomic_load_explicit(&scar_trab[i].corridas, memory_order_relaxed);
+    return s;
+}
 static int scar_detectar_deadlock(ScarTrab *t) {
     (void)t;
     if (atomic_load(&scar_trab_bloqueados) != 0) return 0;
@@ -955,6 +981,19 @@ static int scar_detectar_deadlock(ScarTrab *t) {
     // vio vacía se anotó en scar_buscando antes de robar, así que acá se ve
     // (un falso deadlock: la fibra robada iba en camino a correr)
     if (atomic_load(&scar_buscando) != 0) return 0;
+    // confirmar: ¿sigue todo quieto desde la primera mirada, sin que corriera nada?
+    {
+        unsigned long long c = scar_corridas_total(creados);
+        long long ahora = scar_mono_ns();
+        long long d = atomic_load(&scar_dl_desde);
+        if (d == 0 || atomic_load(&scar_dl_corridas) != c) {
+            atomic_store(&scar_dl_corridas, c);
+            atomic_store(&scar_dl_desde, ahora);
+            return 0;
+        }
+        if (ahora - d < SCAR_DEADLOCK_CONFIRMAR_NS) return 0;
+        atomic_store(&scar_dl_desde, 0);   // confirmado: la próxima vez se empieza de nuevo
+    }
     for (int i = 0; i < creados; i++) {
         ScarTrab *v = &scar_trab[i];
         ScarFibra *elegida = NULL;

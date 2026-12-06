@@ -1,5 +1,25 @@
 # Cambios
 
+## 0.5.1
+
+Solo un arreglo, sobre la 0.5.0. No trae nada nuevo del lenguaje.
+
+### Arreglos
+
+- **Con tareas livianas, el deadlock se confirma antes de declararlo.** El
+  planificador declaraba el deadlock con una sola mirada: todos los trabajadores
+  dormidos, las colas vacías y una tarea esperando un canal. Con más hilos que
+  núcleos, el sistema puede suspender a un trabajador en medio de un traspaso, y
+  esa foto podía mostrar un instante que no era un deadlock: un programa
+  correcto, con tareas que conversan con `main` en cada paso, moría con
+  "deadlock" muy de vez en cuando (una vez cada varios cientos de corridas, con
+  dos programas a la vez en una máquina de 2 núcleos). Ahora se confirma, como
+  con `SCAR_TAREAS=hilos`: la primera mirada que ve todo detenido anota la hora
+  y cuántas tareas habían corrido, y el deadlock se declara solo si una segunda
+  mirada, al menos 20 ms después, ve lo mismo sin que haya corrido ninguna
+  tarea. Un deadlock de verdad se sigue informando, unos 50 ms más tarde que
+  antes.
+
 ## 0.5.0
 
 ### Nuevo

@@ -5,22 +5,38 @@ static void scar_i64_overflow(int64_t a, const char* op, int64_t b) {
 }
 static inline int64_t scar_ladd(int64_t a, int64_t b) {
     int64_t r;
+#ifdef SCAR_RAPIDO
+    r = (int64_t)((uint64_t)a + (uint64_t)b);  // scar build --rapido: sin revisar
+#else
     if (__builtin_expect(__builtin_add_overflow(a, b, &r), 0)) scar_i64_overflow(a, "+", b);
+#endif
     return r;
 }
 static inline int64_t scar_lsub(int64_t a, int64_t b) {
     int64_t r;
+#ifdef SCAR_RAPIDO
+    r = (int64_t)((uint64_t)a - (uint64_t)b);  // scar build --rapido: sin revisar
+#else
     if (__builtin_expect(__builtin_sub_overflow(a, b, &r), 0)) scar_i64_overflow(a, "-", b);
+#endif
     return r;
 }
 static inline int64_t scar_lmul(int64_t a, int64_t b) {
     int64_t r;
+#ifdef SCAR_RAPIDO
+    r = (int64_t)((uint64_t)a * (uint64_t)b);  // scar build --rapido: sin revisar
+#else
     if (__builtin_expect(__builtin_mul_overflow(a, b, &r), 0)) scar_i64_overflow(a, "*", b);
+#endif
     return r;
 }
 static inline int64_t scar_lneg(int64_t a) {
+#ifdef SCAR_RAPIDO
+    return (int64_t)(0u - (uint64_t)a);  // scar build --rapido: sin revisar
+#else
     if (__builtin_expect(a == INT64_MIN, 0)) scar_i64_overflow(0, "-", a);
     return -a;
+#endif
 }
 static inline int64_t scar_ldiv(int64_t a, int64_t b) {
     if (b == 0) @@PANIC@@("división por cero (%lld / %lld)", (long long)a, (long long)b);

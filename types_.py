@@ -2,7 +2,7 @@
 import math
 import struct
 
-PRIMITIVE_NAMES = {"i32", "i64", "i16", "u8", "u32", "u64", "f32", "f64", "str", "bool", "void"}
+PRIMITIVE_NAMES = {"i32", "i64", "i16", "i8", "u8", "u32", "u64", "f32", "f64", "str", "bool", "void"}
 
 # Marcas de los tipos del lenguaje que no son primitivos (TypeAnn.name). Viven
 # solo acá: type_checker.py y codegen/ las importan (paso C9).
@@ -16,6 +16,11 @@ PIPE_MARK = "Pipe"        # pipe_new(): sus fds por métodos
 FILE_MARK = "File"        # file_open(path, mode), mode "r"/"w"/"a"
 SOCKET_MARK = "Socket"    # tcp_connect() y Listener.accept()
 LISTENER_MARK = "Listener"  # tcp_listen(port): solo accept() y close()
+# Compartida: un arreglo de u64 de largo fijo que ven todas las tareas que lo
+# tienen (no se copia al lanzar una: como un Chan, es una referencia contada).
+# El único tipo compartido a propósito; solo guarda números, así que no puede
+# dejar a nadie con memoria liberada. Se lee y escribe con atómicos relajados.
+COMP_MARK = "Compartida"
 # 'fn(T1, T2) -> U': args = [tipos de parámetro..., tipo de retorno]
 FN_MARK = "__Fn"
 
@@ -84,6 +89,7 @@ T_U8 = TypeAnn("u8")
 T_U32 = TypeAnn("u32")
 T_U64 = TypeAnn("u64")
 T_I16 = TypeAnn("i16")
+T_I8 = TypeAnn("i8")
 T_F32 = TypeAnn("f32")
 T_F64 = TypeAnn("f64")
 T_STR = TypeAnn("str")
@@ -107,13 +113,31 @@ T_VOID = TypeAnn("void")
 # Las familias de tipos, en un solo lugar: un tipo numérico nuevo se agrega acá
 # (y en INT_RANGES si es entero) y entra solo en cada regla que habla de "un
 # entero", "un número" o "un escalar" (checker, intérprete, generador de C, FFI).
-ENTEROS = ("i32", "i64", "i16", "u8", "u32", "u64")
+ENTEROS = ("i32", "i64", "i16", "i8", "u8", "u32", "u64")
 SIN_SIGNO = ("u8", "u32", "u64")      # enteros sin signo (tareas 3.3, 3.4 y 3.5)
 # los enteros con signo más angostos que i32 (i16, tarea 3.6): sus cuentas van con
 # la plantilla native/runtime/con_signo.c (i32 e i64 tienen su runtime propio)
-CON_SIGNO_CHICOS = ("i16",)
+CON_SIGNO_CHICOS = ("i16", "i8")
 FLOTANTES = ("f32", "f64")
 NUMERICOS = ENTEROS + FLOTANTES
+# a.punto_crelu(w, tope): el tipo del resultado según el del elemento (la suma
+# exacta de clamp(a[i], 0, tope) * w[i] no cabe en el tipo del elemento)
+CRELU_RESULTADO = {"i16": "i32", "i32": "i64"}
+
+# los argumentos de los métodos de Vec que son otro Vec (o un pedazo) que el
+# método solo lee: se prestan, no se mueven, y pueden ser pedazos
+VEC_ARGS_LEIDOS = {
+    "punto": (0,), "acumular": (0,), "copiar": (0,), "punto_crelu": (0,),
+    # d.acumular_desde(origen, w1, s1, w2, s2, w3, s3)
+    "acumular_desde": (0, 1, 3, 5),
+    # a.punto_crelu2(wa, b, wb, tope)
+    "punto_crelu2": (0, 1, 2),
+}
+
+
+def arg_vec_leido(metodo, j):
+    """¿El argumento j de v.metodo(...) es otro Vec que el método solo lee?"""
+    return j in VEC_ARGS_LEIDOS.get(metodo, ())
 ESCALARES = NUMERICOS + ("bool",)      # se copian: sin dueño ni memoria aparte
 ESCALARES_STR = ESCALARES + ("str",)
 
@@ -124,9 +148,10 @@ FFI_SUPPORTED_TYPES = set(ESCALARES_STR)
 I32_MIN, I32_MAX = -2 ** 31, 2 ** 31 - 1
 I64_MIN, I64_MAX = -2 ** 63, 2 ** 63 - 1
 INT_RANGES = {"i32": (I32_MIN, I32_MAX), "i64": (I64_MIN, I64_MAX), "u8": (0, 255),
-              "u32": (0, 2 ** 32 - 1), "u64": (0, 2 ** 64 - 1), "i16": (-2 ** 15, 2 ** 15 - 1)}
+              "u32": (0, 2 ** 32 - 1), "u64": (0, 2 ** 64 - 1), "i16": (-2 ** 15, 2 ** 15 - 1),
+              "i8": (-2 ** 7, 2 ** 7 - 1)}
 U64_MAX = 2 ** 64 - 1
-INT_BITS = {"i32": 32, "i64": 64, "u8": 8, "u32": 32, "u64": 64, "i16": 16}
+INT_BITS = {"i32": 32, "i64": 64, "u8": 8, "u32": 32, "u64": 64, "i16": 16, "i8": 8}
 
 # A qué tipos pasa solo cada uno, porque todos sus valores caben exactos ahí.
 # Un entero con signo nunca pasa solo a uno sin
@@ -134,6 +159,7 @@ INT_BITS = {"i32": 32, "i64": 64, "u8": 8, "u32": 32, "u64": 64, "i16": 16}
 AMPLIA = {
     "u8": ("i16", "i32", "i64", "u32", "u64", "f32", "f64"),
     "i16": ("i32", "i64", "f32", "f64"),
+    "i8": ("i16", "i32", "i64", "f32", "f64"),
     "u32": ("i64", "u64", "f64"),
     "i32": ("i64", "f64"),
     "f32": ("f64",),
@@ -148,7 +174,7 @@ def se_amplia(desde, hacia):
 # Los tipos donde un número escrito toma el tipo de lo que tiene al lado o de lo
 # que se espera, porque un i32 no pasa solo a ellos: `x * 0.5` con x: f32 es f32,
 # `b + 1` con b: u8 es u8. (Con i64 o f64 no hace falta: el i32 pasa solo.)
-LITERAL_SE_ADAPTA = ("f32", "u8", "u32", "u64", "i16")
+LITERAL_SE_ADAPTA = ("f32", "u8", "u32", "u64", "i16", "i8")
 
 
 def literal_entero_cabe(v, tipo):

@@ -28,6 +28,7 @@ PROPIAS = {
     "scarhttp": ("native/scarhttp.c", "HTTPS",
                  "libcurl (sudo apt install libcurl4-openssl-dev)"),
     "scarproc": ("native/scarproc.c", "lanzar otros programas", None),
+    "scarsyzygy": ("native/scarsyzygy.c", "tablas de finales Syzygy", None),
 }
 
 # El mismo texto en todos los mensajes de falta: la CI lo reconoce como un

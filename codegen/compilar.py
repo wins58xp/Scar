@@ -58,9 +58,11 @@ def flags_semantica_f64(compilador):
 def _cc_command(out_binary, c_path):
     """El compilador y las flags del backend de C. Si hay clang en el PATH,
     `clang -std=c11 -O3 -march=native -flto` (bench 51: ~4.6x sobre
-    `cc -O2`, a la par de Rust); si no, `cc -std=c11 -O2`.
+    `cc -O2`, a la par de Rust); si no, y hay gcc, `gcc -std=c11 -O3
+    -march=native` (sin -march, gcc no usa AVX2 y los bucles de acumular y
+    punto_crelu no salen con SIMD: 384_); si no, `cc -std=c11 -O2`.
     SCAR_CC_NATIVE=0 quita -march=native (que ata el binario a la CPU);
-    SCAR_CC fuerza un compilador."""
+    SCAR_CC fuerza un compilador (con -O2)."""
     forced = os.environ.get("SCAR_CC")
     compiler = forced or shutil.which("clang") or shutil.which("gcc") or "cc"
 
@@ -68,8 +70,8 @@ def _cc_command(out_binary, c_path):
     # intérprete; sin esto clang fusiona a*b+c en una FMA y el último
     # decimal cambia (110_, 113_). Cuesta 3-5 % en el bench 51.
     fp = flags_semantica_f64(compiler)
-    if os.path.basename(compiler) == "clang" and not forced:
-        cmd = [compiler, "-std=c11", "-O3", "-flto", *fp]
+    if os.path.basename(compiler) in ("clang", "gcc") and not forced:
+        cmd = [compiler, "-std=c11", "-O3", *(["-flto"] if os.path.basename(compiler) == "clang" else []), *fp]
         if os.environ.get("SCAR_CC_NATIVE", "1") != "0":
             cmd.append("-march=native")
     else:
@@ -93,6 +95,12 @@ def _cc_command(out_binary, c_path):
             cmd += [protector, "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2",
                     "-Wformat", "-Wformat-security", "-fPIE", "-pie", "-Wl,-z,relro", "-Wl,-z,now"]
 
+    if os.environ.get("SCAR_RAPIDO") == "1":
+        # scar build --rapido: sin revisar desbordes de i32 e i64 (dan la vuelta, como
+        # en C con -fwrapv) ni índices fuera de rango. Solo para programas ya
+        # probados con las revisiones puestas (un motor de ajedrez, un cálculo
+        # largo): un error ahí deja de ser un panic con mensaje.
+        cmd += ["-DSCAR_RAPIDO", "-fwrapv"]
     cmd += ["-o", out_binary, c_path, "-lm"]
     return cmd
 

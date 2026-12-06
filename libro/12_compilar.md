@@ -74,7 +74,10 @@ Los ejemplos de este libro pasan por lo mismo.
 `scar build` elige solo:
 
 - Si hay `clang`, lo usa con `-O3 -flto -march=native` (el binario más rápido
-  para *tu* procesador); si no, `cc -O2`.
+  para *tu* procesador); si no, y hay `gcc`, con `-O3 -march=native`; si no,
+  `cc -O2`. Con `-march=native` usa las instrucciones vectoriales que tenga el
+  procesador (AVX2 en un x86 de los últimos años): en `acumular` y
+  `punto_crelu` de `i16` (capítulo 6) la diferencia es de unas 10 veces.
 - Siempre con las defensas de siempre de un compilador de C (canario de pila,
   `_FORTIFY_SOURCE`, binario PIE).
 
@@ -82,7 +85,7 @@ Con variables de entorno se puede cambiar:
 
 | Variable             | Qué hace |
 |----------------------|----------|
-| `SCAR_CC=gcc`        | usa ese compilador de C |
+| `SCAR_CC=gcc`        | usa ese compilador de C (con `-O2`, sin `-march=native`) |
 | `SCAR_CC_NATIVE=0`   | sin `-march=native`: el binario corre en otras máquinas con el mismo sistema |
 | `SCAR_CC_HARDEN=0`   | sin las defensas (un poco más rápido; `max` las sube) |
 | `SCAR_JOIN_TIMEOUT=n`| cuántos segundos espera un `join` antes de dar un panic (8 por omisión) |
@@ -98,6 +101,15 @@ Y estas se le dan al binario, al correrlo:
 ```
 SCAR_CC_NATIVE=0 scar build primos.scar -o primos
 ```
+
+Y `scar build --rapido` saca los chequeos que un programa ya probado no
+necesita: un desborde de `i32` o de `i64` da la vuelta (como en C) en vez de
+ser un panic, y un índice fuera de rango (`v[i]`, `v[i] = x` con números,
+`t.leer(i)` de una `Compartida`) no se revisa. Es solo para eso, para un
+programa que ya anduvo bien sin `--rapido`: un error ahí deja de ser un panic
+con su mensaje y pasa a ser un resultado equivocado o un programa que se cae.
+Una división por cero sigue siendo un panic.
+
 
 ## 12.5 Si falta algo
 

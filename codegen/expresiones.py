@@ -9,10 +9,10 @@ from parser import (marca_new_generico,
     MethodCall, Parser,
 )
 from types_ import ENTEROS, ESCALARES, ESCALARES_STR, NUMERICOS  # familias de tipos (types_.py)
-from types_ import SIN_SIGNO, CON_SIGNO_CHICOS, INT_BITS, se_amplia  # tareas 3.3 a 3.6
+from types_ import SIN_SIGNO, CON_SIGNO_CHICOS, INT_BITS, se_amplia, CRELU_RESULTADO  # tareas 3.3 a 3.6
 from types_ import (
     TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_BOOL, T_VOID, int_literal_type,
-    numeric_result,
+    numeric_result, T_U64, COMP_MARK, OPTION_MARK,
 )
 
 from . import runtime as runtime_c
@@ -333,6 +333,13 @@ class Expresiones:
             if expr.method not in ("read_fd", "write_fd"):
                 raise CodegenError(f"Pipe no tiene método '.{expr.method}()' en el backend de C")
             return T_I32
+        if obj_ty.name == COMP_MARK:
+            tipos = {"leer": T_U64, "poner": T_VOID, "precargar": T_VOID, "largo": T_I32,
+                     "clonar": TypeAnn(COMP_MARK), "poner_par": T_VOID,
+                     "buscar_par": TypeAnn(OPTION_MARK, [T_U64])}
+            if expr.method not in tipos:
+                raise CodegenError(f"Compartida no tiene método '.{expr.method}()' en el backend de C")
+            return tipos[expr.method]
         if obj_ty.name == FILE_MARK:
             if expr.method == "read_all":
                 return TypeAnn("Result", [T_STR])
@@ -379,8 +386,10 @@ class Expresiones:
                 return TypeAnn("Option", [inner])
             if expr.method in ("replace", "suma", "punto"):
                 return inner
-            if expr.method in ("acumular", "llenar"):
+            if expr.method in ("acumular", "llenar", "copiar", "acumular_desde", "precargar"):
                 return T_VOID
+            if expr.method in ("punto_crelu", "punto_crelu2"):
+                return TypeAnn(CRELU_RESULTADO[inner.name])
             if expr.method == "len":
                 return T_I32
             raise CodegenError(f"Vec no tiene método '.{expr.method}()' en el backend de C")
@@ -980,6 +989,9 @@ class Expresiones:
                 ),
                 env, b, pad,
             ))
+            # una Compartida nueva pasada a una fn la recibe prestada: la
+            # referencia nueva se suelta al terminar la sentencia
+            args_code[-1] = self._capture_fresh_comp_arg(a, args_code[-1], env, b, pad)
             if devueltos and i in devueltos:
                 free_fn = self._struct_free_fn(self.infer(a, env))
                 anular = None
@@ -1046,6 +1058,12 @@ class Expresiones:
             return f"scar_{name}_{ty}({args_code[0]}, {args_code[1]})"
         if name == "sqrt":
             return f"sqrt({args_code[0]})"
+        if name == "bits_unos":
+            return f"((int32_t)__builtin_popcountll((uint64_t)({args_code[0]})))"
+        if name == "bit_alto":
+            return f"({{ uint64_t __ba = (uint64_t)({args_code[0]}); __ba ? 63 - (int32_t)__builtin_clzll(__ba) : -1; }})"
+        if name == "bit_bajo":
+            return f"({{ uint64_t __bb = (uint64_t)({args_code[0]}); __bb ? (int32_t)__builtin_ctzll(__bb) : 64; }})"
         if name in _LIBM_C:
             # (double) explícito por si el código del argumento es un int de C
             return f"{_LIBM_C[name]}(" + ", ".join(f"(double)({a})" for a in args_code) + ")"
@@ -1059,7 +1077,7 @@ class Expresiones:
                 self.needs_fmt_f32 = True
                 return f"scar_fmt_f32({args_code[0]})"
             self.needs_str_concat = True
-            if t in ("i32", "u8", "i16"):
+            if t in ("i32", "u8", "i16", "i8"):
                 return f'scar_aprintf("%d", (int)({args_code[0]}))'
             if t in ("i64", "u32"):
                 return f'scar_aprintf("%lld", (long long)({args_code[0]}))'
@@ -1081,7 +1099,7 @@ class Expresiones:
             if name == "to_i32":
                 if origen == "i32":
                     return f"({args_code[0]})"
-                if origen in ("u8", "i16"):
+                if origen in ("u8", "i16", "i8"):
                     return f"((int32_t)({args_code[0]}))"
                 if origen == "u64":
                     # sin pasar por int64_t, donde un u64 grande sería negativo
@@ -1135,6 +1153,12 @@ class Expresiones:
         if name == "seed":
             self.needs_rand = True
             return f"scar_rand_init((uint64_t)(int64_t)({args_code[0]}))"
+        if name == "fijar_nucleo":
+            self.needs_nucleo = True
+            return f"scar_fijar_nucleo({args_code[0]})"
+        if name == "fijar_nucleo_libre":
+            self.needs_nucleo = True
+            return "scar_fijar_nucleo_libre()"
         if name == "now":
             self.needs_now = True
             return "scar_now()"
@@ -1204,6 +1228,9 @@ class Expresiones:
         if name == "pipe_new":
             self.c_type(TypeAnn(PIPE_MARK))  # fuerza el typedef de ScarPipe
             return "scar_pipe_new()"
+        if name == "compartida_nueva":
+            self.c_type(TypeAnn(COMP_MARK))  # trae compartida.c
+            return f"scar_compartida_nueva({args_code[0]})"
         if name == "read_pipe":
             self.c_type(TypeAnn("Result", [T_STR]))  # registra Result_str
             self.needs_read_pipe = True

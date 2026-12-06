@@ -55,7 +55,7 @@ import ffi_worker as _ffi_worker_mod  # noqa: E402
 from ffi_worker import FfiWorkerPool, ScarFfiWorkerError
 from types_ import ENTEROS, NUMERICOS, ESCALARES_STR, se_amplia  # familias de tipos (types_.py)
 from types_ import FN_MARK, mensaje_movida, redondear_f32, fmt_f32, INT_RANGES, INT_BITS, SIN_SIGNO, envolver_ciclico
-from types_ import CON_SIGNO_CHICOS
+from types_ import CON_SIGNO_CHICOS, CRELU_RESULTADO, arg_vec_leido
 
 from parser import (
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, BreakStmt, ExprStmt, IfStmt,
@@ -448,6 +448,55 @@ class ScarMap:
         # Mismo criterio que ScarVec.__repr__. El nativo todavía no
         # imprime un Map (su tabla no guarda el orden de inserción).
         return "{" + ", ".join(f"{scar_repr(k)}: {scar_repr(v)}" for k, v in self.items.items()) + "}"
+
+
+class ScarCompartida:
+    """Una Compartida (ver COMP_MARK en types_.py): n u64 que ven todas las tareas
+    que la tienen. Es el mismo objeto en todas (scar_copy_value no la copia, como
+    a un canal). En el nativo cada lectura y escritura es un atómico relajado de
+    64 bits; acá un lock hace lo mismo (una entrada nunca queda a medias)."""
+    def __init__(self, n):
+        if n < 0:
+            raise ScarRuntimeError(f"compartida_nueva: el largo no puede ser negativo ({n})")
+        self.datos = [0] * n
+        self._lock = threading.Lock()
+
+    def _revisar(self, i):
+        if not (0 <= i < len(self.datos)):
+            raise ScarRuntimeError(
+                f"índice fuera de rango: {i} (longitud {len(self.datos)})")
+
+    def leer(self, i):
+        self._revisar(i)
+        with self._lock:
+            return self.datos[i]
+
+    def poner(self, i, x):
+        self._revisar(i)
+        with self._lock:
+            self.datos[i] = x & 0xFFFFFFFFFFFFFFFF
+
+    def _revisar_par(self, que, i):
+        if i % 2 != 0 or not (0 <= i and i + 1 < len(self.datos)):
+            raise ScarRuntimeError(
+                f"{que}: el índice tiene que ser par y tener otro después: {i} (longitud {len(self.datos)})")
+
+    def poner_par(self, i, a, b):
+        """t.poner_par(i, a, b): los dos de una vez (el mismo lock)."""
+        self._revisar_par("poner_par", i)
+        with self._lock:
+            self.datos[i] = a & 0xFFFFFFFFFFFFFFFF
+            self.datos[i + 1] = b & 0xFFFFFFFFFFFFFFFF
+
+    def buscar_par(self, i, a):
+        """t.buscar_par(i, a): Some(t[i + 1]) si t[i] es a, leídos juntos."""
+        self._revisar_par("buscar_par", i)
+        with self._lock:
+            k, d = self.datos[i], self.datos[i + 1]
+        return SomeVal(U64(d)) if k == (a & 0xFFFFFFFFFFFFFFFF) else NoneVal()
+
+    def __repr__(self):
+        return "<compartida>"
 
 
 class ScarPipe:
@@ -1872,6 +1921,12 @@ class Interpreter:
             return self.call_function(fname, arg_values)
         raise ScarRuntimeError(f"llamada inválida a {expr.callee}")
 
+    def _args_nnue(self, expr, env):
+        """Los argumentos de acumular_desde y punto_crelu2, en orden (como el C):
+        los Vec como (lista, desde, largo), los números como int."""
+        return [self._lado_vivo(x, env) if arg_vec_leido(expr.method, j) else int(self.eval(x, env))
+                for j, x in enumerate(expr.args)]
+
     def _lado_vivo(self, expr, env):
         """(lista, desde, largo) de un Vec o de un pedazo v[a..b], sin copiar:
         acumular escribe y lee en la lista misma, en el mismo orden que el C
@@ -1902,6 +1957,47 @@ class Interpreter:
                 raise ScarRuntimeError(f"acumular: los Vec tienen largos distintos ({xn} y {yn})")
             _acumular(xs, xa, ys, ya, xn, k, expr.tipo_reduccion)
             return None
+        if expr.method == "copiar" and getattr(expr, "tipo_reduccion", None) in NUMERICOS:
+            # a.copiar(b): a[i] = b[i]; b se copia aparte primero, así dos
+            # pedazos del mismo Vec que se pisan dan lo mismo que el memmove del C
+            xs, xa, xn = self._lado_vivo(expr.obj, env)
+            ys, ya, yn = self._lado_vivo(expr.args[0], env)
+            if xn != yn:
+                raise ScarRuntimeError(f"copiar: los Vec tienen largos distintos ({xn} y {yn})")
+            xs[xa:xa + xn] = ys[ya:ya + yn]
+            return None
+        if expr.method == "acumular_desde" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
+            # d.acumular_desde(o, w1, s1, w2, s2, w3, s3): en orden, como el bucle
+            # de C (si algún Vec se pisa con d, da lo mismo)
+            d = self._lado_vivo(expr.obj, env)
+            o, w1, k1, w2, k2, w3, k3 = self._args_nnue(expr, env)
+            largos = [d[2], o[2], w1[2], w2[2], w3[2]]
+            if len(set(largos)) != 1:
+                raise ScarRuntimeError("acumular_desde: los Vec tienen largos distintos ("
+                                       + ", ".join(str(x) for x in largos[:-1]) + f" y {largos[-1]})")
+            tipo = expr.tipo_reduccion
+            lo, hi = _LIMITES_ENTEROS[tipo]
+            ds, da, n = d
+            for i in range(n):
+                r = o[0][o[1] + i] + k1 * w1[0][w1[1] + i] + k2 * w2[0][w2[1] + i] + k3 * w3[0][w3[1] + i]
+                if not (lo <= r <= hi):
+                    raise ScarRuntimeError(f"acumular_desde: el resultado no cabe en {tipo} (posición {i})")
+                ds[da + i] = _como_entero(tipo, r)
+            return None
+        if expr.method == "punto_crelu2" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
+            a = self._lado_vivo(expr.obj, env)
+            wa, b, wb, tope = self._args_nnue(expr, env)
+            return _punto_crelu2(a, wa, b, wb, tope, expr.tipo_reduccion)
+        if expr.method == "precargar" and getattr(expr, "tipo_reduccion", None) is not None:
+            # en el intérprete no hay caché que preparar (el rango de un pedazo ya
+            # se revisó al tomarlo)
+            self._lado_vivo(expr.obj, env)
+            return None
+        if expr.method == "punto_crelu" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
+            xs, xa, xn = self._lado_vivo(expr.obj, env)
+            ys, ya, yn = self._lado_vivo(expr.args[0], env)
+            tope = int(self.eval(expr.args[1], env))
+            return _punto_crelu(xs, xa, xn, ys, ya, yn, tope, expr.tipo_reduccion)
         if expr.method == "llenar" and getattr(expr, "tipo_llenar", None) is not None:
             # v.llenar(x): cada elemento (de la lista o del pedazo) queda en x
             #. El Vec se mira antes de calcular x, como el C
@@ -2107,6 +2203,25 @@ class Interpreter:
                 return obj.sender()
             if method == "receiver":
                 return obj.receiver()
+        if isinstance(obj, ScarCompartida):
+            if method == "leer":
+                return obj.leer(args[0])
+            if method == "poner":
+                obj.poner(args[0], args[1])
+                return None
+            if method == "precargar":
+                # en el intérprete no hay caché que preparar: solo el chequeo de rango
+                obj._revisar(args[0])
+                return None
+            if method == "poner_par":
+                obj.poner_par(args[0], args[1], args[2])
+                return None
+            if method == "buscar_par":
+                return obj.buscar_par(args[0], args[1])
+            if method == "largo":
+                return len(obj.datos)
+            if method == "clonar":
+                return obj   # la misma tabla: otra referencia, nada se copia
         if isinstance(obj, ScarPipe):
             if method == "read_fd":
                 return obj.read_fd
@@ -2256,7 +2371,12 @@ class I16(int):
     __slots__ = ()
 
 
-_CLASE_ENTERO = {"i64": I64, "u8": U8, "u32": U32, "u64": U64, "i16": I16}
+class I8(int):
+    """Un entero de SCAR de tipo i8 (-128 a 127), como I16."""
+    __slots__ = ()
+
+
+_CLASE_ENTERO = {"i64": I64, "u8": U8, "u32": U32, "u64": U64, "i16": I16, "i8": I8}
 _TIPO_DE_CLASE = {c: t for t, c in _CLASE_ENTERO.items()}
 for _t, _c in _CLASE_ENTERO.items():
     _ffi_worker_mod._VEC_CONV[f"vec_{_t}"] = _c   # un entero que vuelve de C
@@ -2329,6 +2449,51 @@ def _acumular(xs, xa, ys, ya, n, k, tipo):
         k = float(k)
         for i in range(n):
             xs[xa + i] = xs[xa + i] + k * ys[ya + i]
+
+
+def _punto_crelu(xs, xa, xn, ys, ya, yn, tope, tipo):
+    """a.punto_crelu(w, tope): la suma exacta de clamp(a[i], 0, tope) * w[i], con
+    los mismos chequeos y mensajes que scar_vec_punto_crelu_* del nativo (el
+    orden no importa: la suma es exacta)."""
+    if tope < 0:
+        raise ScarRuntimeError(f"punto_crelu: el tope no puede ser negativo ({tope})")
+    if xn != yn:
+        raise ScarRuntimeError(f"punto_crelu: los Vec tienen largos distintos ({xn} y {yn})")
+    s = 0
+    for i in range(xn):
+        x = xs[xa + i]
+        if x > 0:
+            s += (x if x < tope else tope) * ys[ya + i]
+    res = CRELU_RESULTADO[tipo]
+    lo, hi = _LIMITES_ENTEROS[res]
+    if not (lo <= s <= hi):
+        raise ScarRuntimeError(f"punto_crelu: el resultado no cabe en {res}")
+    return _como_entero(res, s)
+
+
+def _crelu_suma(xs, xa, ys, ya, n, tope):
+    s = 0
+    for i in range(n):
+        x = xs[xa + i]
+        if x > 0:
+            s += (x if x < tope else tope) * ys[ya + i]
+    return s
+
+
+def _punto_crelu2(a, wa, b, wb, tope, tipo):
+    """a.punto_crelu2(wa, b, wb, tope): a.punto_crelu(wa, tope) +
+    b.punto_crelu(wb, tope), exacta; solo la suma tiene que caber."""
+    if tope < 0:
+        raise ScarRuntimeError(f"punto_crelu2: el tope no puede ser negativo ({tope})")
+    for x, y in ((a, wa), (b, wb)):
+        if x[2] != y[2]:
+            raise ScarRuntimeError(f"punto_crelu2: los Vec tienen largos distintos ({x[2]} y {y[2]})")
+    s = _crelu_suma(a[0], a[1], wa[0], wa[1], a[2], tope) + _crelu_suma(b[0], b[1], wb[0], wb[1], b[2], tope)
+    res = CRELU_RESULTADO[tipo]
+    lo, hi = _LIMITES_ENTEROS[res]
+    if not (lo <= s <= hi):
+        raise ScarRuntimeError(f"punto_crelu2: el resultado no cabe en {res}")
+    return _como_entero(res, s)
 
 
 def _reduccion(metodo, a, b, tipo):
@@ -2851,6 +3016,9 @@ def _builtin_to_i64(x):
 BUILTINS = {
     # sqrt de un negativo es NaN, como sqrt() de C (math.sqrt lanza ValueError)
     "sqrt": lambda x: math.sqrt(x) if x >= 0 else math.nan,
+    "bits_unos": lambda x: bin(x & 0xFFFFFFFFFFFFFFFF).count("1"),
+    "bit_alto": lambda x: (x & 0xFFFFFFFFFFFFFFFF).bit_length() - 1,
+    "bit_bajo": lambda x: ((x & -x).bit_length() - 1) if x & 0xFFFFFFFFFFFFFFFF else 64,
     "sin": _libm(math.sin, lambda x: math.nan),
     "cos": _libm(math.cos, lambda x: math.nan),
     "tan": _libm(math.tan, lambda x: math.nan),
@@ -2886,6 +3054,10 @@ BUILTINS = {
     # criterio que scar_monotonic_now()/CLOCK_MONOTONIC del lado de C, ver
     # scar_now() en codegen/.
     "now": lambda: time.monotonic(),
+    # fijar_nucleo(k): en el intérprete no hay hilos que fijar (es un pedido: no
+    # cambia lo que el programa calcula)
+    "fijar_nucleo": lambda k: None,
+    "fijar_nucleo_libre": lambda: -1,
     "int": _builtin_int,
     "int64": _builtin_int64,
     "len": lambda x: len(x),
@@ -2896,6 +3068,7 @@ BUILTINS = {
     "vec_new": lambda cap=0: ScarVec(cap),
     "map_new": lambda: ScarMap(),
     "pipe_new": lambda: ScarPipe(),
+    "compartida_nueva": lambda n: ScarCompartida(n),
     "file_open": _builtin_file_open,
     "tcp_connect": _builtin_tcp_connect,
     "tcp_listen": _builtin_tcp_listen,
@@ -2916,6 +3089,7 @@ CTYPES_MAP = {
     "u32": ctypes.c_uint32,
     "u64": ctypes.c_uint64,
     "i16": ctypes.c_int16,
+    "i8": ctypes.c_int8,
     "f64": ctypes.c_double,
     "bool": ctypes.c_bool,
     "str": ctypes.c_char_p,
@@ -2957,6 +3131,7 @@ _CB_CTYPES = {
     "u32": ctypes.c_uint32,
     "u64": ctypes.c_uint64,
     "i16": ctypes.c_int16,
+    "i8": ctypes.c_int8,
     "f64": ctypes.c_double,
     "bool": ctypes.c_bool,
     # str de C a SCAR: char* prestado durante la llamada. Un callback que

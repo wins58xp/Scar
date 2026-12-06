@@ -1,0 +1,6 @@
+# espera: '.acumular_desde()' es para un Vec<i16> o un Vec<i32>
+fn main() {
+    let d: Vec<f32> = [1.0]
+    let o: Vec<f32> = [2.0]
+    d.acumular_desde(o, o, 1.0, o, 1.0, o, 1.0)
+}

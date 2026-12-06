@@ -7,7 +7,7 @@ from parser import (marca_new_generico, Parser,
     NumLit, StrLit, BoolLit, Ident, Call, FieldAccess, ArrayLit, MethodCall,
 )
 from types_ import ENTEROS  # familias de tipos (types_.py)
-from types_ import TypeAnn, T_I32, T_STR, T_VOID
+from types_ import TypeAnn, T_I32, T_STR, T_VOID, T_U64, COMP_MARK, OPTION_MARK, arg_vec_leido
 
 from . import runtime as runtime_c
 from .comun import (
@@ -30,6 +30,8 @@ class Metodos:
             return self._gen_chan_method(expr, obj_ty, env, out, pad)
         if obj_ty.name == PIPE_MARK:
             return self._gen_pipe_method(expr, env, out, pad)
+        if obj_ty.name == COMP_MARK:
+            return self._gen_compartida_method(expr, env, out, pad)
         if obj_ty.name == FILE_MARK:
             return self._gen_file_method(expr, env, out, pad)
         if obj_ty.name == SOCKET_MARK:
@@ -150,6 +152,59 @@ class Metodos:
             code = tmp
         out.append(f"{pad}scar_chan_incref_{self._mangled_name(chan_inner)}({code});")
         return code
+
+    def _gen_compartida_method(self, expr: "MethodCall", env, out, pad) -> str:
+        """Con una Compartida recién hecha (`compartida_nueva(4).leer(0)`, el
+        resultado de una fn), nadie más la tiene: se usa y se suelta acá (antes
+        quedaba sin soltar)."""
+        if not Parser._is_place(expr.obj) and expr.method != "clonar":
+            tabla = self._new_tmp()
+            out.append(f"{pad}ScarCompartida* {tabla} = {self.gen_expr(expr.obj, env, out, pad)};")
+            tipo = self.infer(expr, env)
+            codigo = self._gen_compartida_method_en(expr, tabla, env, out, pad)
+            if tipo.name == "void":
+                out.append(f"{pad}{codigo};")
+                out.append(f"{pad}scar_compartida_decref({tabla});")
+                return "((void)0)"
+            res = self._new_tmp()
+            out.append(f"{pad}{self.c_type(tipo)} {res} = {codigo};")
+            out.append(f"{pad}scar_compartida_decref({tabla});")
+            return res
+        return self._gen_compartida_method_en(expr, self.gen_expr(expr.obj, env, out, pad), env, out, pad)
+
+    def _gen_compartida_method_en(self, expr: "MethodCall", obj_code, env, out, pad) -> str:
+        """leer/poner/precargar/poner_par/buscar_par/largo/clonar de una Compartida (compartida.c). clonar() da
+        otra referencia contada al MISMO arreglo: quien la recibe es su dueña."""
+        args = [self.gen_expr(a, env, out, pad) for a in expr.args]
+        if expr.method in ("poner_par", "buscar_par"):
+            # en orden, como el intérprete (en C el orden de los argumentos no está fijado)
+            vals = []
+            for c in [obj_code] + args:
+                tmp = self._new_tmp()
+                out.append(f"{pad}__auto_type {tmp} = {c};")
+                vals.append(tmp)
+            obj_code, args = vals[0], vals[1:]
+        if expr.method == "leer":
+            return f"scar_compartida_leer({obj_code}, {args[0]})"
+        if expr.method == "poner":
+            return f"scar_compartida_poner({obj_code}, {args[0]}, (uint64_t)({args[1]}))"
+        if expr.method == "precargar":
+            return f"scar_compartida_precargar({obj_code}, {args[0]})"
+        if expr.method == "poner_par":
+            return f"scar_compartida_poner_par({obj_code}, {args[0]}, (uint64_t)({args[1]}), (uint64_t)({args[2]}))"
+        if expr.method == "buscar_par":
+            # los dos de una vez a dos temporales, y el Option según la clave
+            opt = self.c_type(TypeAnn(OPTION_MARK, [T_U64]))
+            ta, tb, to = self._new_tmp(), self._new_tmp(), self._new_tmp()
+            out.append(f"{pad}uint64_t {ta}, {tb};")
+            out.append(f"{pad}scar_compartida_leer_par({obj_code}, {args[0]}, &{ta}, &{tb}, \"buscar_par\");")
+            out.append(f"{pad}{opt} {to} = {ta} == (uint64_t)({args[1]}) ? {opt}_Some({tb}) : {opt}_None();")
+            return to
+        if expr.method == "largo":
+            return f"({obj_code})->n"
+        if expr.method == "clonar":
+            return f"scar_compartida_incref({obj_code})"
+        raise CodegenError(f"Compartida no tiene método '.{expr.method}()' en el backend de C")
 
     def _gen_pipe_method(self, expr: "MethodCall", env, out, pad) -> str:
         """.read_fd()/.write_fd() de Pipe: los campos de ScarPipe, como en el
@@ -444,14 +499,66 @@ class Metodos:
                     self._vec_c_llenar(name_part, self.c_type(obj_ty), inner)
             out.append(f"{pad}scar_vec_llenar_{name_part}({obj_code}, {x});")
             return "((void)0)"
+        if expr.method == "copiar":
+            otro = self.gen_expr(expr.args[0], env, out, pad)
+            if ("copiar", name_part) not in self.vec_trozo_defs:
+                self.vec_trozo_defs[("copiar", name_part)] = \
+                    self._vec_c_copiar(name_part, self.c_type(obj_ty), inner)
+            out.append(f"{pad}scar_vec_copiar_{name_part}({obj_code}, {otro});")
+            return "((void)0)"
+        if expr.method in ("acumular_desde", "punto_crelu2", "precargar"):
+            # cada argumento a un temporal, en orden (como el intérprete): en C
+            # el orden de los argumentos de una llamada no está fijado
+            vals = []
+            for j, a in enumerate([expr.obj] + list(expr.args)):
+                if j == 0:
+                    code = obj_code
+                elif arg_vec_leido(expr.method, j - 1):
+                    code = self.gen_expr(a, env, out, pad)
+                else:
+                    code = self.gen_expr(a, env, out, pad, expected_ty=inner)
+                tmp = self._new_tmp()
+                out.append(f"{pad}__auto_type {tmp} = {code};")
+                vals.append(tmp)
+            fn = name_part
+            extra = ()
+            if expr.method == "acumular_desde":
+                # las filas pueden ser de un entero más angosto (pesos de i8)
+                fila_ty = self.infer(expr.args[1], env)
+                fila = fila_ty.args[0] if fila_ty.args else inner
+                if fila.name != inner.name:
+                    fn = f"{name_part}_de_{fila.name}"
+                    extra = (fila, self.c_type(fila_ty))
+            clave = (expr.method, fn)
+            if clave not in self.vec_trozo_defs:
+                hacer = {"acumular_desde": self._vec_c_acumular_desde, "punto_crelu2": self._vec_c_punto_crelu2,
+                         "precargar": self._vec_c_precargar}[expr.method]
+                self.vec_trozo_defs[clave] = hacer(name_part, self.c_type(obj_ty), inner, *extra)
+            llamada = f"scar_vec_{expr.method}_{fn}({', '.join(vals)})"
+            if expr.method == "punto_crelu2":
+                return llamada
+            out.append(f"{pad}{llamada};")
+            return "((void)0)"
+        if expr.method == "punto_crelu":
+            otro = self.gen_expr(expr.args[0], env, out, pad)
+            tope = self.gen_expr(expr.args[1], env, out, pad, expected_ty=inner)
+            if ("punto_crelu", name_part) not in self.vec_trozo_defs:
+                self.vec_trozo_defs[("punto_crelu", name_part)] = \
+                    self._vec_c_punto_crelu(name_part, self.c_type(obj_ty), inner)
+            return f"scar_vec_punto_crelu_{name_part}({obj_code}, {otro}, {tope})"
         if expr.method == "acumular":
             # el Vec (o el pedazo) va por valor: escribe por su puntero a los datos
             otro = self.gen_expr(expr.args[0], env, out, pad)
             k = self.gen_expr(expr.args[1], env, out, pad, expected_ty=inner)
-            if inner.name in ENTEROS and ("acumular", name_part) not in self.vec_trozo_defs:
-                self.vec_trozo_defs[("acumular", name_part)] = \
-                    self._vec_c_acumular_entero(name_part, self.c_type(obj_ty), inner)
-            out.append(f"{pad}scar_vec_acumular_{name_part}({obj_code}, {otro}, {k});")
+            # el otro puede ser de un entero más angosto (pesos de i8): su propia función
+            otro_ty = self.infer(expr.args[0], env)
+            otro_inner = otro_ty.args[0] if otro_ty.args else inner
+            fn = name_part if otro_inner.name == inner.name else f"{name_part}_de_{otro_inner.name}"
+            if inner.name in ENTEROS and ("acumular", fn) not in self.vec_trozo_defs:
+                self.vec_trozo_defs[("acumular", fn)] = \
+                    self._vec_c_acumular_entero(name_part, self.c_type(obj_ty), inner, otro_inner,
+                                                self.c_type(otro_ty))
+            out.append(f"{pad}scar_vec_acumular_{fn}({obj_code}, {otro}, {k});")
             return "((void)0)"
         raise CodegenError(f"Vec no tiene método '.{expr.method}()' en el backend de C")
 

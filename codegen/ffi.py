@@ -18,7 +18,7 @@ class FFI:
     _VEC_FFI_ELEM = {"i32": ("int32_t", 4), "i64": ("int64_t", 8), "f32": ("float", 4), "f64": ("double", 8),
                      "bool": ("bool", 1), "u8": ("uint8_t", 1),
                      "u32": ("uint32_t", 4), "u64": ("uint64_t", 8),
-                     "i16": ("int16_t", 2)}
+                     "i16": ("int16_t", 2), "i8": ("int8_t", 1)}
 
     def _pipe_type_ok(self, ty: TypeAnn) -> bool:
         """Tipos que el protocolo de pipe del worker aislado sabe serializar
@@ -108,7 +108,7 @@ class FFI:
                 lines.append(f"    if (__scar_ok && !scar_ffi_write_f64(__scar_h->wfd, {arg})) __scar_ok = 0;\n")
             elif kind == "f32":
                 lines.append(f"    if (__scar_ok && !scar_ffi_write_f32(__scar_h->wfd, {arg})) __scar_ok = 0;\n")
-            elif kind in ("u8", "u32", "u64", "i16"):
+            elif kind in ("u8", "u32", "u64", "i16", "i8"):
                 lines.append(f"    if (__scar_ok && !scar_ffi_write_{kind}(__scar_h->wfd, {arg})) __scar_ok = 0;\n")
             elif kind == "bool":
                 lines.append(f"    if (__scar_ok && !scar_ffi_write_bool(__scar_h->wfd, (uint8_t){arg})) __scar_ok = 0;\n")
@@ -157,7 +157,7 @@ class FFI:
                 lines.append(
                     "    if (__scar_ok && !scar_ffi_read_f32(__scar_h->rfd, &__scar_gr)) __scar_ok = 0;\n"
                 )
-            elif ret_kind in ("u8", "u32", "u64", "i16"):
+            elif ret_kind in ("u8", "u32", "u64", "i16", "i8"):
                 lines.append(f"    {C_TYPE[ret_kind]} __scar_gr = 0;\n")
                 lines.append(
                     f"    if (__scar_ok && !scar_ffi_read_{ret_kind}(__scar_h->rfd, &__scar_gr)) __scar_ok = 0;\n"

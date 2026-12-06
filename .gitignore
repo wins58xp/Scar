@@ -8,6 +8,8 @@ native/lib/
 !native/scarsdl.c
 !native/scarhttp.c
 !native/scarproc.c
+!native/scarsyzygy.c
+!native/fathom/*.c
 # los binarios que deja `scar build` (archivos sin extensión en ejemplos/ y pruebas/)
 ejemplos/**/*
 !ejemplos/**/*.*

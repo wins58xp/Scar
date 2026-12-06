@@ -111,6 +111,8 @@ def cmd_lsp(args):
 
 def cmd_build(args):
     _apply_join_timeout(args)
+    if getattr(args, "rapido", False):
+        os.environ["SCAR_RAPIDO"] = "1"
     out_path = args.output or args.file.rsplit(".scar", 1)[0]
     if getattr(args, "lib", False) and not args.output:
         # libnombre.so, lo que espera ctypes.util.find_library / -lnombre
@@ -204,6 +206,11 @@ def main():
         "--lib", action="store_true",
         help="compila una librería compartida (.so) con las `export fn`, para llamarla "
              "desde otro lenguaje (Python con ctypes, C)",
+    )
+    p_build.add_argument(
+        "--rapido", action="store_true",
+        help="sin revisar desbordes de i32 e i64 ni índices fuera de rango (más rápido; "
+             "solo para programas ya probados sin --rapido)",
     )
     p_build.set_defaults(func=cmd_build)
 

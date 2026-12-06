@@ -1,0 +1,7 @@
+# espera: el tope de vec.punto_crelu(w, tope) es i16, se dio i32
+fn main() {
+    let a: Vec<i16> = [1, 2]
+    let w: Vec<i16> = [3, 4]
+    let t: i32 = 255
+    print(a.punto_crelu(w, t))
+}

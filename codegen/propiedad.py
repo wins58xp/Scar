@@ -11,7 +11,7 @@ from parser import (marca_new_generico,
     Ident, Call, AssignStmt, FieldAccess, StructLit, TryExpr, OkExpr, ErrExpr,
     SomeExpr, NoneExpr, MethodCall, hijos,
 )
-from types_ import TypeAnn, T_I32, T_STR, mensaje_movida
+from types_ import TypeAnn, T_I32, T_STR, mensaje_movida, COMP_MARK
 import lugares
 
 from .comun import (
@@ -439,6 +439,18 @@ class Propiedad:
             self.owner_stack[-1][name] = origin
             self._decl_frame[name] = len(self.owner_stack) - 1
 
+    def _mark_owner_en_su_frame(self, name: str, origin: str):
+        """Como _mark_owner, pero en el frame donde `name` se declaró (una
+        reasignación dentro de un if o un loop no la ata a ese frame, que la
+        soltaría al cerrarlo). Un parámetro no tiene frame anotado: es el de la
+        raíz de la fn."""
+        frame = self._decl_frame_of(name)
+        if frame is None:
+            frame = 0
+        if self.owner_stack:
+            self.owner_stack[frame][name] = origin
+            self._decl_frame[name] = frame
+
     def _decl_frame_of(self, name: str):
         """El índice en owner_stack del frame donde `name` se declaró por última
         vez (no cambia aunque pierda y recupere la propiedad), o None. Un alias
@@ -517,12 +529,16 @@ class Propiedad:
             return f"{self._clone_fn(ty)}({src})"
         if ty.name in ("Option", "Result", CHAN_MARK) and self._necesita_clonar(ty):
             return f"{self._clone_fn(ty)}({src})"
+        if ty.name == COMP_MARK:
+            # una Compartida se comparte: copiarla es contar una referencia más
+            return f"scar_compartida_incref({src})"
         return src
 
     def _necesita_clonar(self, ty) -> bool:
         """True si una copia de un valor de `ty` tiene algo que duplicar (o, para
         un Chan, una referencia que contar)."""
-        if ty.name == "str" or ty.name in self.structs or ty.name in (VEC_MARK, MAP_MARK, CHAN_MARK):
+        if ty.name == "str" or ty.name in self.structs or ty.name in (VEC_MARK, MAP_MARK, CHAN_MARK,
+                                                                           COMP_MARK):
             return True
         if ty.name == "Result":
             return True  # el mensaje de Err es siempre un str propio
@@ -562,6 +578,8 @@ class Propiedad:
         if ty.name == CHAN_MARK:
             ci = ty.args[0] if ty.args else T_I32
             return [f"{pad}scar_chan_decref_{self._mangled_name(ci)}({lv});"]
+        if ty.name == COMP_MARK:
+            return [f"{pad}scar_compartida_decref({lv});"]
         if ty.name == "str":
             return [f"{pad}scar_free((char*)({lv}));"]
         free_fn = self._struct_free_fn(ty)
@@ -575,6 +593,8 @@ class Propiedad:
         """Un campo Option/Result/Chan cuyo valor el struct posee: lo libera su
         {T}_free, lo copia su {T}_clone y, al construir o asignar, se toma lo
         propio y se copia lo prestado."""
+        if ty.name == COMP_MARK:
+            return True   # su referencia contada, como un campo Chan
         if ty.name not in ("Option", "Result", CHAN_MARK) or not self._necesita_clonar(ty):
             return False
         # también un Option/Result anidado: se saca del campo y se
@@ -1543,6 +1563,10 @@ class Propiedad:
                 # task, contado en el spawn).
                 inner = ty.args[0] if ty.args else T_I32
                 out.append(f"{pad}scar_chan_decref_{self._mangled_name(inner)}({name});")
+            elif ty.name == COMP_MARK:
+                # Compartida: lo mismo que un Chan (origen "comp": su let la trajo
+                # nueva, o es el parámetro de una task, contado en el spawn)
+                out.append(f"{pad}scar_compartida_decref({name});")
 
     def _alias_return_guards(self, expr, env) -> dict:
         """{raíz: variable} para cada variable que este `return` devuelve (tal

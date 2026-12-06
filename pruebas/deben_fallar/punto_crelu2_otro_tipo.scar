@@ -1,0 +1,6 @@
+# espera: a.punto_crelu2(wa, b, wb, tope): el argumento 2 tiene que ser otro Vec<i16>, se dio Vec<i32>
+fn main() {
+    let a: Vec<i16> = [1]
+    let b: Vec<i32> = [2]
+    print(a.punto_crelu2(a, b, a, 3))
+}

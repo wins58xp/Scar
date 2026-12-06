@@ -11,7 +11,7 @@ from parser import (marca_new_generico,
     ErrExpr, SomeExpr, NoneExpr, MethodCall, Node, hijos, block_always_returns,
     BreakStmt, block_never_falls_through,
 )
-from types_ import T_I32, numeric_result
+from types_ import T_I32, numeric_result, COMP_MARK
 
 from .comun import (
     CHAN_MARK, CodegenError, _expr_mentions_name, MAP_MARK, _raiz_fin_c,
@@ -332,6 +332,15 @@ class Sentencias:
             # crea una referencia propia (refcount=1). Un `let ch2 = ch1` no
             # incrementa, así que tampoco decrementa.
             self._mark_owner(stmt.name, "chan")
+        elif ty.name == COMP_MARK and self._comp_fresca(stmt.expr, env):
+            # Compartida: lo mismo que un Chan. Solo una referencia nueva
+            # (compartida_nueva(), .clonar(), una fn que devuelve una) hace dueña a
+            # la variable; `let t2 = t` es un alias, sin contar ni soltar nada.
+            self._mark_owner(stmt.name, "comp")
+        elif ty.name == COMP_MARK and self.owner_stack:
+            # un alias: sin dueña, pero con su frame anotado (si después recibe
+            # una tabla nueva, pasa a ser dueña ahí: _asignar_compartida)
+            self._decl_frame[stmt.name] = len(self.owner_stack) - 1
         elif self._is_ownable_type(ty) and self._let_from_param_returning_call(stmt, ty):
             # `let r = f(..., a, ...)` con f que devuelve siempre su parámetro k:
             # r es el objeto a (lo resuelve el helper).
@@ -694,6 +703,12 @@ class Sentencias:
             disc_ty = self.infer(stmt.expr, env)
         except CodegenError:
             disc_ty = None
+        if disc_ty is not None and disc_ty.name == COMP_MARK and self._comp_fresca(stmt.expr, env):
+            # `t.clonar()` o `crear()` sueltos: esa referencia nueva no la guarda
+            # nadie (si no, la tabla no se liberaba nunca)
+            out.append(f"{pad}scar_compartida_decref({code});")
+            self._flush_pending_expr_temps(out, pad)
+            return
         # Métodos cuyo valor es fresco, y una llamada a fn que devuelve un
         # valor fresco ({T}_free decide malloc o arena por el encabezado).
         if (
@@ -963,6 +978,25 @@ class Sentencias:
         out.append(f"{pad}scar_chan_decref_{self._mangled_name(inner)}({target_code});")
         out.append(f"{pad}{target_code} = {tmp};")
 
+    def _asignar_compartida(self, stmt, nombre, target_code, expr_code, env, out, pad):
+        """`t = otra` con t una variable Compartida. Si t es dueña de su referencia,
+        el valor nuevo pasa a ser propio (_comp_propia) y recién después se suelta
+        la vieja (así `t = t` no libera nada). Si t era un alias o un parámetro
+        prestado, no tiene nada que soltar: con un valor nuevo pasa a ser dueña;
+        con el de otro, sigue siendo un alias."""
+        if self._owner_origin(nombre) == "comp":
+            code = self._comp_propia(stmt.expr, expr_code, env, out, pad)
+            tmp = self._new_tmp()
+            out.append(f"{pad}ScarCompartida* {tmp} = {code};")
+            self._flush_pending_expr_temps(out, pad)
+            out.append(f"{pad}scar_compartida_decref({target_code});")
+            out.append(f"{pad}{target_code} = {tmp};")
+            return
+        out.append(f"{pad}{target_code} = {expr_code};")
+        self._flush_pending_expr_temps(out, pad)
+        if self._comp_fresca(stmt.expr, env):
+            self._mark_owner_en_su_frame(nombre, "comp")
+
     def _gen_assign_stmt(self, stmt, env, out, indent, rest, pad):
         if isinstance(stmt.target, FieldAccess) and self._destino_pasa_por_indice(stmt.target):
             # `v[i].campo = x`: el checker
@@ -1014,6 +1048,12 @@ class Sentencias:
             and self._owner_origin(root.name) == "chan"
         ):
             return self._asignar_a_chan_duena(stmt, root_ty, target_code, expr_code, env, out, pad)
+        if (
+            isinstance(stmt.target, Ident)
+            and root_ty is not None
+            and root_ty.name == COMP_MARK
+        ):
+            return self._asignar_compartida(stmt, root.name, target_code, expr_code, env, out, pad)
         if (
             isinstance(stmt.target, Ident)
             and root_ty is not None
@@ -1615,6 +1655,90 @@ class Sentencias:
             self._shadow_free_alias[(owner_idx, name)] = (shadow_tmp, cur)
 
     # ---- funciones y programa ----
+
+    def _es_hoja(self, decl):
+        """¿Puede esta fn saltarse la revisión de pila y el safepoint de prólogo?
+        Sí, si no está en ningún ciclo de llamadas (no puede recursar, directa ni
+        indirectamente): entonces cada llamada termina en un número acotado de
+        pasos salvo por sus loops, que traen su propio safepoint, y por las fn
+        que llama, que traen el suyo si lo necesitan. Las que llaman a algo que
+        no se sabe qué es (una fn recibida como valor) o lanzan tareas, se
+        quedan con el prólogo. (Medido en ajedrez-scar: el prólogo era casi la
+        mitad de las instrucciones del motor.)"""
+        cache = self.__dict__.setdefault("_hojas", {})
+        if not cache:
+            self._calcular_hojas(cache)
+        return cache.get(decl.name, False)
+
+    def _calcular_hojas(self, cache):
+        from parser import Call, MethodCall, Ident, FnDecl as _Fn
+        fns = [it for it in self.program.items if isinstance(it, _Fn) and not it.is_task]
+        nombres = {f.name for f in fns}
+        aristas = {}
+        dudosas = set()
+        builtin = self._nombres_builtin()
+        metodos = self._metodos_builtin()
+        modulos = self._nombres_modulo()
+        for f in fns:
+            sal = set()
+            pila = [f.body]
+            while pila:
+                n = pila.pop()
+                if isinstance(n, (list, tuple)):
+                    pila.extend(n)
+                    continue
+                if not hasattr(n, "__dict__"):
+                    continue
+                nombre = type(n).__name__
+                if nombre.startswith(("Spawn", "Lambda", "Closure")):
+                    dudosas.add(f.name)
+                if isinstance(n, Ident) and n.name in nombres:
+                    # una llamada, o la fn pasada como valor: arista igual
+                    sal.add(n.name)
+                if isinstance(n, Call) and not isinstance(n.callee, Ident):
+                    dudosas.add(f.name)
+                if isinstance(n, Call) and isinstance(n.callee, Ident):
+                    c = n.callee.name
+                    if c not in nombres and c not in builtin and c not in self.fn_sigs:
+                        dudosas.add(f.name)
+                if isinstance(n, MethodCall):
+                    if (isinstance(n.obj, Ident) and n.obj.name in modulos) or n.method not in metodos:
+                        dudosas.add(f.name)
+                for v in n.__dict__.values():
+                    if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
+                        pila.append(v)
+            aristas[f.name] = sal
+        # en un ciclo: se alcanza a sí misma
+        for f in fns:
+            if f.name in dudosas:
+                cache[f.name] = False
+                continue
+            vistos = set()
+            pila = list(aristas[f.name])
+            ciclo = False
+            while pila:
+                x = pila.pop()
+                if x == f.name:
+                    ciclo = True
+                    break
+                if x in vistos:
+                    continue
+                vistos.add(x)
+                pila.extend(aristas.get(x, ()))
+            cache[f.name] = not ciclo
+
+    def _nombres_builtin(self):
+        from type_checker import NOMBRES_BUILTIN
+        return NOMBRES_BUILTIN
+
+    def _nombres_modulo(self):
+        return getattr(self, "modulos_usados", None) or set()
+
+    def _metodos_builtin(self):
+        return {"len", "push", "pop", "clear", "contains", "get", "set", "insert", "remove",
+                "keys", "values", "trim", "split", "starts_with", "ends_with", "find", "replace",
+                "to_upper", "to_lower", "is_empty", "slice", "chars", "bytes", "byte_at"}
+
     def gen_fn(self, decl: FnDecl):
         (params, ret, env, param_list, out, prev_tbind, prev_ret_ty, prev_tmp,
          prev_fn_name, prev_vivos, vivos_usados) = self._fn_inicio(
@@ -1673,7 +1797,7 @@ class Sentencias:
         self._vivos_pub = {}
         self._vivos_hist = {}
         self._vivos_excluir = (
-            {p.name for p, t in zip(decl.params, params) if t.name == CHAN_MARK}
+            {p.name for p, t in zip(decl.params, params) if t.name in (CHAN_MARK, COMP_MARK)}
             if decl.is_task else set()
         )
         vivos_usados = False
@@ -1709,6 +1833,9 @@ class Sentencias:
                 # _gen_spawn ya incrementó el refcount: este parámetro decrementa una
                 # vez al cerrar (origen "chan").
                 self._mark_owner(p.name, "chan")
+            elif decl.is_task and t.name == COMP_MARK:
+                # lo mismo con una Compartida: el spawn le dio su referencia
+                self._mark_owner(p.name, "comp")
             elif decl.is_task and (t.name in self.structs or self._is_option_struct(t)):
                 # Un struct (o un Option<Struct>) que llega por spawn llegó movido: la
                 # task es su dueña.
@@ -1738,7 +1865,7 @@ class Sentencias:
         # Los parámetros que esta fn posee se registran antes del safepoint
         # (cancelar ahí también tiene que soltarlos).
         self._vivos_sync(body_env, out, "    ")
-        if self.has_tasks and not decl.is_task:
+        if self.has_tasks and not decl.is_task and not self._es_hoja(decl):
             out.append("    scar_safepoint();  // safepoint de prologo de fn\n")
         return body_env
 
@@ -1858,7 +1985,7 @@ class Sentencias:
         # llamador (medido: ~4-5% en 53_sensor_red_avanzada). Si algún día se
         # compila en varios .c, hay que revisar esto.
         static_kw = "" if decl.name == "main" else "static "
-        if decl.name != "main" and getattr(self, "_revisar_pila", False):
+        if decl.name != "main" and getattr(self, "_revisar_pila", False) and not self._es_hoja(decl):
             # ¿queda pila? (pila.c)
             body = "    SCAR_PILA_REVISAR();\n" + body
         return f"{static_kw}{self.c_type(ret)} {decl.name}({param_list}) {{\n{body}\n}}"

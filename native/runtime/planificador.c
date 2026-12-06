@@ -166,7 +166,8 @@ typedef struct ScarFibra {
     void *arg;
     void *resultado;
     void *tarea;                // el TaskContext (NULL para main)
-    int anclada;                // main: solo corre en el trabajador 0 (scar_listo)
+    int anclada;                // 0: corre donde toque; k + 1: solo en el trabajador k
+                                // (main: 1, el 0; una tarea de fijar_nucleo: el suyo)
     int fuera_del_cero;         // se está mudando del trabajador 0 (scar_mudar_fuera_del_cero)
     struct ScarFibra *sig;      // en una cola de listas
     atomic_int guardando;       // está dejando su hilo: no ponerla en cola todavía
@@ -208,6 +209,9 @@ typedef struct ScarTrab {
     // solo en el trabajador 0: main, lista para correr (ver scar_listo). Nadie
     // más la toma: no se roba ni va a una cola
     _Atomic(ScarFibra *) anclada;
+    // la tarea que fijar_nucleo dejó en este trabajador (a lo más una, y nunca
+    // en el 0, que es de main): la dueña del lugar `anclada`
+    _Atomic(ScarFibra *) fija;
     // main está en `anclada` porque cedió el turno ella misma (scar_ceder): la
     // próxima vez que el trabajador 0 busca trabajo, primero le toca a otra
     // fibra si hay. Si no, un bucle de main que espera cediendo (el de
@@ -474,7 +478,8 @@ static void scar_listo(ScarFibra *f, int como_siguiente) {
 // de ajedrez-scar: con GPU, la ventana dejaba de dibujarse). `cedio`: main dejó
 // el turno ella misma (ver anclada_cedio).
 static void scar_listo_anclada(ScarFibra *f, int cedio) {
-    ScarTrab *cero = &scar_trab[0];
+    // (main en el 0; una tarea fijada con fijar_nucleo, en el suyo)
+    ScarTrab *cero = &scar_trab[f->anclada - 1];
     atomic_store_explicit(&cero->anclada_cedio, cedio, memory_order_relaxed);
     atomic_store_explicit(&cero->anclada, f, memory_order_release);
     scar_barrera();
@@ -760,8 +765,9 @@ static void scar_ceder(void) {
 // ¿esta fibra le está ocupando el trabajador 0 a main, que espera para correr?
 // (main solo corre ahí: ver scar_listo)
 static inline int scar_main_espera(void) {
+    // (también una tarea fijada a este trabajador con fijar_nucleo)
     ScarTrab *t = scar_yo;
-    return t && t->id == 0 && t->actual && !t->actual->anclada
+    return t && t->actual && t->actual->anclada != t->id + 1
         && atomic_load_explicit(&t->anclada, memory_order_relaxed)
         && !atomic_load_explicit(&t->anclada_cedio, memory_order_relaxed);
 }
@@ -789,8 +795,21 @@ static inline int scar_hay_otras(void) {
                  || atomic_load_explicit(&scar_global_n, memory_order_relaxed) > 0);
 }
 
+// nucleo.c: lo que hay que hacer cuando termina una tarea fijada con
+// fijar_nucleo (soltar su núcleo y dejar de fijar el hilo del trabajador, que
+// va a correr otras). Corre en el hilo de ese trabajador.
+static void (*_Atomic scar_al_terminar_fija)(void *f);
+
 static void scar_fibra_fin(void *p) {
     ScarFibra *f = p;
+    if (f->anclada > 1) {
+        // primero deja libre su trabajador y después su núcleo (nucleo.c): quien
+        // tome el núcleo encuentra el trabajador libre
+        ScarFibra *yo = f;
+        atomic_compare_exchange_strong(&scar_trab[f->anclada - 1].fija, &yo, NULL);
+        void (*fin)(void *) = atomic_load(&scar_al_terminar_fija);
+        if (fin) fin(f);
+    }
     void *tarea = f->tarea, *res = f->resultado;
 #if defined(__SANITIZE_THREAD__)
     __tsan_destroy_fiber(f->tsan_fibra);
@@ -798,6 +817,49 @@ static void scar_fibra_fin(void *p) {
     scar_pila_soltar(f->mapa);
     free(f);
     if (tarea) scar_tarea_fibra_termino(tarea, res);
+}
+
+// fijar_nucleo(k) desde una tarea (nucleo.c): la deja corriendo siempre en un
+// trabajador propio (el 1 + k % (trabajadores - 1) si está libre, si no el
+// siguiente libre; el 0 es de main), como main en el 0: nadie se la roba y no
+// va a ninguna cola, solo al lugar `anclada` de su trabajador. Un trabajador
+// tiene a lo más una fijada (`fija`); si no queda ninguno libre, no se fija
+// (devuelve 0). Una tarea ya fijada que se fija de nuevo se queda en su
+// trabajador (solo cambia el núcleo de su hilo). Devuelve 1 si quedó fijada, ya corriendo en
+// su trabajador (el hilo que nucleo.c fija al núcleo k), y 2 si es main (que
+// ya está fija en el 0).
+static int scar_fijar_fibra(int32_t k) {
+    if (!scar_livianas) return 2;   // SCAR_TAREAS=hilos: cada tarea es su hilo
+    ScarTrab *t = scar_yo;
+    if (!t || !t->actual) return 0;
+    ScarFibra *f = t->actual;
+    if (f->anclada == 1) return 2;
+    int n = scar_n_trab;
+    if (n < 2) return 0;
+    if (f->anclada > 1) return 1;   // ya tiene su trabajador: el hilo se fija al núcleo nuevo
+    // un trabajador libre: primero el 1 + k % (n - 1), si no el siguiente libre
+    int w0 = 1 + (int)((((long long)k % (n - 1)) + (n - 1)) % (n - 1)), w = -1;
+    for (int i = 0; i < n - 1 && w < 0; i++) {
+        int c = 1 + (w0 - 1 + i) % (n - 1);
+        ScarFibra *nadie = NULL;
+        if (atomic_compare_exchange_strong(&scar_trab[c].fija, &nadie, f)) w = c;
+    }
+    if (w < 0) return 0;
+    while (atomic_load(&scar_trab_creados) <= w) {
+        int antes = atomic_load(&scar_trab_creados);
+        scar_trab_crear(1);
+        if (atomic_load(&scar_trab_creados) == antes) {
+            ScarFibra *yo = f;
+            atomic_compare_exchange_strong(&scar_trab[w].fija, &yo, NULL);
+            return 0;
+        }
+    }
+    f->anclada = w + 1;
+    // ceder: vuelve al planificador y de ahí al lugar `anclada` del trabajador
+    // w, que la corre (si estaba corriendo otra, ésta le pide el turno en el
+    // próximo safepoint, como main)
+    scar_ceder();
+    return 1;
 }
 
 static void scar_fibra_entrada(void *p) {
@@ -1070,6 +1132,7 @@ static void scar_trab_crear(int forzar) {
         pthread_attr_t a;
         pthread_attr_init(&a);
         pthread_attr_setstacksize(&a, 256 * 1024);  // el planificador usa poca pila
+        scar_hilo_todos_los_nucleos(&a);   // no los de quien lo crea, si ése está fijo
         // se cuenta ANTES de crearlo: el hilo nuevo puede tomar una tarea
         // enseguida, y el detector de deadlock compara dormidos contra creados
         // (contado después, veía "todos dormidos" con este corriendo: un falso

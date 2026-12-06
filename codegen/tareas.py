@@ -4,7 +4,7 @@ aceptación de canales.
 """
 
 from parser import FnDecl, FieldAccess, StrLit
-from types_ import TypeAnn, T_I32, T_VOID
+from types_ import TypeAnn, T_I32, T_VOID, COMP_MARK
 
 from .comun import CHAN_MARK, CodegenError, literal_c, MAP_MARK, TASK_MARK, VEC_MARK
 
@@ -96,10 +96,14 @@ class Tareas:
                 self._note_owner_transfer(arg_expr, arg_ty)
         # cada Chan que cruza es una copia más del puntero: incref (quien lanza
         # sigue siendo dueño de la suya; _note_owner_transfer no toca un Chan)
-        for arg_expr, code, arg_ty in zip(call.args, args_code, params):
+        for j, (arg_expr, code, arg_ty) in enumerate(zip(call.args, args_code, params)):
             if arg_ty.name == CHAN_MARK:
                 inner = arg_ty.args[0] if arg_ty.args else T_I32
                 out.append(f"{pad}scar_chan_incref_{self._mangled_name(inner)}({code});")
+            elif arg_ty.name == COMP_MARK:
+                # la tarea recibe su propia referencia a la MISMA tabla: la de
+                # `t.clonar()` tal cual; la de otro (t, m.tt), con incref
+                args_code[j] = self._comp_propia(arg_expr, code, env, out, pad)
         tmp_args = self._new_tmp()
         out.append(f"{pad}{args_struct}* {tmp_args} = malloc(sizeof({args_struct}));")
         for p_name, code in zip(arg_names, args_code):

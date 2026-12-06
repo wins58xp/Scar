@@ -1,0 +1,6 @@
+# espera: vec.acumular() espera otro Vec<i16> (o un Vec de un entero que pase solo a i16, como Vec<i8>), se dio Vec<i32>
+fn main() {
+    let a: Vec<i16> = [1, 2]
+    let b: Vec<i32> = [3, 4]
+    a.acumular(b, 1)
+}

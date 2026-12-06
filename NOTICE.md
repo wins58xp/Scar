@@ -12,6 +12,15 @@ texto más corto que vuelve exactamente al mismo número.
 - Licencia: Apache-2.0 o Boost Software License 1.0, a elección. Los textos
   están en `native/ryu/LICENSE-Apache2` y `native/ryu/LICENSE-Boost`.
 
+## Fathom
+
+`native/fathom/`: la consulta de las tablas de finales Syzygy, que usa la
+librería `scarsyzygy` (`native/scarsyzygy.c`).
+
+- Autores: Ronald de Man (2013-2018), basil00 (2015) y Jon Dart (2016-2025) —
+  https://github.com/jdart1/Fathom
+- Licencia: MIT. El texto está en `native/fathom/LICENSE`.
+
 ## Fuentes DejaVu
 
 `native/scarfuente.h` y `native/scarfuente_mono.h`: los caracteres de DejaVu

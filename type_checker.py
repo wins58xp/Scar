@@ -35,12 +35,13 @@ from parser import (marca_new_generico, elemento_de_pop, Parser,
     BreakStmt, ContinueStmt, block_never_falls_through, Node, hijos, _ATRIBUTOS_NO_HIJOS,
 )
 from types_ import ESCALARES, ESCALARES_STR, NUMERICOS  # familias de tipos (types_.py)
-from types_ import (T_U8, T_U32, T_U64, T_I16, SIN_SIGNO, LITERAL_SE_ADAPTA, se_amplia, literal_entero_cabe, INT_RANGES)
-from types_ import ENTEROS
+from types_ import (T_U8, T_U32, T_U64, T_I16, T_I8, SIN_SIGNO, LITERAL_SE_ADAPTA, se_amplia, literal_entero_cabe, INT_RANGES)
+from types_ import ENTEROS, CRELU_RESULTADO as _CRELU_RESULTADO, arg_vec_leido
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_BOOL, T_VOID,
                     int_literal_type, numeric_result, numeric_mix_ok, literal_f32,
                     RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
-                    FILE_MARK, SOCKET_MARK, FN_MARK, LISTENER_MARK, FFI_SUPPORTED_TYPES)
+                    FILE_MARK, SOCKET_MARK, FN_MARK, LISTENER_MARK, FFI_SUPPORTED_TYPES,
+                    COMP_MARK)
 from fresh_owned import (es_compuesto_de_struct, resolve_consumed_option_params, resolve_consumed_params,
                          resolve_contenedores_prestados, resolve_returned_params, resolve_vec_fijos)
 from enum_match import bajar_enums, bajar_main_result
@@ -179,8 +180,16 @@ BUILTIN_FN_TYPES = {
     "to_u32": ([T_F64], T_U32),
     # to_u64(x): lo mismo, de 0 a 18.446.744.073.709.551.615 (tarea 3.5)
     "to_u64": ([T_F64], T_U64),
+    # bits_unos(x): cuántos bits en 1 tiene un u64 (popcount); bit_bajo(x): la
+    # posición del bit en 1 más bajo (0..63), 64 si x es 0. Para bitboards.
+    "bits_unos": ([T_U64], T_I32),
+    "bit_bajo": ([T_U64], T_I32),
+    # bit_alto(x): la posición del bit en 1 más alto (0..63), -1 si x es 0
+    "bit_alto": ([T_U64], T_I32),
     # to_i16(x): de -32.768 a 32.767 (tarea 3.6), con las mismas reglas
     "to_i16": ([T_F64], T_I16),
+    # to_i8(x): de -128 a 127 (los pesos de 8 bits de una red NNUE), igual
+    "to_i8": ([T_F64], T_I8),
     # suma_ciclica / resta_ciclica / mult_ciclica: la cuenta de dos enteros sin
     # signo del mismo tipo, dando la vuelta en vez de un panic (hashes, CRC,
     # números al azar). Los revisa su propio bloque en _infer/Call.
@@ -203,6 +212,12 @@ BUILTIN_FN_TYPES = {
     # independiente de scar_monotonic_now()/tasks) y BUILTINS en
     # interpreter.py (time.monotonic()).
     "now": ([], T_F64),
+    # fijar_nucleo(k): la tarea que la llama queda en el núcleo k (nucleo.c);
+    # en el intérprete no hace nada
+    "fijar_nucleo": ([T_I32], T_VOID),
+    # fijar_nucleo_libre(): un núcleo que ninguna otra tarea ni otro proceso
+    # tenga; da cuál (0 a n - 1) o -1 (en el intérprete, siempre -1)
+    "fijar_nucleo_libre": ([], T_I32),
     # arg(i): el i-ésimo argumento del programa en la línea de
     # comandos, contando desde 0 (el nombre del programa no es un argumento:
     # `scar run f.scar -- 1000` y `./f 1000` dan arg(0) = Some("1000") en los
@@ -239,6 +254,8 @@ BUILTIN_FN_TYPES = {
     "panic": ([T_STR], T_VOID),
     "read_pipe": ([T_I32], TypeAnn(RESULT, [T_STR])),
     "pipe_new": ([], TypeAnn(PIPE_MARK)),
+    # compartida_nueva(n): una Compartida de n u64 en cero (ver COMP_MARK)
+    "compartida_nueva": ([T_I32], TypeAnn(COMP_MARK)),
     "file_open": ([T_STR, T_STR], TypeAnn(RESULT, [TypeAnn(FILE_MARK)])),
     "tcp_connect": ([T_STR, T_I32], TypeAnn(RESULT, [TypeAnn(SOCKET_MARK)])),
     "tcp_listen": ([T_I32], TypeAnn(RESULT, [TypeAnn(LISTENER_MARK)])),
@@ -758,7 +775,7 @@ class Checker:
     # Los nombres de tipo que existen sin declararlos.
     TIPOS_DEL_LENGUAJE = types_.PRIMITIVE_NAMES | {
         RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
-        FILE_MARK, SOCKET_MARK, LISTENER_MARK, FN_MARK}
+        FILE_MARK, SOCKET_MARK, LISTENER_MARK, FN_MARK, COMP_MARK}
 
     def _check_nombres_de_tipos(self, program):
         """Cada nombre usado como tipo tiene que existir: uno del lenguaje, un
@@ -812,6 +829,17 @@ class Checker:
             self._fail(f"tipo desconocido: '{ty.name}'{pista}", nodo)
         for a in args:
             self._revisar_tipo(a, conocidos, nodo, avisados)
+        if any(a.name == COMP_MARK for a in args) and COMP_MARK not in avisados:
+            avisados.add(COMP_MARK)
+            self._fail_comp_adentro(ty.name, nodo)
+
+    def _fail_comp_adentro(self, donde, nodo):
+        """Una Compartida va sola (variable, parámetro, campo de struct, lo que
+        devuelve una fn): todavía no adentro de otro tipo (Vec, Map, Option,
+        Result, Chan, Task)."""
+        self._fail(
+            f"una Compartida no puede ir adentro de {donde}<...> (todavía): guárdala "
+            f"en una variable, un parámetro o un campo de struct", nodo)
 
     def _fail(self, msg, node=None):
         """Registra un error de tipo. `node` es el nodo AST más específico
@@ -843,7 +871,7 @@ class Checker:
             return
         _RESERVED = (set(ESCALARES_STR) | {"void", "Option", "Result"}
                      | {TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
-                        FILE_MARK, SOCKET_MARK, LISTENER_MARK})
+                        FILE_MARK, SOCKET_MARK, LISTENER_MARK, COMP_MARK})
         if decl.name in _RESERVED:
             self._fail(
                 f"extern type '{decl.name}' choca con un tipo integrado de SCAR",
@@ -1104,6 +1132,12 @@ class Checker:
         # `main` devuelve nada (sale con 0) o un i32, que es el
         # código de salida del proceso en los dos backends. Cualquier otro
         # tipo (f64, str...) no tiene una salida que los dos den igual.
+        if decl.is_task and decl.return_type is not None and decl.return_type.name == COMP_MARK:
+            # la tabla ya es de todas las tareas que la reciben: no hace falta
+            # devolverla por join (y el join copia lo que devuelve)
+            self._fail(
+                f"task '{decl.name}' no puede devolver una Compartida: la tarea que la "
+                f"lanzó ya la tiene, porque la compartió con ella", decl)
         if (decl.name == "main" and not decl.is_task and decl.return_type is not None
                 and decl.return_type not in (T_VOID, T_I32)):
             self._fail(
@@ -2637,6 +2671,21 @@ class Checker:
         if len(arg_types) != 1 or arg_types[0] not in (TypeAnn(VEC_MARK, [T_U8]), TypeAnn(VEC_MARK, [T_I32])):
             self._fail(f"{que}.write_bytes espera un Vec<u8>, o un Vec<i32> de bytes (0..255), se dio {arg_types}", expr)
 
+    def _check_comp_args(self, expr, arg_types, esperados):
+        """Los argumentos de un método de Compartida: cuántos y de qué tipo (un
+        literal entero se adapta a u64, como en un `let x: u64 = 5`)."""
+        if len(arg_types) != len(esperados):
+            self._fail(
+                f"Compartida.{expr.method}() espera {len(esperados)} argumento(s), "
+                f"se dio {len(arg_types)}", expr)
+            return
+        for k, (esp, dado) in enumerate(zip(esperados, arg_types)):
+            if not self._compatible(esp, dado, expr.args[k]):
+                que = "el índice" if esp == T_I32 else "el valor"
+                self._fail(
+                    f"Compartida.{expr.method}(): {que} debe ser {esp!r}, se dio {dado!r}",
+                    expr.args[k])
+
     def _check_read_bytes(self, expr, arg_types, quien):
         """`.read_bytes(n)` y `.read_u8(n)` sobre File/Socket, n: i32.
         Devuelven Result<Vec<i32>> / Result<Vec<u8>> con bytes 0..255 (ver
@@ -2717,7 +2766,7 @@ class Checker:
         root_name = self._lvalue_root_name(arg_expr)
         if root_name is None:
             return
-        if arg_ty.name in (CHAN_MARK, TASK_MARK):
+        if arg_ty.name in (CHAN_MARK, TASK_MARK, COMP_MARK):
             return
         camino = self._camino_campo(arg_expr) if isinstance(arg_expr, FieldAccess) else None
         if camino is not None and not env.is_borrowed(root_name):
@@ -2786,6 +2835,10 @@ class Checker:
             return [args[0], args[1]]
         if obj_ty.name == CHAN_MARK and args and metodo == "send":
             return [args[0]]
+        if obj_ty.name == COMP_MARK:
+            # un literal se adapta: t.poner(i, 7) sin escribir el 7 como u64
+            return {"poner": [T_I32, T_U64], "leer": [T_I32], "precargar": [T_I32],
+                    "poner_par": [T_I32, T_U64, T_U64], "buscar_par": [T_I32, T_U64]}.get(metodo, [])
         return []
 
     def _infer(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None,
@@ -2920,6 +2973,8 @@ class Checker:
                                 else None)
             inner = self._infer(expr.expr, env, fn, ret_ty, expected_ty=esperado_adentro)
             self._envolver_mueve(expr.expr, inner, env, fn)
+            if inner.name == COMP_MARK:
+                self._fail_comp_adentro(OPTION_MARK, expr)
             return TypeAnn(OPTION_MARK, [inner])
         if isinstance(expr, OkExpr):
             esperado_adentro = (expected_ty.args[0] if expected_ty is not None
@@ -2927,6 +2982,8 @@ class Checker:
                                 else None)
             inner = self._infer(expr.expr, env, fn, ret_ty, expected_ty=esperado_adentro)
             self._envolver_mueve(expr.expr, inner, env, fn)
+            if inner.name == COMP_MARK:
+                self._fail_comp_adentro(RESULT, expr)
             return TypeAnn(RESULT, [inner])
         if isinstance(expr, ErrExpr):
             self._infer(expr.expr, env, fn, ret_ty)  # se evalúa, tipo de error no forzado (prototipo)
@@ -3000,6 +3057,10 @@ class Checker:
                     self._fail(f"'{expr.op}' requiere enteros ({_lista_o(ENTEROS)}) a ambos lados, se dio {l!r} y {r!r}", expr)
                     return T_I32
                 ty = l if expr.op in ("<<", ">>") else numeric_result(l, r)
+                if ty is None:
+                    # (antes se caía el checker con un AttributeError)
+                    self._fail(f"'{expr.op}' con {l!r} y {r!r}: los dos lados tienen que ser del mismo entero", expr)
+                    return T_I32
                 expr.tipo_int = ty.name
                 return ty
             if expr.op in ("==", "!="):
@@ -3372,7 +3433,8 @@ class Checker:
             elif not getattr(expr, "_pedazo_ok", False):
                 self._fail("un pedazo 'v[a..b]' se guarda con 'let p = v[a..b]' o adentro de una variable de "
                            "esta fn ('let c = Capa { w: v[a..b] }', 'lista.push(v[a..b])', 'c.w = v[a..b]'), "
-                           "se usa con .suma(), .punto(), .acumular() y .llenar() ('v[a..b].suma()', "
+                           "se usa con .suma(), .punto(), .acumular(), .llenar(), .copiar() y .punto_crelu() "
+                           "('v[a..b].suma()', "
                            "'w.punto(v[a..b])', 'v[a..b].acumular(w, k)', 'v[a..b].llenar(0)'), se pasa a una "
                            "fn que no le cambia el largo ('normalizar(v[a..b])') o, si es de un parámetro, se "
                            "devuelve. Es una vista de otro Vec, no un Vec propio: acá no puede ir. Para una "
@@ -3894,14 +3956,16 @@ class Checker:
             if isinstance(expr.obj, (IndexExpr, FieldAccess)) and expr.method in self._METODOS_DE_LUGAR:
                 # `m[i].len()`, `red[i].pesos.push(x)`: el método trabaja en el lugar
                 expr.obj._en_lugar = True
-            if isinstance(expr.obj, SliceExpr) and expr.method in ("suma", "punto", "acumular", "llenar"):
-                expr.obj._pedazo_ok = True  # w[a..b].suma(), .punto(x), .acumular(x, k), .llenar(x)
-            if expr.method in ("punto", "acumular") and expr.args:
-                a = expr.args[0]
-                if isinstance(a, (IndexExpr, FieldAccess)):
-                    a._en_lugar = True  # el otro Vec se presta
-                elif isinstance(a, SliceExpr):
-                    a._pedazo_ok = True
+            if isinstance(expr.obj, SliceExpr) and expr.method in ("suma", "punto", "acumular", "llenar",
+                                                                    "copiar", "punto_crelu", "acumular_desde",
+                                                                    "punto_crelu2", "precargar"):
+                expr.obj._pedazo_ok = True  # w[a..b].suma(), .punto(x), .acumular(x, k), .llenar(x), .copiar(x)
+            for j, a in enumerate(expr.args):
+                if arg_vec_leido(expr.method, j):
+                    if isinstance(a, (IndexExpr, FieldAccess)):
+                        a._en_lugar = True  # el otro Vec se presta
+                    elif isinstance(a, SliceExpr):
+                        a._pedazo_ok = True
             if expr.method == "punto":
                 for a in expr.args:
                     if isinstance(a, (IndexExpr, FieldAccess)):
@@ -3970,6 +4034,39 @@ class Checker:
                 if expr.method in ("sender", "receiver"):
                     return obj_ty
                 self._fail(f"Chan no tiene método '.{expr.method}()'", expr)
+                return T_I32
+            if obj_ty.name == COMP_MARK:
+                # t.leer(i) / t.poner(i, x): atómicos relajados de 64 bits;
+                # t.clonar(): otra referencia al MISMO arreglo (no copia nada)
+                if expr.method == "leer":
+                    self._check_comp_args(expr, arg_types, [T_I32])
+                    return T_U64
+                if expr.method == "poner":
+                    self._check_comp_args(expr, arg_types, [T_I32, T_U64])
+                    return T_VOID
+                if expr.method == "precargar":
+                    # t.precargar(i): le pide a la memoria la entrada i antes de
+                    # leerla (no lee ni cambia nada; fuera de rango es un panic)
+                    self._check_comp_args(expr, arg_types, [T_I32])
+                    return T_VOID
+                if expr.method == "poner_par":
+                    # t.poner_par(i, a, b): t[i] = a y t[i + 1] = b de una vez (i par):
+                    # quien los lee con buscar_par ve los dos de antes o los dos nuevos
+                    self._check_comp_args(expr, arg_types, [T_I32, T_U64, T_U64])
+                    return T_VOID
+                if expr.method == "buscar_par":
+                    # t.buscar_par(i, a): lee t[i] y t[i + 1] de una vez (i par); si
+                    # t[i] es a, Some(t[i + 1]), si no None (una tabla de
+                    # transposición: la clave y el dato, sin la cuenta clave ^ dato)
+                    self._check_comp_args(expr, arg_types, [T_I32, T_U64])
+                    return TypeAnn(OPTION_MARK, [T_U64])
+                if expr.method == "largo":
+                    self._check_comp_args(expr, arg_types, [])
+                    return T_I32
+                if expr.method == "clonar":
+                    self._check_comp_args(expr, arg_types, [])
+                    return TypeAnn(COMP_MARK)
+                self._fail(f"Compartida no tiene método '.{expr.method}()'", expr)
                 return T_I32
             if obj_ty.name == PIPE_MARK:
                 if expr.method in ("read_fd", "write_fd"):
@@ -4116,6 +4213,51 @@ class Checker:
                                    expr)
                     expr.tipo_llenar = inner.name
                     return T_VOID
+                if expr.method == "copiar":
+                    # a.copiar(b): a[i] = b[i], los dos del mismo largo (si no,
+                    # panic). Si son dos pedazos del mismo Vec que se pisan, da lo
+                    # mismo que copiar b aparte primero (memmove).
+                    if inner.name not in NUMERICOS:
+                        self._fail(f"'.copiar()' es para un Vec de números ({_lista_o(NUMERICOS)}), y este es "
+                                   f"{obj_ty!r}", expr)
+                        return T_VOID
+                    if len(arg_types) != 1:
+                        self._fail(f"vec.copiar(otro) lleva 1 argumento, se dieron {len(arg_types)}", expr)
+                        return T_VOID
+                    if arg_types[0] != obj_ty:
+                        self._fail(f"vec.copiar() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                    elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
+                        self._fail("el Vec de vec.copiar(otro) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let otro = ...`)", expr.args[0])
+                    if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
+                        self._fail("'.copiar()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo",
+                                   expr)
+                    expr.tipo_reduccion = inner.name
+                    return T_VOID
+                if expr.method == "punto_crelu":
+                    # a.punto_crelu(w, tope): la suma de clamp(a[i], 0, tope) * w[i],
+                    # exacta. Para la salida de una red NNUE: Vec<i16> da i32 y
+                    # Vec<i32> da i64; panic si tope < 0, si los largos no son
+                    # iguales o si la suma no cabe en el tipo del resultado.
+                    res = TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
+                    if inner.name not in _CRELU_RESULTADO:
+                        self._fail(f"'.punto_crelu()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}", expr)
+                        return res
+                    if len(arg_types) != 2:
+                        self._fail(f"vec.punto_crelu(w, tope) lleva 2 argumentos, se dieron {len(arg_types)}", expr)
+                        return res
+                    if arg_types[0] != obj_ty:
+                        self._fail(f"vec.punto_crelu() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                    elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
+                        self._fail("el Vec de vec.punto_crelu(w, tope) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let w = ...`)", expr.args[0])
+                    if not self._compatible(inner, arg_types[1], expr.args[1]):
+                        self._fail(f"el tope de vec.punto_crelu(w, tope) es {inner!r}, se dio {arg_types[1]!r}"
+                                   f"{self._pista(inner, arg_types[1])}", expr.args[1])
+                    expr.tipo_reduccion = inner.name
+                    return res
+                if expr.method in ("acumular_desde", "punto_crelu2", "precargar"):
+                    return self._vec_nnue(expr, obj_ty, inner, arg_types)
                 if expr.method == "acumular":
                     # a.acumular(b, k): a[i] = a[i] + k * b[i] en su lugar.
                     # Cada elemento se calcula solo, así que el binario lo hace con
@@ -4128,8 +4270,11 @@ class Checker:
                     if len(arg_types) != 2:
                         self._fail(f"vec.acumular(otro, k) lleva 2 argumentos, se dieron {len(arg_types)}", expr)
                         return T_VOID
-                    if arg_types[0] != obj_ty:
-                        self._fail(f"vec.acumular() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                    if arg_types[0] != obj_ty and not self._vec_mas_angosto(arg_types[0], inner):
+                        self._fail(f"vec.acumular() espera otro {obj_ty!r}"
+                                   + (f" (o un Vec de un entero que pase solo a {inner!r}, como Vec<i8>)"
+                                      if inner.name in ENTEROS else "")
+                                   + f", se dio {arg_types[0]!r}", expr.args[0])
                     elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
                         self._fail("el Vec de vec.acumular(otro, k) tiene que estar en una variable o en un campo: "
                                    "guarda primero el resultado (`let otro = ...`)", expr.args[0])
@@ -4426,14 +4571,66 @@ class Checker:
             return Checker._lectura_simple(expr.left) and Checker._lectura_simple(expr.right)
         if isinstance(expr, UnaryOp):
             return Checker._lectura_simple(expr.expr)
-        if isinstance(expr, MethodCall) and expr.method in ("len", "suma", "punto"):
+        if isinstance(expr, MethodCall) and expr.method in ("len", "suma", "punto", "punto_crelu", "punto_crelu2"):
             return Checker._lectura_simple(expr.obj) and all(Checker._lectura_simple(a) for a in expr.args)
         return False
 
     # lo que se puede leer o escribir directo de un elemento de un Vec (v[i].campo)
     _ESCALARES_LUGAR = ESCALARES
     # los métodos que trabajan sobre un lugar sin sacarlo del Vec (m[i].len())
-    _METODOS_DE_LUGAR = ("len", "get", "suma", "punto", "acumular", "llenar", "set", "push", "pop", "replace")
+    @staticmethod
+    def _vec_mas_angosto(ty, inner):
+        """¿ty es un Vec de un entero que pasa solo al entero `inner` (Vec<i8>
+        para un acumulador de i16)? Lo pueden tomar acumular y acumular_desde."""
+        return (ty.name == VEC_MARK and len(ty.args) == 1 and inner.name in ENTEROS
+                and ty.args[0].name in ENTEROS and se_amplia(ty.args[0].name, inner.name))
+
+    def _vec_nnue(self, expr, obj_ty, inner, arg_types):
+        """Los tres de una red NNUE que van más allá de acumular y punto_crelu:
+
+        - d.acumular_desde(o, w1, s1, w2, s2, w3, s3): d[i] = o[i] + s1 * w1[i]
+          + s2 * w2[i] + s3 * w3[i], de una pasada (copiar y tres acumular);
+        - a.punto_crelu2(wa, b, wb, tope): a.punto_crelu(wa, tope) +
+          b.punto_crelu(wb, tope), de una vez;
+        - v.precargar(): le pide al procesador que vaya trayendo el Vec (o el
+          pedazo) a la caché; no lee ni cambia nada."""
+        m = expr.method
+        nombres = {"acumular_desde": "d.acumular_desde(o, w1, s1, w2, s2, w3, s3)",
+                   "punto_crelu2": "a.punto_crelu2(wa, b, wb, tope)", "precargar": "v.precargar()"}[m]
+        cuantos = {"acumular_desde": 7, "punto_crelu2": 4, "precargar": 0}[m]
+        res = T_VOID if m != "punto_crelu2" else TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
+        if m == "precargar":
+            if inner.name not in ESCALARES:
+                self._fail(f"'.precargar()' es para un Vec de números o de bool, y este es {obj_ty!r}", expr)
+                return res
+        elif inner.name not in _CRELU_RESULTADO:
+            self._fail(f"'.{m}()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}", expr)
+            return res
+        if len(arg_types) != cuantos:
+            self._fail(f"{nombres} lleva {cuantos} argumentos, se dieron {len(arg_types)}", expr)
+            return res
+        if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
+            self._fail(f"'.{m}()' es para un Vec en una variable o en un campo, o un pedazo (`v[a..b]`)", expr)
+        filas = [t for j, t in enumerate(arg_types) if m == "acumular_desde" and j in (1, 3, 5)]
+        for j, (a, t) in enumerate(zip(expr.args, arg_types)):
+            if arg_vec_leido(m, j):
+                if m == "acumular_desde" and j in (1, 3, 5) and t != obj_ty and self._vec_mas_angosto(t, inner):
+                    if any(f != t for f in filas):
+                        self._fail(f"{nombres}: las tres filas tienen que ser del mismo tipo (se dieron "
+                                   f"{', '.join(repr(f) for f in filas)})", a)
+                elif t != obj_ty:
+                    self._fail(f"{nombres}: el argumento {j + 1} tiene que ser otro {obj_ty!r}, se dio {t!r}", a)
+                elif not Parser._is_place(a) and not isinstance(a, SliceExpr):
+                    self._fail(f"el Vec del argumento {j + 1} de {nombres} tiene que estar en una variable o en un "
+                               "campo, o ser un pedazo: guarda primero el resultado (`let w = ...`)", a)
+            elif not self._compatible(inner, t, a):
+                self._fail(f"el argumento {j + 1} de {nombres} es {inner!r}, se dio {t!r}{self._pista(inner, t)}", a)
+        expr.tipo_reduccion = inner.name
+        return res
+
+    _METODOS_DE_LUGAR = ("len", "get", "suma", "punto", "acumular", "llenar", "copiar", "punto_crelu",
+                         "acumular_desde", "punto_crelu2", "precargar",
+                         "set", "push", "pop", "replace")
 
     @staticmethod
     def _pasa_por_indice(expr):

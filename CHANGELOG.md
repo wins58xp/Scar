@@ -1,5 +1,98 @@
 # Cambios
 
+## 0.5.0
+
+### Nuevo
+
+- **`Compartida`: una tabla de números que comparten varias tareas.**
+  `compartida_nueva(n)` crea `n` números `u64` en cero; `t.leer(i)`,
+  `t.poner(i, x)`, `t.largo()` y `t.clonar()`. Pasarla a `spawn` o guardarla en
+  un campo de struct no la copia: todas las tareas ven la misma memoria, y se
+  libera cuando la suelta la última. Cada lectura y escritura es atómica (de 64
+  bits, sin orden entre números distintos), así que sirve para una tabla de
+  transposición compartida como la de Lazy SMP en un motor de ajedrez: se guarda
+  `[clave ^ dato, dato]` y una entrada mezclada se descarta sola al leer. Es el
+  único tipo compartido a propósito y solo guarda números. Fuera de rango es un
+  panic (sin revisar con `--rapido`). Todavía no puede ir adentro de un `Vec`,
+  `Map`, `Option` o canal, y una `task` no la devuelve (libro, §9.8).
+- **Cuentas de una red NNUE con SIMD.** `a.copiar(b)` (cada `a[i]` queda en
+  `b[i]`, los dos del mismo largo) y `a.punto_crelu(w, tope)` (la suma exacta de
+  `clamp(a[i], 0, tope) * w[i]`; `Vec<i16>` da `i32` y `Vec<i32>` da `i64`;
+  panic si `tope` es negativo o si el resultado no cabe). Con los pedazos
+  `acc[d..d + n]`, el rango se revisa una vez al entrar. En el binario,
+  `acumular` de `i16`, `u8` e `i32` va de una pasada sin saltos por elemento
+  (antes revisaba cada uno adentro del bucle) y `punto_crelu` de `i16` suma por
+  bloques que caben en 32 bits: con `-march=native` salen con AVX2
+  (`vpaddw`, `vpmaddwd`). Medido con un acumulador de 1024 `i16`, restar y sumar
+  una columna y la salida: unas 10 veces más rápido que el mismo cálculo con
+  `acc[i] = acc[i] + w[i]`. Un desborde de `acumular` sigue siendo un panic en
+  el mismo elemento que en `scar run` (con `--rapido`, da la vuelta). Ejemplos
+  `384_` a `384d_`, libro §6.
+- **AVX2 de a 16 elementos también con gcc.** `acumular` (con `k = 1` y
+  `k = -1`) y `punto_crelu` de `i16` van con intrínsecos AVX2 cuando el
+  procesador los tiene, sea clang o gcc el que compila, y con el bucle de C de
+  siempre si no: dan exactamente lo mismo (cuentas enteras exactas). Y si no hay
+  clang, `scar build` usa `gcc -O3 -march=native` (antes `cc -O2`, sin AVX2):
+  restar y sumar una columna de 1024 `i16` y la salida, 2 millones de veces,
+  pasó de 4,6 s a 0,34 s sin clang.
+- **`t.poner_par(i, a, b)` y `t.buscar_par(i, a)` de una `Compartida`:** los dos
+  números de un par (`i` par) se escriben y se leen de una vez (`buscar_par` da
+  `Some(t[i + 1])` si `t[i]` es `a`): una tabla de transposición sin la cuenta
+  `clave ^ dato` ni entradas mezcladas. En x86 con AVX, una instrucción de 16
+  bytes; si no (o con TSan), un candado corto. La tabla queda alineada a 16.
+  Ejemplos `388_` y `388b_`, libro §9.8.
+- **`fijar_nucleo(k)`:** la tarea que la llama corre siempre en el núcleo `k`.
+  Con tareas livianas queda en un trabajador propio, como main en el 0 (nadie
+  se la roba), y ese hilo, fijo en el núcleo; con `SCAR_TAREAS=hilos`, su hilo.
+  Los hilos que se crean después no heredan el núcleo de quien los crea. Es un
+  pedido: en `scar run` no hace nada. Ejemplo `389_`, libro §9.8.
+- **`fijar_nucleo_libre()`:** como `fijar_nucleo`, pero elige un núcleo que
+  ninguna otra tarea ni otro proceso tenga (un archivo de bloqueo con `flock`
+  por núcleo, `/tmp/scar-nucleo-<n>.lock`, que el sistema suelta cuando el
+  proceso termina, aunque sea por un kill) y dice cuál, o -1. Para un banco con
+  varios motores, cada uno en su proceso: con `fijar_nucleo(k)` todos pedían los
+  mismos. Cuando una tarea fijada termina, su núcleo queda libre y el hilo de su
+  trabajador deja de estar fijo (también con `fijar_nucleo`). Una tarea se fija
+  en cualquier trabajador libre, no solo en el `1 + k % (n - 1)`.
+  Probado con varios procesos a la vez.
+- **Arreglado:** un método sobre una `Compartida` recién hecha
+  (`compartida_nueva(4).leer(0)`) la dejaba sin soltar.
+- **El tipo `i8`** (-128 a 127), con las reglas de `i16`: desbordar es un panic,
+  pasa solo a `i16`, `i32`, `i64`, `f32` y `f64`, y `to_i8(x)` al revés. Para
+  pesos de 8 bits de una red NNUE: un `Vec<i16>` puede `acumular` un `Vec<i8>`
+  (cada peso se ensancha al leerlo) y las filas de `acumular_desde` pueden ser
+  `Vec<i8>`; con AVX2 van de a 16. `acumular` sobre un `Vec<i8>` también.
+  `test_con_signo.py` prueba los 256 valores; ejemplos `387_` y `387b_`, libro
+  §2.4.
+- **La jugada de una red NNUE de una pasada.** `d.acumular_desde(o, w1, s1, w2,
+  s2, w3, s3)`: `d[i] = o[i] + s1 * w1[i] + s2 * w2[i] + s3 * w3[i]` (lo de
+  `copiar` y tres `acumular`, recorriendo la memoria una vez; exacta, y solo el
+  resultado tiene que caber). Con AVX2, `i16` y cada `s` en -1, 0 o 1, va de a 16;
+  sin `--rapido`, antes revisa de a 8 en 32 bits que todo quepa. Medido en esta
+  máquina con `--rapido` (512 `i16`, tres filas): de 1,6 a 2 veces más rápido que
+  `copiar` y tres `acumular`. `a.punto_crelu2(wa, b, wb, tope)`: las dos salidas de
+  una vez. `v.precargar()` (o de un pedazo): pide a la caché cada línea de 64
+  bytes. Ejemplos `386_` a `386c_`; `test_nnue_simd.py` los prueba al azar, con y
+  sin AVX2, con `--rapido` y con panics; libro §6.
+- **`acumular` de `i16`, `u8` e `i32`, metido en el que llama.** Después de
+  786fde5 el motor de ajedrez con `--rapido` quedó más lento (de 2,22 a 2,04 M
+  nodos por segundo en un Ryzen 5 5600X): con la versión AVX2, la función
+  creció y el compilador dejó de meterla en el que llama, y con un acumulador de
+  32 la llamada costaba más que el bucle. Ahora el camino de siempre va
+  `always_inline` (con el `k` escrito en la llamada queda solo el bucle de ese
+  `k`, y con `--rapido` sin la cuenta del desborde) y lo raro (Vec que se pisan,
+  un desborde) en una función fría aparte. Medido con callgrind (compilado para
+  Zen 3), las instrucciones de la búsqueda del motor bajaron un 25 % respecto
+  de antes de 786fde5.
+- **`t.precargar(i)` de una `Compartida`:** le pide al procesador que traiga la
+  entrada `i` a la caché (el prefetch de la tabla de transposición de un motor
+  de ajedrez); no lee ni cambia nada, en `scar run` no hace nada, y fuera de
+  rango es un panic como `t.leer(i)`. Ejemplos `385_` y `385b_`, libro §9.8.
+- **`--rapido` saca los chequeos que quedaban en los bucles:** `v[i] = x` de un
+  `Vec` de números (el índice), `-x` de `i32`, y `+`, `-`, `*` y `-x` de `i64`
+  (dan la vuelta, como los de `i32`). La división por cero sigue siendo un
+  panic. Libro §12.4.
+
 ## 0.4.1
 
 Solo arreglos, sobre la 0.4.0. Los encontró un programa de ajedrez escrito entero

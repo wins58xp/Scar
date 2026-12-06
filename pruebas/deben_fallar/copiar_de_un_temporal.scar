@@ -1,0 +1,9 @@
+# espera: el Vec de vec.copiar(otro) tiene que estar en una variable o en un campo
+fn nuevo() -> Vec<i16> {
+    return [5, 6]
+}
+
+fn main() {
+    let a: Vec<i16> = [1, 2]
+    a.copiar(nuevo())
+}

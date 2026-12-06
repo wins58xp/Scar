@@ -1,0 +1,6 @@
+# espera: '.punto_crelu()' es para un Vec<i16> o un Vec<i32>
+fn main() {
+    let a: Vec<f32> = [1.0, 2.0]
+    let w: Vec<f32> = [3.0, 4.0]
+    print(a.punto_crelu(w, 1.0))
+}

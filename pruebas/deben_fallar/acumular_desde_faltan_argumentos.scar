@@ -1,0 +1,6 @@
+# espera: d.acumular_desde(o, w1, s1, w2, s2, w3, s3) lleva 7 argumentos, se dieron 3
+fn main() {
+    let d: Vec<i16> = [1]
+    let o: Vec<i16> = [2]
+    d.acumular_desde(o, o, 1)
+}

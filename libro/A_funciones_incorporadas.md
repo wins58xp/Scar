@@ -53,6 +53,7 @@ lenguaje, que acepta cualquier cantidad de valores de cualquier tipo.
 | `to_u32(x) -> u32` | lo mismo que `to_u8`, de 0 a 4.294.967.295 |
 | `to_u64(x) -> u64` | lo mismo que `to_u8`, de 0 a 18.446.744.073.709.551.615 |
 | `to_i16(x) -> i16` | lo mismo que `to_u8`, de -32.768 a 32.767 |
+| `to_i8(x) -> i8` | lo mismo que `to_u8`, de -128 a 127 |
 | `suma_ciclica(a, b)`, `resta_ciclica(a, b)`, `mult_ciclica(a, b)` | la cuenta de dos enteros sin signo (`u8`, `u32` o `u64`; con dos de distinto tipo, el más ancho: un `u8` con un `u32` da `u32`) dando la vuelta en vez del panic de desborde: en `u8`, `suma_ciclica(200, 100)` es 44 y `resta_ciclica(3, 5)` es 254 |
 | `rand() -> f64` | número al azar en [0, 1), el mismo generador en los dos backends |
 | `seed(n: i32)` | fija la semilla de `rand()` de la tarea actual (las tareas que cree después derivan la suya de esta) |
@@ -77,6 +78,8 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | Función | Qué hace |
 |---|---|
 | `arg(i: i32) -> Option<str>` | el argumento número `i` del programa, desde 0 (§1.6) |
+| `fijar_nucleo(k: i32)` | la tarea que la llama corre siempre en el núcleo `k` del procesador (capítulo 9); en `scar run` no hace nada |
+| `fijar_nucleo_libre() -> i32` | como `fijar_nucleo`, en un núcleo que ninguna otra tarea ni otro programa tenga; da cuál, o -1 si no queda ninguno (en `scar run`, -1) |
 | `now() -> f64` | segundos de un reloj monotónico: sirve para restar dos lecturas y medir una duración, no como fecha |
 | `sleep(s: f64)` | espera `s` segundos (admite fracciones); si la tarea se cancela, se despierta |
 | `panic(m: str)` | termina la tarea con el mensaje `m`, en cascada hasta `main` (código de salida 1); cuenta como salida para "todos los caminos terminan en `return`" (§5.6) |
@@ -90,6 +93,7 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | `chan_new() -> Chan<T>`, `chan_new(cap)` | un canal; con `cap > 0`, `send()` espera si está lleno (§9.3) |
 | `inject_chan(t, c) -> Result<()>` | entrega un canal a una `task` que ya está corriendo (§17.4) |
 | `accept_chan() -> Option<Chan<T>>` | dentro de esa `task`, recoge el canal sin esperar (§17.4) |
+| `compartida_nueva(n) -> Compartida` | `n` números `u64` en cero que ven todas las tareas que la tienen: `t.leer(i)`, `t.poner(i, x)`, `t.largo()`, `t.clonar()` (§9.8) |
 
 Estas cinco no tienen argumentos de los que se pueda deducir `T`: el tipo sale
 de lo que espera el lugar donde se usan: la anotación del `let`

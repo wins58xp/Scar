@@ -58,10 +58,12 @@ BUILTIN_METHODS = {
     "Task": ["join"],
     "Chan": ["send", "recv", "try_recv", "close", "sender", "receiver"],
     "Pipe": ["read_fd", "write_fd"],
+    "Compartida": ["leer", "poner", "precargar", "poner_par", "buscar_par", "largo", "clonar"],
     "File": ["read_all", "read_bytes", "read_u8", "write", "write_bytes", "close"],
     "Socket": ["read", "read_bytes", "read_u8", "write", "write_bytes", "close"],
     "Listener": ["accept", "close", "puerto"],
-    "Vec": ["push", "get", "pop", "set", "replace", "len", "suma", "punto", "acumular", "llenar"],
+    "Vec": ["push", "get", "pop", "set", "replace", "len", "suma", "punto", "acumular", "llenar",
+            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"],
     "Map": ["set", "get", "remove", "len"],
     "str": ["len", "contains", "starts_with", "ends_with"],
 }

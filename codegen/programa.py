@@ -892,7 +892,7 @@ class Programa:
         # read_pipe/red y sleep sin tasks.
         needs_gnu_source = (
             needs_pthread or self.libreria or self.needs_read_pipe or self.needs_net_io
-            or self.needs_now or self.needs_sleep or bool(self.extern_sigs)
+            or self.needs_now or self.needs_sleep or self.needs_nucleo or bool(self.extern_sigs)
             or not self.libreria   # pilas.c: madvise, pthread_attr_setstack
         )
         # Cada bloque de struct lleva un encabezado de 8 bytes antes del
@@ -1039,6 +1039,9 @@ class Programa:
             # sleep_helper ya está definido en la rama con o sin tasks: acá solo
             # se decide si el programa lo usa.
             parts.append(sleep_helper)
+        if self.needs_nucleo:
+            # después del planificador, que tiene scar_fijar_fibra
+            parts.append(runtime_c.texto("nucleo"))
         if self.needs_iarith:
             parts.append(self._iarith_helper())
         if self.needs_idiv:
@@ -1079,6 +1082,9 @@ class Programa:
             )
         if self.needs_str_index:
             parts.append(str_index_helper)
+        if self.needs_compartida:
+            parts.append(runtime_c.texto(
+                "compartida", PANIC="scar_panic" if self.has_tasks else "scar_panic_main"))
         if self.needs_str_concat:
             parts.append(str_concat_helper)
         if self.needs_str_cmp:

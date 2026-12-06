@@ -418,6 +418,79 @@ fn main() {
 simple (un número, una variable, una cuenta): si hay que llamar a una función para
 calcularlo, se guarda antes en una variable.
 
+Para una red NNUE (la de los motores de ajedrez) hay dos más. `a.copiar(b)` deja
+en cada `a[i]` el `b[i]`, los dos del mismo largo (si son dos pedazos de la misma
+lista que se pisan, da lo mismo que copiar `b` aparte primero). Y
+`a.punto_crelu(w, tope)` suma `clamp(a[i], 0, tope) * w[i]`: cada elemento de `a`
+se lleva primero al rango de 0 a `tope`. Es para listas de `i16` (da un `i32`) o
+de `i32` (da un `i64`), y la suma es exacta: si no cabe, o si `tope` es negativo,
+es un panic.
+
+Con eso, el acumulador de un bando arranca copiando el sesgo, cada jugada le resta
+la columna de pesos de lo que sale y le suma la de lo que entra, y la salida es un
+`punto_crelu`. Los pedazos dicen desde dónde y cuántos: el rango se revisa una vez,
+al tomar el pedazo, y no en cada elemento:
+
+```scar
+fn main() {
+    let sesgo: Vec<i16> = [10, -20, 30, 0]
+    # una columna de 4 pesos por cada entrada
+    let w: Vec<i16> = [5, 5, 5, 5, 100, -100, 200, 7, -3, 2, 1, 0]
+    let salida: Vec<i16> = [2, -1, 1, 3]
+    let acc: Vec<i16> = [0, 0, 0, 0]
+    acc.copiar(sesgo)
+    acc.acumular(w[4..8], 1)
+    print(acc, acc.punto_crelu(salida, 127))
+    # la jugada: sale la entrada 1, entra la 2
+    acc.acumular(w[4..8], -1)
+    acc.acumular(w[8..12], 1)
+    print(acc, acc.punto_crelu(salida, 127))
+}
+```
+
+```
+[110, -120, 230, 7] 368
+[7, -18, 31, 0] 45
+```
+
+Con `i16`, `acumular` sigue siendo un panic si un elemento no cabe, como
+`acc[i] = acc[i] + w[i]`. En el binario, `acumular` de `i16` e `i32` y
+`punto_crelu` de `i16` son bucles sin saltos por elemento: con `scar build` (que
+compila con `-march=native`) salen con las instrucciones vectoriales del
+procesador (AVX2 en uno de x86 de los últimos años), y en `scar run` son un bucle
+normal que da lo mismo.
+
+Hay tres más para cuando importa cada nanosegundo:
+
+- `d.acumular_desde(o, w1, s1, w2, s2, w3, s3)` deja en cada `d[i]` el
+  `o[i] + s1 * w1[i] + s2 * w2[i] + s3 * w3[i]`: lo mismo que `d.copiar(o)` y tres
+  `acumular`, pero recorriendo la memoria una sola vez. Una jugada que mueve una
+  pieza resta una columna y suma otra; si además come, resta una tercera (con
+  `s3 = 0`, esa fila no cuenta, pero igual tiene que ser un pedazo del mismo
+  largo). La cuenta es exacta y solo el resultado tiene que caber.
+  Las tres filas pueden ser de `i8` en un acumulador de `i16` (pesos de 8 bits,
+  la mitad de memoria), igual que el otro Vec de `acumular`.
+- `a.punto_crelu2(wa, b, wb, tope)` es `a.punto_crelu(wa, tope) +
+  b.punto_crelu(wb, tope)` de una vez (la salida con los dos bandos).
+- `w[a..b].precargar()` le pide al procesador que vaya trayendo esas filas a la
+  caché mientras el programa sigue; no lee ni cambia nada, y en `scar run` no
+  hace nada.
+
+```scar
+fn main() {
+    let antes: Vec<i16> = [10, 20, 30, 40]
+    let w: Vec<i16> = [1, 1, 1, 1, 5, 5, 5, 5, 100, 0, 0, 100]
+    let d: Vec<i16> = [0, 0, 0, 0]
+    w[4..8].precargar()
+    d.acumular_desde(antes, w[0..4], -1, w[4..8], 1, w[8..12], -1)
+    print(d, d.punto_crelu2(w[4..8], antes, w[0..4], 30))
+}
+```
+
+```
+[-86, 24, 34, -56] 360
+```
+
 Un pedazo también se le puede pasar a una función. Adentro es una lista como
 cualquiera, y lo que la función escribe queda en la lista original:
 

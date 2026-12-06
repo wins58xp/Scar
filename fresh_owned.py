@@ -54,6 +54,7 @@ from parser import (
     UnaryOp, WhileLetStmt, WhileStmt, hijos, Node,
 )
 from types_ import ESCALARES  # familias de tipos (types_.py)
+from types_ import COMP_MARK, arg_vec_leido
 
 FRESH = "F"
 # El `x` de `while let Some(x) = v.pop()` (también .get() y
@@ -609,6 +610,11 @@ class _ConsumeFinder:
             ty = self.struct_fields.get(ty.name, {}).get(c)
         if ty is None or ty.is_copy():
             return None
+        if ty.name == COMP_MARK:
+            # una Compartida no se mueve nunca (como en _move_if_needed): pasar
+            # `p.tt` a una task o a una fn la comparte, y p sigue siendo de quien
+            # la prestó
+            return None
         return k
 
     def _campo_contenedor_de_param(self, expr, alias, solo_option=False):
@@ -993,7 +999,7 @@ class _PrestamoFinder:
             self._ver(node.obj, True, node)
             for j, a in enumerate(node.args):
                 # el otro Vec de punto y de acumular solo se lee
-                self._ver(a, j == 0 and node.method in ("punto", "acumular"), node)
+                self._ver(a, arg_vec_leido(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             # indexar o tomar un pedazo (v[a..b]) solo lee
@@ -1070,7 +1076,8 @@ class _PrestamoFinder:
 # los préstamos: un error del análisis rechaza un programa, nunca deja pasar uno
 # que libere o agrande una vista.
 
-_METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar"])
+_METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar",
+                            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"])
 
 
 class _FijoFinder:
@@ -1125,7 +1132,7 @@ class _FijoFinder:
         if isinstance(node, MethodCall):
             self._ver(node.obj, node.method in _METODOS_FIJOS, node)
             for j, a in enumerate(node.args):
-                self._ver(a, j == 0 and node.method in ("punto", "acumular"), node)
+                self._ver(a, arg_vec_leido(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             for k, v in vars(node).items():

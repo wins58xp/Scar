@@ -38,7 +38,7 @@ from parser import (
     ForStmt, Ident, LetStmt, MatchExpr, Node, ParseError, Patron, Program,
     StructDecl, StructLit, WhileLetStmt, parse,
 )
-from types_ import FN_MARK, PRIMITIVE_NAMES, TypeAnn
+from types_ import FN_MARK, COMP_MARK, PRIMITIVE_NAMES, TypeAnn
 
 RAIZ_SCAR = os.path.dirname(os.path.abspath(__file__))
 DIR_LIB = os.path.join(RAIZ_SCAR, "lib")
@@ -47,6 +47,9 @@ DIR_LIB = os.path.join(RAIZ_SCAR, "lib")
 TIPOS_DEL_LENGUAJE = frozenset(PRIMITIVE_NAMES) | {
     "Option", "Result", "Task", "Chan", "Vec", "Map", "Pipe", "File", "Socket",
     "Listener", FN_MARK,
+    # sin esto, un `tt: Compartida` dentro de un módulo pasaba a ser un tipo
+    # del módulo (modu.Compartida) y t.leer() quedaba como i32 (ajedrez-scar)
+    COMP_MARK,
 }
 _PATRONES_DEL_LENGUAJE = {"_", "Some", "None", "Ok", "Err"}
 

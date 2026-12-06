@@ -60,6 +60,7 @@ necesitas cambiar uno, cópialo primero a una variable tuya (`let mut k = n`).
 | `u32`  | `let c: u32 = 4000000000` | entero de 0 a 4.294.967.295, sin signo   |
 | `u64`  | `let t: u64 = 5000000000` | entero de 0 a 18.446.744.073.709.551.615, sin signo |
 | `i16`  | `let m: i16 = -12000`     | entero de -32.768 a 32.767               |
+| `i8`   | `let p: i8 = -100`        | entero de -128 a 127                     |
 | `bool` | `true`, `false`       | verdadero o falso                            |
 | `str`  | `"hola"`              | texto (capítulo 7)                           |
 
@@ -423,10 +424,34 @@ fn main() {
 -2000 4 1000
 ```
 
+`i8`, de -128 a 127, tiene las mismas reglas en un rango todavía más chico (los
+bits, de 0 a 7 lugares). Sirve para guardar muchos números chicos en la mitad
+de memoria que `i16`: los pesos de 8 bits de una red neuronal, por ejemplo. Un
+`i8` pasa solo a `i16`, `i32`, `i64`, `f32` y `f64`; al revés, `to_i8(x)`. Un
+`Vec<i16>` puede `acumular` un `Vec<i8>` (capítulo 6).
+
+```scar
+fn main() {
+    let p: i8 = -100
+    let q = to_i8(27)
+    let r: i16 = p                         # un i8 pasa solo a i16
+    print(p + q, r * 300, -q, p >> 2)
+    let pesos: Vec<i8> = [127, -128, 5]
+    let acc: Vec<i16> = [1000, 1000, 1000]
+    acc.acumular(pesos, 2)
+    print(acc)
+}
+```
+
+```
+-73 -30000 -27 -25
+[1254, 744, 1010]
+```
+
 ## 2.5 Cuando un número no cabe
 
 SCAR no deja que un número se dé vuelta en silencio. Pasarse del máximo de un
-`i32`, de un `i64`, de un `i16`, de un `u8`, de un `u32` o de un `u64`, dividir un entero por cero, o `to_i32` de un valor que no
+`i32`, de un `i64`, de un `i16`, de un `i8`, de un `u8`, de un `u32` o de un `u64`, dividir un entero por cero, o `to_i32` de un valor que no
 cabe, es un **panic**: el programa se detiene y dice dónde y por qué (el
 capítulo 5 lo explica). Un número escrito que no cabe en ningún entero ni en
 un `f64` es un error del compilador, no un número cortado.

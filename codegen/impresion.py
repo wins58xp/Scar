@@ -5,7 +5,7 @@ helpers de C que lo escriben.
 
 from parser import Ident, Call, PrintExpr, FieldAccess, OkExpr, SomeExpr, MethodCall, TryExpr, marca_new_generico
 from types_ import ENTEROS, ESCALARES_STR, FLOTANTES  # familias de tipos (types_.py)
-from types_ import TypeAnn, T_I32
+from types_ import TypeAnn, T_I32, COMP_MARK
 import lugares
 import nombres_c
 
@@ -18,7 +18,7 @@ from .comun import (
 class Impresion:
     # ---- formato de print(), igual que scar_str() del intérprete ----
     def print_fmt(self, ty: TypeAnn):
-        if ty.name in ("i32", "u8", "i16"):
+        if ty.name in ("i32", "u8", "i16", "i8"):
             return "%d"   # un u8 o un i16 llega a printf como int
         if ty.name in ("i64", "u32"):
             return "%lld"  # el argumento va como (long long), ver print_arg (un u32 cabe)
@@ -40,6 +40,8 @@ class Impresion:
             return "%s"  # "<canal>", igual que el intérprete
         if ty.name == PIPE_MARK:
             return "%s"  # "<pipe>", igual que el intérprete
+        if ty.name == COMP_MARK:
+            return "%s"  # "<compartida>", igual que el intérprete
         if ty.name == FN_MARK:
             return "<fn %s>"  # "<fn doble>", igual que el intérprete
         if ty.name == TASK_MARK:
@@ -58,7 +60,7 @@ class Impresion:
         como argumento del snprintf."""
         if ty.name == "i32":
             return "%d", code
-        if ty.name in ("u8", "i16"):
+        if ty.name in ("u8", "i16", "i8"):
             return "%d", f"(int)({code})"
         if ty.name in ("i64", "u32"):
             return "%lld", f"(long long)({code})"
@@ -104,6 +106,8 @@ class Impresion:
         if ty.name == PIPE_MARK:
             # como ScarPipe.__repr__ del intérprete
             return "%s", '"<pipe>"'
+        if ty.name == COMP_MARK:
+            return "%s", '"<compartida>"'
         if ty.name == FN_MARK:
             # "<fn doble>", como el intérprete: el nombre sale de la tabla de las fn
             # usadas como valor (scar_fn_nombre)
@@ -382,6 +386,11 @@ class Impresion:
             return self._malloc_fmt_tmp(f"scar_fmt_{c_name}({code})", out, pad)
         if ty.name == PIPE_MARK:
             return '"<pipe>"', None
+        if ty.name == COMP_MARK:
+            # un texto fijo, como ScarCompartida.__repr__ (una nueva, `print(
+            # compartida_nueva(2))`, se suelta al terminar la sentencia)
+            self._capture_fresh_comp_arg(expr, code, env, out, pad)
+            return '"<compartida>"', None
         if ty.name == TASK_MARK:
             return self._texto_task(ty), None
         if ty.name == FN_MARK:

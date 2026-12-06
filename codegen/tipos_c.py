@@ -16,7 +16,7 @@ from . import runtime as runtime_c
 from .comun import (
     _SIGUE,
     C_TYPE, CHAN_MARK, CodegenError, FILE_MARK, FN_MARK, GENERIC_NAMES, LISTENER_MARK,
-    MAP_MARK, PIPE_MARK, SOCKET_MARK, TASK_MARK, VEC_MARK,
+    MAP_MARK, PIPE_MARK, SOCKET_MARK, TASK_MARK, VEC_MARK, COMP_MARK,
 )
 
 
@@ -108,6 +108,9 @@ class TiposC:
         if ty.name in (FILE_MARK, SOCKET_MARK, LISTENER_MARK, PIPE_MARK):
             # File/Socket/Listener/Pipe como parámetro: un descriptor que la fn usa
             # prestado; pasarlo por valor no cambia quién lo cierra.
+            return True
+        if ty.name == COMP_MARK:
+            # Compartida: un puntero a su bloque, con su contador (compartida.c)
             return True
         if ty.name in GENERIC_NAMES:
             # El T de un Option/Result: lo mismo que acepta _generic_c_type, a
@@ -221,6 +224,9 @@ class TiposC:
             return self._chan_c_type(ty)
         if ty.name == PIPE_MARK:
             return self._pipe_c_type()
+        if ty.name == COMP_MARK:
+            self.needs_compartida = True   # el runtime de compartida.c
+            return "ScarCompartida*"
         if ty.name == FILE_MARK:
             return self._file_c_type()
         if ty.name == SOCKET_MARK:
@@ -1087,6 +1093,7 @@ class TiposC:
             "u8": "scar_hash_i32",   # un u8 es exactamente un i32
             "u32": "scar_hash_i64",  # un u32 es exactamente un i64 (no siempre un i32)
             "i16": "scar_hash_i32",  # un i16 cabe entero en un i32
+            "i8": "scar_hash_i32",
             "u64": "scar_hash_i64",  # los mismos 64 bits (scar_hash_i64 los vuelve a uint64_t)
             "f64": "scar_hash_f64",
             "f32": "scar_hash_f64",  # un f32 es exactamente un f64

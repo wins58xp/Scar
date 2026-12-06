@@ -58,6 +58,9 @@ if [ -n "$cc" ]; then
     compilar scarproc "lanzar otros programas" \
         || echo "  ✗ libscarproc: no compiló (revisa con: $cc -shared -fPIC native/scarproc.c)"
 
+    compilar scarsyzygy "tablas de finales Syzygy (Fathom)" \
+        || echo "  ✗ libscarsyzygy: no compiló (revisa con: $cc -shared -fPIC native/scarsyzygy.c)"
+
     if command -v sdl2-config >/dev/null 2>&1; then
         # shellcheck disable=SC2046
         compilar scarsdl "ventanas, dibujo y sonido" $(sdl2-config --cflags --libs) \

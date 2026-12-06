@@ -1,0 +1,5 @@
+# espera: v.precargar() lleva 0 argumentos, se dieron 1
+fn main() {
+    let v: Vec<i16> = [1, 2]
+    v.precargar(1)
+}

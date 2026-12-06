@@ -4,10 +4,151 @@ devuelve su texto; _chan_c_type, _vec_c_type y _map_c_type (TiposC) las suman.
 """
 
 from types_ import ESCALARES, FLOTANTES, NUMERICOS  # familias de tipos (types_.py)
-from types_ import T_I32
+from types_ import T_I32, TypeAnn, CRELU_RESULTADO
 
 from .comun import panic_c, C_LIMITES, C_ANCHO_EXACTO
 
+
+
+# Con AVX2 (scar build compila con -march=native), acumular y punto_crelu de
+# i16 van con intrínsecos, de a 16 elementos, sea clang o gcc el que compila;
+# sin AVX2, el bucle de C de abajo (que el compilador vectoriza como pueda).
+# Dan exactamente lo mismo: son cuentas enteras exactas.
+_INCLUIR_AVX2 = "#if defined(__AVX2__)\n#include <immintrin.h>\n#endif\n"
+
+# acumular con k = 1 o k = -1: suma (o resta) de a 16, y el desborde por los
+# signos, como el bucle de C de abajo; el bit alto de cada i16 juntado en m
+_ACUMULAR_I16_AVX2 = (
+    "#if defined(__AVX2__)\n"
+    "    if (k == 1 || k == -1) {\n"
+    "        __m256i m = _mm256_setzero_si256();\n"
+    "        int32_t i = 0;\n"
+    "        if (k == 1) {\n"
+    "            for (; i + 16 <= n; i += 16) {\n"
+    "                __m256i x = _mm256_loadu_si256((const __m256i *)(a + i));\n"
+    "                __m256i y = @CARGAR_B@;\n"
+    "                __m256i r = _mm256_add_epi16(x, y);\n"
+    "                m = _mm256_or_si256(m, _mm256_and_si256(_mm256_xor_si256(x, r), _mm256_xor_si256(y, r)));\n"
+    "                _mm256_storeu_si256((__m256i *)(a + i), r);\n"
+    "            }\n"
+    "        } else {\n"
+    "            for (; i + 16 <= n; i += 16) {\n"
+    "                __m256i x = _mm256_loadu_si256((const __m256i *)(a + i));\n"
+    "                __m256i y = @CARGAR_B@;\n"
+    "                __m256i r = _mm256_sub_epi16(x, y);\n"
+    "                m = _mm256_or_si256(m, _mm256_and_si256(_mm256_xor_si256(x, y), _mm256_xor_si256(x, r)));\n"
+    "                _mm256_storeu_si256((__m256i *)(a + i), r);\n"
+    "            }\n"
+    "        }\n"
+    "        int malo = (_mm256_movemask_epi8(m) & (int)0xAAAAAAAAu) != 0;\n"
+    "        for (; i < n; i++) {\n"
+    "            int16_t r = (int16_t)(uint32_t)((uint32_t)a[i] + (uint32_t)k * (uint32_t)b[i]);\n"
+    "            malo |= k == 1 ? ((a[i] ^ r) & (b[i] ^ r)) < 0 : ((a[i] ^ b[i]) & (a[i] ^ r)) < 0;\n"
+    "            a[i] = r;\n"
+    "        }\n"
+    "        return malo;\n"
+    "    }\n"
+    "#endif\n"
+)
+
+# cómo se cargan 16 elementos de b como i16 en el camino AVX2 de acumular:
+# de un Vec<i16> tal cual, de un Vec<i8> (pesos de 8 bits) ensanchando
+_CARGAR_I16 = {
+    "i16": "_mm256_loadu_si256((const __m256i *)(b + i))",
+    "i8": "_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(b + i)))",
+}
+
+# punto_crelu de i16: clamp con max/min de a 16, vpmaddwd (de a dos productos
+# en cada carril de 32 bits) y bloques de un múltiplo de 16 que caben en
+# int32; lo que sobra al final, de a uno en int64
+_CRELU_I16_AVX2 = (
+    "#if defined(__AVX2__)\n"
+    "    if (bloque >= 16) {\n"
+    "        bloque &= ~15;\n"
+    "        const __m256i cero = _mm256_setzero_si256(), vt = _mm256_set1_epi16(tope);\n"
+    "        int32_t i = 0;\n"
+    "        while (n - i >= 16) {\n"
+    "            int32_t fin = n - i >= bloque ? i + bloque : i + ((n - i) & ~15);\n"
+    "            __m256i p = _mm256_setzero_si256();\n"
+    "            for (; i < fin; i += 16) {\n"
+    "                __m256i x = _mm256_loadu_si256((const __m256i *)(pa + i));\n"
+    "                x = _mm256_min_epi16(_mm256_max_epi16(x, cero), vt);\n"
+    "                p = _mm256_add_epi32(p, _mm256_madd_epi16(x, _mm256_loadu_si256((const __m256i *)(pw + i))));\n"
+    "            }\n"
+    "            __m128i q = _mm_add_epi32(_mm256_castsi256_si128(p), _mm256_extracti128_si256(p, 1));\n"
+    "            q = _mm_add_epi32(q, _mm_shuffle_epi32(q, 0x4e));\n"
+    "            q = _mm_add_epi32(q, _mm_shuffle_epi32(q, 0xb1));\n"
+    "            s += _mm_cvtsi128_si32(q);\n"
+    "        }\n"
+    "        for (; i < n; i++) {\n"
+    "            int32_t c = pa[i] < 0 ? 0 : (pa[i] > tope ? tope : pa[i]);\n"
+    "            s += (int64_t)c * pw[i];\n"
+    "        }\n"
+    "        n = 0;  /* ya está: el bucle de abajo no hace nada */\n"
+    "    }\n"
+    "#endif\n"
+)
+
+# acumular_desde de i16 con cada s en -1, 0 o 1, de a 16 (lo que sobra, de a
+# uno). `cabe` solo lee: la cuenta en 32 bits (dos mitades de 8) y si alguna
+# no cabe en i16. `avx2` escribe dando la vuelta (ya se sabe que cabe, o es
+# --rapido). @NP@ es el nombre del tipo.
+_DESDE_I16_AVX2 = (
+    "static inline __attribute__((always_inline)) __m256i scar_desde_paso_@NP@(__m256i r, const @TW@ *w, int16_t s) {\n"
+    "    __m256i x = @CARGAR16@;\n"
+    "    return s == 1 ? _mm256_add_epi16(r, x) : s == -1 ? _mm256_sub_epi16(r, x) : r;\n"
+    "}\n\n"
+    "static inline __attribute__((always_inline)) __m256i scar_desde_paso32_@NP@(__m256i r, const @TW@ *w, int16_t s) {\n"
+    "    __m256i x = @CARGAR8@;\n"
+    "    return s == 1 ? _mm256_add_epi32(r, x) : s == -1 ? _mm256_sub_epi32(r, x) : r;\n"
+    "}\n\n"
+    "static inline __attribute__((always_inline)) int scar_vec_acumular_desde_cabe_@NP@(int32_t n, const int16_t *o,\n"
+    "        const @TW@ *w1, int16_t s1, const @TW@ *w2, int16_t s2, const @TW@ *w3, int16_t s3) {\n"
+    "    const __m256i lo = _mm256_set1_epi32(-32768), hi = _mm256_set1_epi32(32767);\n"
+    "    __m256i malo = _mm256_setzero_si256();\n"
+    "    int32_t i = 0;\n"
+    "    for (; i + 8 <= n; i += 8) {\n"
+    "        __m256i r = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(o + i)));\n"
+    "        r = scar_desde_paso32_@NP@(r, w1 + i, s1);\n"
+    "        r = scar_desde_paso32_@NP@(r, w2 + i, s2);\n"
+    "        r = scar_desde_paso32_@NP@(r, w3 + i, s3);\n"
+    "        malo = _mm256_or_si256(malo, _mm256_or_si256(_mm256_cmpgt_epi32(r, hi), _mm256_cmpgt_epi32(lo, r)));\n"
+    "    }\n"
+    "    int m = !_mm256_testz_si256(malo, malo);\n"
+    "    for (; i < n; i++) {\n"
+    "        int32_t r = (int32_t)o[i] + s1 * w1[i] + s2 * w2[i] + s3 * w3[i];\n"
+    "        m |= r < -32768 || r > 32767;\n"
+    "    }\n"
+    "    return !m;\n"
+    "}\n\n"
+    "static inline __attribute__((always_inline)) void scar_vec_acumular_desde_avx2_@NP@(int32_t n, int16_t *d,\n"
+    "        const int16_t *o, const @TW@ *w1, int16_t s1, const @TW@ *w2, int16_t s2, const @TW@ *w3,\n"
+    "        int16_t s3) {\n"
+    "    int32_t i = 0;\n"
+    "    for (; i + 16 <= n; i += 16) {\n"
+    "        __m256i r = _mm256_loadu_si256((const __m256i *)(o + i));\n"
+    "        r = scar_desde_paso_@NP@(r, w1 + i, s1);\n"
+    "        r = scar_desde_paso_@NP@(r, w2 + i, s2);\n"
+    "        r = scar_desde_paso_@NP@(r, w3 + i, s3);\n"
+    "        _mm256_storeu_si256((__m256i *)(d + i), r);\n"
+    "    }\n"
+    "    for (; i < n; i++) {\n"
+    "        d[i] = (int16_t)(uint16_t)((uint32_t)o[i] + (uint32_t)(s1 * w1[i]) + (uint32_t)(s2 * w2[i])\n"
+    "            + (uint32_t)(s3 * w3[i]));\n"
+    "    }\n"
+    "}\n\n"
+)
+
+# cómo cargan las filas de acumular_desde: 16 como i16 (@CARGAR16@) y 8 como
+# i32 (@CARGAR8@, para la pasada que revisa), de un Vec<i16> o de un Vec<i8>
+_CARGAR_DESDE16 = {
+    "i16": "_mm256_loadu_si256((const __m256i *)w)",
+    "i8": "_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)w))",
+}
+_CARGAR_DESDE8 = {
+    "i16": "_mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)w))",
+    "i8": "_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)w))",
+}
 
 class Plantillas:
     def _chan_c_new_send(self, c_name, suf, impl_name, send_cancel_line, inner_c,
@@ -312,7 +453,10 @@ class Plantillas:
             # arena lo libera la arena); un str, con scar_free; un Chan, con decref.
             + (
                 f"static inline void scar_vec_set_{name_part}({c_name}* v, int32_t index, {inner_c} value) {{\n"
-                + self._vec_chequeo_indice()
+                # con --rapido, como v[i] al leer: sin chequeo si no hay que liberar
+                # lo que había (un número, un bool), que es el caso de los bucles calientes
+                + self._vec_chequeo_indice(rapido=not (inner_is_struct or inner.name == "str" or inner_is_chan
+                                                       or inner_is_vec or opt_con_dueno or inner_is_map))
                 + (
                     f"    {inner.name}_{'free_heap_fields' if self.has_tasks else 'free_fields'}(&v->data[index]);\n"
                     if inner_is_struct else
@@ -379,20 +523,89 @@ class Plantillas:
             f"}}\n\n"
         )
 
-    def _vec_c_acumular_entero(self, name_part, c_name, inner):
+    # el ancho en que cabe exacto a + k * b de cada tipo entero chico, para el
+    # camino rápido de acumular (los dos pasos se hacen con SIMD)
+    _ACUMULAR_RAPIDO = {"i16": ("int32_t", "uint32_t"), "u8": ("int32_t", "uint32_t"), "i8": ("int32_t", "uint32_t"),
+                        "i32": ("int64_t", "uint32_t")}
+
+    def _vec_c_acumular_entero(self, name_part, c_name, inner, otro=None, c_otro=None):
         """a.acumular(b, k) con enteros: a[i] = a[i] + k * b[i], la cuenta exacta
         (en 64 bits para i32, en 128 para i64), y panic en el primer elemento que
         no cabe en el tipo. En orden, como el intérprete (si a y b se pisan, da
-        lo mismo). Sale solo si el programa lo usa."""
+        lo mismo). Sale solo si el programa lo usa.
+
+        Con i16, u8 e i32, si a y b no se pisan (lo normal: el acumulador de una
+        red y una columna de pesos), va en una sola pasada sin saltos por
+        elemento, que sale con SIMD (AVX2 con -march=native): escribe el
+        resultado dando la vuelta y junta si alguno no cabía. Con k = 1 y k = -1
+        (sumar o restar una columna) ni siquiera ensancha: el desborde se ve en
+        los signos. Si alguno no cabía, deshace la pasada (dar la vuelta se
+        deshace exacto) y va el bucle en orden de siempre, que da el mismo panic
+        (la misma posición, los anteriores ya escritos) que el intérprete. Con
+        --rapido (SCAR_RAPIDO) no deshace: un desborde da la vuelta."""
+        # b puede ser de un entero más angosto que pasa solo al de a (pesos de
+        # i8 en un acumulador de i16): cada b[i] se ensancha al leerlo
+        otro = otro if otro is not None else inner
+        c_otro = c_otro if c_otro is not None else c_name
+        tb = self.c_type(otro)
+        if otro.name != inner.name:
+            name_part = f"{name_part}_de_{otro.name}"
         t = self.c_type(inner)
         pnc = panic_c(self.has_tasks)
         ancho = C_ANCHO_EXACTO[inner.name]
         lo, hi = C_LIMITES[inner.name]
-        return (
-            f"static __attribute__((unused)) void scar_vec_acumular_{name_part}({c_name} a, {c_name} b, {t} k) {{\n"
-            f"    if (a.len != b.len) {{\n"
-            f'        {pnc}("acumular: los Vec tienen largos distintos (%d y %d)", a.len, b.len);\n'
-            f"    }}\n"
+        rapido = ""
+        if inner.name in self._ACUMULAR_RAPIDO:
+            w, u = self._ACUMULAR_RAPIDO[inner.name]
+            # en sin signo: da la vuelta sin UB
+            vuelta = f"({t})({u})(({u})a[i] {{op}} ({u}){{kb}})"
+            signos = ""
+            if inner.name in ("i16", "i32", "i8"):
+                m = t  # el signo de cada carril, del ancho del elemento
+                signos = (
+                    # a + b no cabe si a y b tienen el mismo signo y r otro; a - b,
+                    # si a y b tienen signos distintos y r no tiene el de a
+                    f"    if (k == 1) {{\n"
+                    f"        {m} m = 0;\n"
+                    f"        for (int32_t i = 0; i < n; i++) {{\n"
+                    f"            {t} r = {vuelta.format(op='+', kb='b[i]')};\n"
+                    f"            m |= (a[i] ^ r) & (b[i] ^ r);\n"
+                    f"            a[i] = r;\n"
+                    f"        }}\n"
+                    f"        return m < 0;\n"
+                    f"    }}\n"
+                    f"    if (k == -1) {{\n"
+                    f"        {m} m = 0;\n"
+                    f"        for (int32_t i = 0; i < n; i++) {{\n"
+                    f"            {t} r = {vuelta.format(op='-', kb='b[i]')};\n"
+                    f"            m |= (a[i] ^ b[i]) & (a[i] ^ r);\n"
+                    f"            a[i] = r;\n"
+                    f"        }}\n"
+                    f"        return m < 0;\n"
+                    f"    }}\n"
+                )
+            rapido = (
+                (_INCLUIR_AVX2 if inner.name == "i16" else "") +
+                f"static inline __attribute__((always_inline)) int scar_vec_acumular_sin_{name_part}({t} *restrict a, "
+                f"const {tb} *restrict b, "
+                f"int32_t n, {t} k) {{\n"
+                + (_ACUMULAR_I16_AVX2.replace("@CARGAR_B@", _CARGAR_I16[otro.name])
+                   if inner.name == "i16" and otro.name in _CARGAR_I16 else "")
+                + signos +
+                f"    int malo = 0;\n"
+                f"    for (int32_t i = 0; i < n; i++) {{\n"
+                f"        {w} r = ({w})a[i] + ({w})k * ({w})b[i];\n"
+                f"        malo |= (r < ({w}){lo}) | (r > ({w}){hi});\n"
+                f"        a[i] = {vuelta.format(op='+', kb='k * (' + u + ')b[i]')};\n"
+                f"    }}\n"
+                f"    return malo;\n"
+                f"}}\n\n"
+                f"static inline void scar_vec_acumular_deshacer_{name_part}({t} *restrict a, const {tb} *restrict b, "
+                f"int32_t n, {t} k) {{\n"
+                f"    for (int32_t i = 0; i < n; i++) a[i] = {vuelta.format(op='-', kb='k * (' + u + ')b[i]')};\n"
+                f"}}\n\n"
+            )
+        lento = (
             f"    for (int32_t i = 0; i < a.len; i++) {{\n"
             f"        {ancho} r = ({ancho})a.data[i] + ({ancho})k * b.data[i];\n"
             f"        if (__builtin_expect(r < ({ancho}){lo} || r > ({ancho}){hi}, 0)) {{\n"
@@ -400,6 +613,274 @@ class Plantillas:
             f"        }}\n"
             f"        a.data[i] = ({t})r;\n"
             f"    }}\n"
+        )
+        largos = (
+            f"    if (__builtin_expect(a.len != b.len, 0)) {{\n"
+            f'        {pnc}("acumular: los Vec tienen largos distintos (%d y %d)", a.len, b.len);\n'
+            f"    }}\n"
+        )
+        if not rapido:
+            return (
+                f"static __attribute__((unused)) void scar_vec_acumular_{name_part}({c_name} a, {c_otro} b, {t} k) {{\n"
+                + largos + lento +
+                f"}}\n\n"
+            )
+        # El camino de siempre va entero en el que llama (always_inline: con
+        # el k escrito en la llamada, el compilador deja solo el bucle de ese
+        # k, y con --rapido borra la cuenta del desborde); lo raro (que se
+        # pisen, o que algo no quepa) va aparte, en una función fría, para que
+        # no lo agrande (medido con un acumulador de 32: sin esto la llamada no
+        # se metía en el que llama y costaba más que el bucle).
+        return rapido + (
+            f"static __attribute__((noinline, cold)) void scar_vec_acumular_lento_{name_part}({c_name} a, "
+            f"{c_otro} b, {t} k, int deshacer) {{\n"
+            f"    if (deshacer) scar_vec_acumular_deshacer_{name_part}(a.data, b.data, a.len, k);\n"
+            + lento +
+            f"}}\n\n"
+            f"static inline __attribute__((always_inline, unused)) void scar_vec_acumular_{name_part}({c_name} a, "
+            f"{c_otro} b, {t} k) {{\n"
+            + largos +
+            f"    uintptr_t xa = (uintptr_t)a.data, xb = (uintptr_t)b.data;\n"
+            f"    uintptr_t na = (uintptr_t)a.len * sizeof({t}), nb = (uintptr_t)b.len * sizeof({tb});\n"
+            f"    if (__builtin_expect(xa + na <= xb || xb + nb <= xa, 1)) {{\n"
+            f"        int malo = scar_vec_acumular_sin_{name_part}(a.data, b.data, a.len, k);\n"
+            f"#ifdef SCAR_RAPIDO\n"
+            f"        (void)malo;\n"
+            f"        return;\n"
+            f"#else\n"
+            f"        if (__builtin_expect(!malo, 1)) return;\n"
+            f"        scar_vec_acumular_lento_{name_part}(a, b, k, 1);\n"
+            f"        return;\n"
+            f"#endif\n"
+            f"    }}\n"
+            f"    scar_vec_acumular_lento_{name_part}(a, b, k, 0);\n"
+            f"}}\n\n"
+        )
+
+    def _vec_c_copiar(self, name_part, c_name, inner):
+        """a.copiar(b): a[i] = b[i] con memmove (si son dos pedazos del mismo Vec
+        que se pisan, da lo mismo que el intérprete, que copia b aparte primero).
+        Panic si los largos no son iguales. Sale solo si el programa lo usa."""
+        t = self.c_type(inner)
+        pnc = panic_c(self.has_tasks)
+        return (
+            f"static __attribute__((unused)) void scar_vec_copiar_{name_part}({c_name} a, {c_name} b) {{\n"
+            f"    if (a.len != b.len) {{\n"
+            f'        {pnc}("copiar: los Vec tienen largos distintos (%d y %d)", a.len, b.len);\n'
+            f"    }}\n"
+            f"    if (a.len > 0) memmove(a.data, b.data, (size_t)a.len * sizeof({t}));\n"
+            f"}}\n\n"
+        )
+
+    def _vec_c_crelu_suma(self, name_part, inner):
+        """La suma exacta de clamp(a[i], 0, tope) * w[i], sin chequeos (la usan
+        punto_crelu y punto_crelu2). Con i16 cada término cabe en tope * 32768,
+        así que va por bloques de los términos que caben juntos en un int32 (con
+        tope 255, de a 257; con AVX2, de un múltiplo de 16) y cada bloque se suma
+        a un int64. Con i32, cada término en int64 y la suma en 128 bits. Con una
+        guarda, para salir una sola vez aunque la usen los dos."""
+        t = self.c_type(inner)
+        guarda = f"SCAR_CRELU_SUMA_{name_part.upper()}"
+        if inner.name == "i16":
+            rt = "int64_t"
+            cuerpo = (
+                f"    int32_t bloque = tope == 0 ? (n > 0 ? n : 1) : (int32_t)(INT32_MAX / ((int64_t)tope * 32768));\n"
+                f"    int64_t s = 0;\n"
+                + _CRELU_I16_AVX2 +
+                f"    for (int32_t i = 0; i < n;) {{\n"
+                f"        int32_t fin = n - i > bloque ? i + bloque : n;\n"
+                f"        int32_t p = 0;\n"
+                f"        for (int32_t j = i; j < fin; j++) {{\n"
+                f"            int32_t c = pa[j] < 0 ? 0 : (pa[j] > tope ? tope : pa[j]);\n"
+                f"            p += c * (int32_t)pw[j];\n"
+                f"        }}\n"
+                f"        s += p;\n"
+                f"        i = fin;\n"
+                f"    }}\n"
+                f"    return s;\n"
+            )
+        else:
+            rt = "__int128"
+            cuerpo = (
+                f"    __int128 s = 0;\n"
+                f"    for (int32_t i = 0; i < n; i++) {{\n"
+                f"        int64_t c = pa[i] < 0 ? 0 : (pa[i] > tope ? tope : pa[i]);\n"
+                f"        s += c * (int64_t)pw[i];\n"
+                f"    }}\n"
+                f"    return s;\n"
+            )
+        return (
+            f"#ifndef {guarda}\n#define {guarda}\n"
+            + (_INCLUIR_AVX2 if inner.name == "i16" else "") +
+            f"static inline {rt} scar_vec_crelu_suma_{name_part}(const {t} *restrict pa, const {t} *restrict pw, "
+            f"int32_t n, {t} tope) {{\n"
+            + cuerpo +
+            f"}}\n#endif\n\n"
+        )
+
+    def _vec_c_punto_crelu(self, name_part, c_name, inner):
+        """a.punto_crelu(w, tope): la suma exacta de clamp(a[i], 0, tope) * w[i]
+        (la salida de una red NNUE). Vec<i16> da i32 y Vec<i32> da i64 (la cuenta,
+        en _vec_c_crelu_suma). Panic si tope < 0, si los largos no son iguales o
+        si el resultado no cabe; los mismos mensajes que el intérprete. Sale solo
+        si el programa lo usa."""
+        t = self.c_type(inner)
+        pnc = panic_c(self.has_tasks)
+        res = CRELU_RESULTADO[inner.name]
+        rt = self.c_type(TypeAnn(res))
+        lo, hi = C_LIMITES[res]
+        ancho = "int64_t" if inner.name == "i16" else "__int128"
+        return (
+            self._vec_c_crelu_suma(name_part, inner) +
+            f"static inline __attribute__((unused)) {rt} scar_vec_punto_crelu_{name_part}({c_name} a, {c_name} w, "
+            f"{t} tope) {{\n"
+            f"    if (tope < 0) {{\n"
+            f'        {pnc}("punto_crelu: el tope no puede ser negativo (%d)", (int)tope);\n'
+            f"    }}\n"
+            f"    if (a.len != w.len) {{\n"
+            f'        {pnc}("punto_crelu: los Vec tienen largos distintos (%d y %d)", a.len, w.len);\n'
+            f"    }}\n"
+            f"    {ancho} s = scar_vec_crelu_suma_{name_part}(a.data, w.data, a.len, tope);\n"
+            f"    if (s < ({ancho}){lo} || s > ({ancho}){hi}) {{\n"
+            f'        {pnc}("punto_crelu: el resultado no cabe en {res}");\n'
+            f"    }}\n"
+            f"    return ({rt})s;\n"
+            f"}}\n\n"
+        )
+
+    def _vec_c_punto_crelu2(self, name_part, c_name, inner):
+        """a.punto_crelu2(wa, b, wb, tope): a.punto_crelu(wa, tope) +
+        b.punto_crelu(wb, tope) de una vez (la salida de una red NNUE con los dos
+        bandos); exacta, y solo la suma tiene que caber. Mismos mensajes que el
+        intérprete."""
+        t = self.c_type(inner)
+        pnc = panic_c(self.has_tasks)
+        res = CRELU_RESULTADO[inner.name]
+        rt = self.c_type(TypeAnn(res))
+        lo, hi = C_LIMITES[res]
+        ancho = "int64_t" if inner.name == "i16" else "__int128"
+        return (
+            self._vec_c_crelu_suma(name_part, inner) +
+            f"static inline __attribute__((unused)) {rt} scar_vec_punto_crelu2_{name_part}({c_name} a, "
+            f"{c_name} wa, {c_name} b, {c_name} wb, {t} tope) {{\n"
+            f"    if (tope < 0) {{\n"
+            f'        {pnc}("punto_crelu2: el tope no puede ser negativo (%d)", (int)tope);\n'
+            f"    }}\n"
+            f"    if (a.len != wa.len) {{\n"
+            f'        {pnc}("punto_crelu2: los Vec tienen largos distintos (%d y %d)", a.len, wa.len);\n'
+            f"    }}\n"
+            f"    if (b.len != wb.len) {{\n"
+            f'        {pnc}("punto_crelu2: los Vec tienen largos distintos (%d y %d)", b.len, wb.len);\n'
+            f"    }}\n"
+            f"    {ancho} s = scar_vec_crelu_suma_{name_part}(a.data, wa.data, a.len, tope)\n"
+            f"        + scar_vec_crelu_suma_{name_part}(b.data, wb.data, b.len, tope);\n"
+            f"    if (s < ({ancho}){lo} || s > ({ancho}){hi}) {{\n"
+            f'        {pnc}("punto_crelu2: el resultado no cabe en {res}");\n'
+            f"    }}\n"
+            f"    return ({rt})s;\n"
+            f"}}\n\n"
+        )
+
+    def _vec_c_precargar(self, name_part, c_name, inner):
+        """v.precargar() (o de un pedazo): le pide al procesador que vaya
+        trayendo a la caché cada línea de 64 bytes del Vec; no lee ni cambia
+        nada (en el intérprete no hace nada)."""
+        t = self.c_type(inner)
+        return (
+            f"static inline __attribute__((unused)) void scar_vec_precargar_{name_part}({c_name} v) {{\n"
+            f"    const char *p = (const char *)v.data;\n"
+            f"    size_t nb = (size_t)v.len * sizeof({t});\n"
+            f"    for (size_t k = 0; k < nb; k += 64) __builtin_prefetch(p + k, 0, 3);\n"
+            f"}}\n\n"
+        )
+
+    def _vec_c_acumular_desde(self, name_part, c_name, inner, fila=None, c_fila=None):
+        """d.acumular_desde(o, w1, s1, w2, s2, w3, s3): d[i] = o[i] + s1 * w1[i] +
+        s2 * w2[i] + s3 * w3[i] (copiar y tres acumular de una pasada: la jugada de
+        una red NNUE, que saca una pieza y pone otra, o dos y una). La cuenta es
+        exacta y solo el resultado tiene que caber: si no, panic en el primer
+        elemento que no cabe, con los anteriores escritos, como el intérprete.
+
+        El bucle de C va en orden y lee cada o[i] y w[i] justo antes de escribir
+        d[i], así que da lo mismo que el intérprete aunque d se pise con otro.
+        Con AVX2, i16 y cada s en -1, 0 o 1, si d no se pisa con ningún w (y o es
+        d mismo, o tampoco se pisa), va de a 16: sin --rapido, primero una pasada
+        que solo lee y revisa que todo quepa (en 32 bits), y si cabe la que
+        escribe; si no cabe, el bucle en orden da el panic. Con --rapido, solo la
+        que escribe (un desborde da la vuelta)."""
+        # las filas pueden ser de un entero más angosto (pesos de i8): cada w[i]
+        # se ensancha al leerlo
+        fila = fila if fila is not None else inner
+        c_fila = c_fila if c_fila is not None else c_name
+        tw = self.c_type(fila)
+        if fila.name != inner.name:
+            name_part = f"{name_part}_de_{fila.name}"
+        t = self.c_type(inner)
+        pnc = panic_c(self.has_tasks)
+        lo, hi = C_LIMITES[inner.name]
+        ancho = "int64_t" if inner.name == "i16" else "__int128"
+        u = "uint16_t" if inner.name == "i16" else "uint32_t"
+        lento = (
+            f"static __attribute__((unused)) void scar_vec_acumular_desde_lento_{name_part}({c_name} d, {c_name} o, "
+            f"{c_fila} w1, {t} s1, {c_fila} w2, {t} s2, {c_fila} w3, {t} s3) {{\n"
+            f"    for (int32_t i = 0; i < d.len; i++) {{\n"
+            f"        {ancho} r = ({ancho})o.data[i] + ({ancho})s1 * w1.data[i] + ({ancho})s2 * w2.data[i]\n"
+            f"            + ({ancho})s3 * w3.data[i];\n"
+            f"#ifndef SCAR_RAPIDO\n"
+            f"        if (__builtin_expect(r < ({ancho}){lo} || r > ({ancho}){hi}, 0)) {{\n"
+            f'            {pnc}("acumular_desde: el resultado no cabe en {inner.name} (posición %d)", i);\n'
+            f"        }}\n"
+            f"#endif\n"
+            f"        d.data[i] = ({t})({u})r;\n"
+            f"    }}\n"
+            f"}}\n\n"
+        )
+        rapido = ""
+        if inner.name == "i16" and fila.name in _CARGAR_I16:
+            rapido = (
+                "#if defined(__AVX2__)\n"
+                f"static inline __attribute__((always_inline)) int scar_vec_acumular_desde_libre_{name_part}("
+                f"{c_name} d, {c_name} o, {c_fila} w1, {c_fila} w2, {c_fila} w3) {{\n"
+                f"    uintptr_t xd = (uintptr_t)d.data, nb = (uintptr_t)d.len * sizeof({t});\n"
+                f"#define SCAR_APARTE(x) (xd + nb <= (uintptr_t)(x).data \\\n"
+                f"    || (uintptr_t)(x).data + (uintptr_t)(x).len * sizeof(*(x).data) <= xd)\n"
+                f"    int r = SCAR_APARTE(w1) && SCAR_APARTE(w2) && SCAR_APARTE(w3)\n"
+                f"        && ((uintptr_t)o.data == xd || SCAR_APARTE(o));\n"
+                f"#undef SCAR_APARTE\n"
+                f"    return r;\n"
+                f"}}\n\n"
+                + _DESDE_I16_AVX2.replace("@NP@", name_part).replace("@TW@", tw)
+                .replace("@CARGAR16@", _CARGAR_DESDE16[fila.name]).replace("@CARGAR8@", _CARGAR_DESDE8[fila.name]) +
+                "#endif\n"
+            )
+        cuerpo_rapido = ""
+        if rapido:
+            cuerpo_rapido = (
+                "#if defined(__AVX2__)\n"
+                f"    if ((s1 >= -1 && s1 <= 1) && (s2 >= -1 && s2 <= 1) && (s3 >= -1 && s3 <= 1)\n"
+                f"        && scar_vec_acumular_desde_libre_{name_part}(d, o, w1, w2, w3)) {{\n"
+                f"#ifndef SCAR_RAPIDO\n"
+                f"        if (scar_vec_acumular_desde_cabe_{name_part}(d.len, o.data, w1.data, s1, w2.data, s2, "
+                f"w3.data, s3))\n"
+                f"#endif\n"
+                f"        {{\n"
+                f"            scar_vec_acumular_desde_avx2_{name_part}(d.len, d.data, o.data, w1.data, s1, w2.data, s2, "
+                f"w3.data, s3);\n"
+                f"            return;\n"
+                f"        }}\n"
+                f"    }}\n"
+                "#endif\n"
+            )
+        return (
+            (_INCLUIR_AVX2 if inner.name == "i16" else "") + lento + rapido +
+            f"static inline __attribute__((always_inline, unused)) void scar_vec_acumular_desde_{name_part}("
+            f"{c_name} d, {c_name} o, {c_fila} w1, {t} s1, {c_fila} w2, {t} s2, {c_fila} w3, {t} s3) {{\n"
+            f"    if (__builtin_expect(o.len != d.len || w1.len != d.len || w2.len != d.len || w3.len != d.len, 0)) {{\n"
+            f'        {pnc}("acumular_desde: los Vec tienen largos distintos (%d, %d, %d, %d y %d)", d.len, o.len, '
+            f"w1.len, w2.len, w3.len);\n"
+            f"    }}\n"
+            + cuerpo_rapido +
+            f"    scar_vec_acumular_desde_lento_{name_part}(d, o, w1, s1, w2, s2, w3, s3);\n"
             f"}}\n\n"
         )
 
@@ -505,9 +986,11 @@ class Plantillas:
             # mensaje que set() y que el intérprete.
             (
                 f"static inline {self.c_type(inner)} scar_vec_en_{name_part}({c_name} v, int32_t index) {{\n"
+                f"#ifndef SCAR_RAPIDO\n"
                 f"    if (__builtin_expect(index < 0 || index >= v.len, 0)) {{\n"
                 f'        {panic_c(self.has_tasks)}("índice fuera de rango: %d (longitud %d)", index, v.len);\n'
                 f"    }}\n"
+                f"#endif\n"
                 f"    return v.data[index];\n"
                 f"}}\n"
                 f"\n"
@@ -519,9 +1002,11 @@ class Plantillas:
             + (
                 f"static inline {inner.name if inner_is_struct else self.c_type(inner)}* "
                 f"scar_vec_lugar_{name_part}({c_name} v, int32_t index) {{\n"
+                f"#ifndef SCAR_RAPIDO\n"
                 f"    if (__builtin_expect(index < 0 || index >= v.len, 0)) {{\n"
                 f'        {panic_c(self.has_tasks)}("índice fuera de rango: %d (longitud %d)", index, v.len);\n'
                 f"    }}\n"
+                f"#endif\n"
                 f"    return &v.data[index];\n"
                 f"}}\n"
                 f"\n"
@@ -810,11 +1295,15 @@ class Plantillas:
             )
         )
 
-    def _vec_chequeo_indice(self):
+    def _vec_chequeo_indice(self, rapido=False):
         """El chequeo de índice de set() y replace(): fuera de rango es un panic,
-        con el mismo mensaje que el intérprete."""
-        return (
-            f"    if (index < 0 || index >= v->len) {{\n"
+        con el mismo mensaje que el intérprete. Con rapido=True no está en
+        `scar build --rapido` (SCAR_RAPIDO), como el de v[i] al leer."""
+        chequeo = (
+            f"    if (__builtin_expect(index < 0 || index >= v->len, 0)) {{\n"
             f'        {panic_c(self.has_tasks)}("índice fuera de rango: %d (longitud %d)", index, v->len);\n'
             f"    }}\n"
         )
+        if rapido:
+            return "#ifndef SCAR_RAPIDO\n" + chequeo + "#endif\n"
+        return chequeo

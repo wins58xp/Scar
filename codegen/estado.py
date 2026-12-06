@@ -76,6 +76,7 @@ class Estado:
         self.needs_option_str_free = False  # Option_str_free usa scar_free
         self.needs_rand = False  # rand(): scar_rand() y la siembra de main
         self.needs_now = False   # now(): scar_now(), propio (no depende de si hay tasks)
+        self.needs_nucleo = False   # fijar_nucleo(k): scar_fijar_nucleo (nucleo.c)
         self.needs_fmt_f64 = False   # %g de C no agrega ".0"; Python sí (str(5.0) == "5.0")
         self.needs_fmt_f32 = False   # scar_fmt_f32: un f32 con sus cifras (0.1, no 0.10000000149011612)
         self.needs_min_max_f32 = False  # scar_min_f32/scar_max_f32 (solo si el programa los usa)
@@ -116,6 +117,8 @@ class Estado:
         self.needs_str_concat = False  # str + str: necesita scar_str_concat() (malloc)
         self.needs_str_cmp = False  # str == str: necesita scar_str_cmp_own()
         self.needs_str_index = False  # s[i]: necesita scar_str_index() (malloc + panic en rango)
+        self.needs_compartida = False  # una Compartida: el runtime de compartida.c
+        self._usa_compartida = None  # ¿el programa nombra una Compartida? (_programa_usa_compartida)
         self.needs_utf8_len = False  # len(s)/s.len(): caracteres, no bytes (scar_utf8_len)
         # Alguna task recibe un str: gen_fn emite un scar_free() condicional para
         # él, y hace falta el pool allocator aunque nada más lo use.

@@ -230,6 +230,38 @@ static int scar_lib_en_pila(void (*fn)(void *), void *arg) {
 }
 #endif
 
+// Los núcleos que el proceso puede usar, mirados una sola vez, antes de que
+// fijar_nucleo (nucleo.c) achique los de algún hilo. Un hilo nuevo hereda los
+// núcleos de quien lo crea: después de fijar uno, cada hilo que se crea (un
+// trabajador, una tarea con SCAR_TAREAS=hilos) vuelve a tenerlos todos
+// (scar_hilo_todos_los_nucleos), si no, una tarea lanzada por main fijada en el
+// núcleo 0 quedaba también en el 0. Sin atributos de pthread_once: un programa
+// sin tareas también fija main.
+#if defined(__linux__) && defined(_GNU_SOURCE)
+#include <sched.h>
+#include <stdatomic.h>
+static cpu_set_t scar_nucleos_todos;
+static int scar_nucleos_n;
+static atomic_int scar_nucleos_estado;   // 0 sin mirar, 1 mirando, 2 listo
+static atomic_int scar_nucleos_alguno_fijo;
+static __attribute__((unused)) void scar_nucleos_leer(void) {
+    int e = 0;
+    if (atomic_compare_exchange_strong(&scar_nucleos_estado, &e, 1)) {
+        CPU_ZERO(&scar_nucleos_todos);
+        scar_nucleos_n = sched_getaffinity(0, sizeof scar_nucleos_todos, &scar_nucleos_todos) == 0
+            ? CPU_COUNT(&scar_nucleos_todos) : 0;
+        atomic_store(&scar_nucleos_estado, 2);
+    }
+    while (atomic_load(&scar_nucleos_estado) != 2) { }
+}
+static __attribute__((unused)) void scar_hilo_todos_los_nucleos(pthread_attr_t *a) {
+    if (atomic_load_explicit(&scar_nucleos_alguno_fijo, memory_order_acquire) && scar_nucleos_n > 0)
+        pthread_attr_setaffinity_np(a, sizeof scar_nucleos_todos, &scar_nucleos_todos);
+}
+#else
+static __attribute__((unused)) void scar_hilo_todos_los_nucleos(pthread_attr_t *a) { (void)a; }
+#endif
+
 // Un hilo del sistema que corre código de SCAR (main, o una tarea con
 // SCAR_TAREAS=hilos): con una de estas pilas, no con la de glibc. Deja en *pila
 // cuál le dio, para soltarla después del pthread_join.
@@ -243,6 +275,7 @@ static int scar_hilo_lanzar(pthread_t *h, char **pila, void *(*fn)(void *), void
     int rc = pthread_attr_init(&at);
     if (rc == 0) {
         rc = pthread_attr_setstack(&at, *pila, scar_pila_tam);
+        scar_hilo_todos_los_nucleos(&at);
         if (rc == 0) rc = pthread_create(h, &at, fn, arg);
         pthread_attr_destroy(&at);
     }

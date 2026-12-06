@@ -24,6 +24,7 @@ por un pedazo (la fn les toma uno, o se los pasa a otra que lo hace). El
 checker lo usa en cada llamada: el mismo Vec no puede llegar además por otro
 parámetro que le cambie el largo.
 """
+from types_ import arg_vec_leido
 from parser import (
     AssignStmt, BinOp, Block, Call, ExprStmt, FieldAccess, FnDecl, ForStmt, Ident, IfStmt,
     IndexExpr, LetStmt, MethodCall, Node, NumLit, PrintExpr, ReturnStmt, SliceExpr, UnaryOp,
@@ -33,9 +34,10 @@ from types_ import ESCALARES  # familias de tipos (types_.py)
 
 # lo que se le puede hacer a un Vec sin cambiarle el largo (la misma lista que
 # fresh_owned._METODOS_FIJOS)
-METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar"])
+METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar",
+                           "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"])
 # lo que solo lee: lo único que vale sobre lo que contiene al Vec de origen
-METODOS_QUE_LEEN = frozenset(["len", "get", "suma", "punto"])
+METODOS_QUE_LEEN = frozenset(["len", "get", "suma", "punto", "punto_crelu", "punto_crelu2", "precargar"])
 
 IDX = "[]"
 
@@ -411,7 +413,7 @@ class _SoloFijo(_Recorrido):
             return
         if que == "metodo" and ctx[1].method in METODOS_FIJOS:
             return
-        if que == "arg_metodo" and ctx[1].method in ("punto", "acumular") and ctx[2] == 0:
+        if que == "arg_metodo" and arg_vec_leido(ctx[1].method, ctx[2]):
             return
         if que == "arg_fn" and isinstance(ctx[1].callee, Ident) \
                 and not getattr(ctx[1], "_callee_local", False) \
@@ -608,7 +610,7 @@ class _Congelado(_Recorrido):
                 return
             return self.error(node, ("metodo", m, igual, cam))
         if que == "arg_metodo":
-            if ctx[1].method in ("punto", "acumular") and ctx[2] == 0:
+            if arg_vec_leido(ctx[1].method, ctx[2]):
                 return  # el otro lado de punto/acumular solo se lee
             return self.error(node, ("valor", cam))
         if que == "arg_fn":
@@ -1322,7 +1324,7 @@ def subir_llamadas(items, nombre_de, contador):
     return cuenta[0]
 
 
-_FNS_QUE_SOLO_CALCULAN = frozenset(["to_f64", "to_f32", "to_i32", "to_i64", "len", "a_texto", "abs", "sqrt",
+_FNS_QUE_SOLO_CALCULAN = frozenset(["to_f64", "to_f32", "to_i32", "to_i64", "len", "a_texto", "abs", "sqrt", "bits_unos", "bit_bajo", "bit_alto",
                                     "min", "max"])
 
 
@@ -1690,7 +1692,7 @@ class _Quietos(_Recorrido):
             return
         if que == "metodo":
             m = ctx[1].method
-            if m in METODOS_QUE_LEEN or m in ("acumular", "llenar"):
+            if m in METODOS_QUE_LEEN or m in ("acumular", "llenar", "copiar", "acumular_desde"):
                 return
             if m in ("set", "replace") and t is not None and t.name == "Vec" and t.args and _es_numero(t.args[0]):
                 return
@@ -1700,7 +1702,7 @@ class _Quietos(_Recorrido):
         if _es_copia(t):
             return  # un número o un texto: se copia
         if que == "arg_metodo":
-            if ctx[1].method in ("punto", "acumular") and ctx[2] == 0:
+            if arg_vec_leido(ctx[1].method, ctx[2]):
                 return
             return self._sacar(k, node, cam, "mueve o guarda {}")
         if que == "arg_fn":

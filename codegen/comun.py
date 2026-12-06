@@ -7,10 +7,10 @@ un Codegen. Cada mixin importa de acá lo que usa.
 import re
 
 from parser import FieldAccess, Ident, hijos
-from types_ import T_U8, T_U32, T_U64, T_I16, SIN_SIGNO, CON_SIGNO_CHICOS, INT_RANGES, INT_BITS  # tareas 3.3 a 3.6
+from types_ import T_U8, T_U32, T_U64, T_I16, T_I8, SIN_SIGNO, CON_SIGNO_CHICOS, INT_RANGES, INT_BITS  # tareas 3.3 a 3.6
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_VOID, TASK_MARK, CHAN_MARK, FN_MARK,
                     PIPE_MARK, FILE_MARK, SOCKET_MARK, LISTENER_MARK, VEC_MARK, MAP_MARK,
-                    FFI_SUPPORTED_TYPES)
+                    FFI_SUPPORTED_TYPES, COMP_MARK)
 
 from . import runtime as runtime_c
 
@@ -70,6 +70,7 @@ C_TYPE = {
     "u32": "uint32_t",
     "u64": "uint64_t",
     "i16": "int16_t",
+    "i8": "int8_t",
     "f32": "float",
     "f64": "double",
     "str": "const char*",
@@ -81,10 +82,12 @@ C_TYPE = {
 # dos de ellos (a + k * b) no desborda: así una plantilla que revisa si un
 # resultado cabe sirve para todos (un tipo nuevo se agrega acá).
 C_LIMITES = {"i32": ("INT32_MIN", "INT32_MAX"), "i64": ("INT64_MIN", "INT64_MAX"), "u8": ("0", "255"),
-             "u32": ("0", "UINT32_MAX"), "u64": ("0", "UINT64_MAX"), "i16": ("INT16_MIN", "INT16_MAX")}
+             "u32": ("0", "UINT32_MAX"), "u64": ("0", "UINT64_MAX"), "i16": ("INT16_MIN", "INT16_MAX"),
+             "i8": ("INT8_MIN", "INT8_MAX")}
 # u64: a + k * b llega a 2**128 - 2**64, que cabe en unsigned __int128 y no en __int128
 C_ANCHO_EXACTO = {"i32": "int64_t", "u8": "int64_t", "u32": "__int128", "i64": "__int128",
-                  "u64": "unsigned __int128", "i16": "int64_t"}
+                  "u64": "unsigned __int128", "i16": "int64_t",
+                  "i8": "int64_t"}
 
 # Al arrancar main(): que glibc sirva los bloques grandes con brk y no con
 # mmap/munmap. munmap toma un lock del kernel compartido por todo el proceso,
@@ -283,7 +286,11 @@ BUILTIN_SIGS = {
     "to_u8": ([T_F64], T_U8),
     "to_u32": ([T_F64], T_U32),
     "to_u64": ([T_F64], T_U64),
+    "bits_unos": ([T_U64], T_I32),
+    "bit_bajo": ([T_U64], T_I32),
+    "bit_alto": ([T_U64], T_I32),
     "to_i16": ([T_F64], T_I16),
+    "to_i8": ([T_F64], T_I8),
     "suma_ciclica": ([T_U8, T_U8], T_U8),   # el tipo real sale del checker (tipo_int)
     "resta_ciclica": ([T_U8, T_U8], T_U8),
     "mult_ciclica": ([T_U8, T_U8], T_U8),
@@ -292,6 +299,8 @@ BUILTIN_SIGS = {
     "ord": ([T_STR], T_I32),
     # now(): reloj monotónico en segundos, para medir duraciones
     "now": ([], T_F64),
+    "fijar_nucleo": ([T_I32], T_VOID),
+    "fijar_nucleo_libre": ([], T_I32),
     # arg(i): el str es prestado de argv (vive todo el proceso, como un
     # literal): no tiene dueño y nada lo libera.
     "arg": ([T_I32], TypeAnn("Option", [T_STR])),
@@ -305,6 +314,7 @@ BUILTIN_SIGS = {
     # anotación (let v: Vec<T> = vec_new()), ver marca_new_generico.
     "chan_new": ([T_I32], TypeAnn(CHAN_MARK, [T_I32])),
     "pipe_new": ([], TypeAnn(PIPE_MARK)),
+    "compartida_nueva": ([T_I32], TypeAnn(COMP_MARK)),
     "read_pipe": ([T_I32], TypeAnn("Result", [T_STR])),
     # file_open(), tcp_connect() y tcp_listen() no son genéricas: no necesitan
     # anotación en el `let`.

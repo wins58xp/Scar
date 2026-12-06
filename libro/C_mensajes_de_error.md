@@ -117,7 +117,7 @@ ERROR DE TIPO: 'saluda()' no devuelve nada: no se puede usar como valor (va solo
 ```
 
 Una función sin `->` no devuelve nada, y lo mismo los métodos que cambian algo
-en su lugar (`v.push(x)`, `a.acumular(b, k)`, `v.llenar(x)`). Se llaman solos,
+en su lugar (`v.push(x)`, `a.acumular(b, k)`, `v.llenar(x)`, `a.copiar(b)`). Se llaman solos,
 en su propia línea: `saluda("Ana")`. Si necesitas un valor, la función tiene que
 declararlo (`fn saluda(nombre: str) -> str`) y devolverlo con `return`.
 

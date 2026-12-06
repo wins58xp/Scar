@@ -26,6 +26,7 @@ ES_WINDOWS = os.name == "nt"
 # nombre en `from "..."` -> fuente en native/
 FUENTES = {
     "scarproc": "native/scarproc.c",   # lanzar procesos (sin dependencias)
+    "scarsyzygy": "native/scarsyzygy.c",  # tablas de finales Syzygy (Fathom)
     "scarsdl": "native/scarsdl.c",     # ventanas/dibujo/sonido (SDL2)
     "scarhttp": "native/scarhttp.c",   # HTTPS (libcurl)
 }

@@ -9,12 +9,13 @@ from parser import (marca_new_generico, elemento_de_pop,
     StrLit, Ident, BinOp, Call, FieldAccess, IndexExpr, StructLit, ArrayLit, TryExpr,
     OkExpr, ErrExpr, SomeExpr, NoneExpr, MethodCall,
 )
-from types_ import T_I32, T_STR
+from types_ import T_I32, T_STR, COMP_MARK, TypeAnn
 from fresh_owned import (
     es_compuesto_de_struct, resolve_consumed_option_params, resolve_consumed_params, resolve_contenedores_prestados,
     resolve_fn_ownership,
 )
 
+from .comun import BUILTIN_SIGS
 from .comun import (
     CHAN_MARK, CodegenError, FILE_MARK, FN_MARK, LISTENER_MARK, MAP_MARK, SOCKET_MARK,
     TASK_MARK, VEC_MARK,
@@ -304,6 +305,11 @@ class Frescura:
         prestados, así que devolver un parámetro hacía que quien llama liberara
         dos veces lo mismo. El `return` entrega siempre un valor propio: lo que
         es de la fn tal cual, lo prestado como copia (_retorno_propio)."""
+        if ty is not None and ty.name == COMP_MARK:
+            # una Compartida: quien llama recibe siempre una referencia contada
+            # (_comp_fresca); una prestada (un parámetro, un alias, un campo) sale
+            # con incref (_clone_value_expr)
+            return True
         if ty is None or ty.name != "Option" and ty.name != "Result":
             return False
         if self._es_anidado(ty):
@@ -314,6 +320,11 @@ class Frescura:
         """True si `return expr` (de un tipo con contrato) ya entrega algo que es
         de la fn: una dueña (se transfiere), Some/Ok de una dueña o de algo
         fresco, None, Err, una llamada. Lo demás se copia."""
+        if ty is not None and ty.name == COMP_MARK:
+            # una dueña de la fn se transfiere; una tabla nueva ya es propia
+            if isinstance(expr, Ident):
+                return self._owner_origin(expr.name) == "comp"
+            return self._comp_fresca(expr, env)
         if isinstance(expr, Ident):
             return self._is_owner(expr.name)
         if isinstance(expr, (SomeExpr, OkExpr)):
@@ -727,6 +738,78 @@ class Frescura:
             return True  # Map.get() también clona
         return obj_ty.name == VEC_MARK
 
+    def _programa_usa_compartida(self) -> bool:
+        """True si el programa nombra el tipo Compartida o llama a
+        compartida_nueva (se mira una vez). Si no, _comp_fresca no pregunta
+        nada: el resto de los programas genera el mismo C que antes."""
+        usa = self._usa_compartida
+        if usa is None:
+            from parser import Node
+            vistos = set()
+
+            def mira(obj):
+                if id(obj) in vistos or obj is None or isinstance(obj, (str, int, float, bool)):
+                    return False
+                vistos.add(id(obj))
+                if isinstance(obj, TypeAnn):
+                    return obj.name == COMP_MARK or any(mira(a) for a in obj.args)
+                if isinstance(obj, Ident):
+                    return obj.name == "compartida_nueva"
+                if isinstance(obj, (list, tuple)):
+                    return any(mira(x) for x in obj)
+                if isinstance(obj, dict):
+                    return any(mira(x) for x in obj.values())
+                if isinstance(obj, Node):
+                    return any(mira(x) for x in vars(obj).values())
+                return False
+
+            usa = mira(self.program.items)
+            self._usa_compartida = usa
+        return usa
+
+    def _comp_fresca(self, expr, env) -> bool:
+        """True si `expr` entrega una referencia contada nueva a una Compartida:
+        compartida_nueva(n), t.clonar(), o una fn que devuelve una (siempre da una
+        contada: ver _gen_return). Lo demás (una variable, un parámetro, un campo)
+        es una referencia de otro."""
+        if not self._programa_usa_compartida():
+            return False   # el programa no usa ninguna: nada que preguntar
+        try:
+            if isinstance(expr, Call) and isinstance(expr.callee, Ident):
+                if expr.callee.name == "compartida_nueva":
+                    return True
+                if expr.callee.name in BUILTIN_SIGS:
+                    return False
+                return self.infer(expr, env).name == COMP_MARK
+            if isinstance(expr, MethodCall) and expr.method == "clonar":
+                return self.infer(expr.obj, env).name == COMP_MARK
+        except CodegenError:
+            return False
+        return False
+
+    def _comp_propia(self, expr, code, env, out, pad):
+        """Una referencia propia a la Compartida de `expr`: la nueva tal cual, la de
+        otro con incref (el C de la expresión se evalúa una sola vez)."""
+        if self._comp_fresca(expr, env):
+            return code
+        if not self._RE_C_IDENT.fullmatch(code) and not self._expr_simple(expr):
+            tmp = self._new_tmp()
+            out.append(f"{pad}ScarCompartida* {tmp} = {code};")
+            code = tmp
+        return f"scar_compartida_incref({code})"
+
+    def _capture_fresh_comp_arg(self, expr, code, env, out, pad):
+        """`f(compartida_nueva(n))`, `f(t.clonar())`: nadie es dueño de esa
+        referencia, así que va a un temporal que se suelta al terminar la
+        sentencia (la fn la usa prestada; si la devuelve, devuelve una suya)."""
+        if not self._comp_fresca(expr, env):
+            return code
+        tmp = self._new_tmp()
+        out.append(f"{pad}ScarCompartida* {tmp} = {code};")
+        drop = self._vivo_drop_fn(TypeAnn(COMP_MARK), "comp")
+        self.pending_expr_temps.append(f"dropfree:{drop}:{tmp}")
+        return tmp
+
     def _let_creates_fresh_owner(self, expr, new_mark, env) -> bool:
         """True si `expr` (el lado derecho de un `let`) entrega un valor nuevo,
         del que la variable pasa a ser dueña: un struct literal, vec_new()/
@@ -739,6 +822,8 @@ class Frescura:
         (sin double free). Tiene que coincidir con el checker
         (_is_fresh_str_concat) sobre quién es dueño de qué."""
         if new_mark in (VEC_MARK, MAP_MARK, CHAN_MARK) or isinstance(expr, (StructLit, ArrayLit)):
+            return True
+        if self._comp_fresca(expr, env):
             return True
         if isinstance(expr, FieldAccess) and self._campo_de_temporal(expr, env) is not None:
             return True  # campo sacado de un struct temporal

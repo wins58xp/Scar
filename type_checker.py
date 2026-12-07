@@ -186,6 +186,14 @@ BUILTIN_FN_TYPES = {
     "bit_bajo": ([T_U64], T_I32),
     # bit_alto(x): la posición del bit en 1 más alto (0..63), -1 si x es 0
     "bit_alto": ([T_U64], T_I32),
+    # bits_f32(x): los 32 bits de un f32 tal cual, como u32 (IEEE 754), y
+    # f32_de_bits(u) el f32 de esos bits; lo mismo con f64 y u64. Para guardar
+    # y leer decimales en un archivo binario (los pesos de una red) sin perder
+    # nada: f32_de_bits(bits_f32(x)) es x, bit a bit, también con -0.0, inf y nan.
+    "bits_f32": ([T_F32], T_U32),
+    "f32_de_bits": ([T_U32], T_F32),
+    "bits_f64": ([T_F64], T_U64),
+    "f64_de_bits": ([T_U64], T_F64),
     # to_i16(x): de -32.768 a 32.767 (tarea 3.6), con las mismas reglas
     "to_i16": ([T_F64], T_I16),
     # to_i8(x): de -128 a 127 (los pesos de 8 bits de una red NNUE), igual
@@ -3958,7 +3966,8 @@ class Checker:
                 expr.obj._en_lugar = True
             if isinstance(expr.obj, SliceExpr) and expr.method in ("suma", "punto", "acumular", "llenar",
                                                                     "copiar", "punto_crelu", "acumular_desde",
-                                                                    "punto_crelu2", "precargar"):
+                                                                    "punto_crelu2", "precargar",
+                                                                    "acumular_producto"):
                 expr.obj._pedazo_ok = True  # w[a..b].suma(), .punto(x), .acumular(x, k), .llenar(x), .copiar(x)
             for j, a in enumerate(expr.args):
                 if arg_vec_leido(expr.method, j):
@@ -4085,6 +4094,17 @@ class Checker:
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "write_bytes":
                     self._check_write_bytes(expr, arg_types, "file")
+                    return TypeAnn(RESULT, [T_I32])
+                # read_f32(n) / write_f32(v): un Vec<f32> entero, 4 bytes por número
+                # en little endian (los pesos de una red); n y lo que devuelve
+                # write_f32 cuentan números, no bytes
+                if expr.method == "read_f32":
+                    if len(arg_types) != 1 or arg_types[0] != T_I32:
+                        self._fail(f"file.read_f32 espera un i32 (cantidad de números), se dio {arg_types}", expr)
+                    return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [T_F32])])
+                if expr.method == "write_f32":
+                    if len(arg_types) != 1 or arg_types[0] != TypeAnn(VEC_MARK, [T_F32]):
+                        self._fail(f"file.write_f32 espera un Vec<f32>, se dio {arg_types}", expr)
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "close":
                     return T_VOID
@@ -4258,6 +4278,37 @@ class Checker:
                     return res
                 if expr.method in ("acumular_desde", "punto_crelu2", "precargar"):
                     return self._vec_nnue(expr, obj_ty, inner, arg_types)
+                if expr.method == "acumular_producto":
+                    # c.acumular_producto(a, b, m, k, n): c (m x n) += a (m x k) · b
+                    # (k x n), las tres fila por fila. Cada c[i][j] suma sus productos
+                    # en orden, así que el binario (por mosaicos, con SIMD) da lo mismo
+                    # que el intérprete. Los largos se revisan al correr (panic), y c
+                    # no puede pisarse con a ni con b (panic).
+                    if inner.name not in ("f32", "f64"):
+                        self._fail(f"'.acumular_producto()' es para un Vec<f32> o un Vec<f64>, y este es {obj_ty!r}",
+                                   expr)
+                        return T_VOID
+                    if len(arg_types) != 5:
+                        self._fail("c.acumular_producto(a, b, m, k, n) lleva 5 argumentos, "
+                                   f"se dieron {len(arg_types)}", expr)
+                        return T_VOID
+                    for j, que in ((0, "a"), (1, "b")):
+                        if arg_types[j] != obj_ty:
+                            self._fail(f"en c.acumular_producto(a, b, m, k, n), {que} tiene que ser otro {obj_ty!r}, "
+                                       f"se dio {arg_types[j]!r}", expr.args[j])
+                        elif not Parser._is_place(expr.args[j]) and not isinstance(expr.args[j], SliceExpr):
+                            self._fail(f"el Vec {que} de c.acumular_producto(a, b, m, k, n) tiene que estar en una "
+                                       f"variable o en un campo: guarda primero el resultado (`let {que} = ...`)",
+                                       expr.args[j])
+                    for j, que in ((2, "m"), (3, "k"), (4, "n")):
+                        if not self._compatible(T_I32, arg_types[j], expr.args[j]):
+                            self._fail(f"{que} de c.acumular_producto(a, b, m, k, n) es un i32, se dio "
+                                       f"{arg_types[j]!r}{self._pista(T_I32, arg_types[j])}", expr.args[j])
+                    if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
+                        self._fail("'.acumular_producto()' cambia el Vec en su lugar: tiene que estar en una "
+                                   "variable o en un campo", expr)
+                    expr.tipo_reduccion = inner.name
+                    return T_VOID
                 if expr.method == "acumular":
                     # a.acumular(b, k): a[i] = a[i] + k * b[i] en su lugar.
                     # Cada elemento se calcula solo, así que el binario lo hace con
@@ -4629,7 +4680,7 @@ class Checker:
         return res
 
     _METODOS_DE_LUGAR = ("len", "get", "suma", "punto", "acumular", "llenar", "copiar", "punto_crelu",
-                         "acumular_desde", "punto_crelu2", "precargar",
+                         "acumular_desde", "punto_crelu2", "precargar", "acumular_producto",
                          "set", "push", "pop", "replace")
 
     @staticmethod

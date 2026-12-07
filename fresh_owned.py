@@ -1077,7 +1077,8 @@ class _PrestamoFinder:
 # que libere o agrande una vista.
 
 _METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar",
-                            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"])
+                            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar",
+                            "acumular_producto"])
 
 
 class _FijoFinder:

@@ -1,0 +1,7 @@
+# espera: 'bits_f32' argumento 1: se esperaba f32, se dio f64
+# bits_f32 copia los 32 bits de un f32: de un f64 no hay 32 bits que copiar sin
+# redondear, y redondear tiene que ser explícito (to_f32).
+fn main() {
+    let x: f64 = 1.5
+    print(bits_f32(x))
+}

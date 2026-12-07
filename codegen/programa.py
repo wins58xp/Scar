@@ -1236,6 +1236,8 @@ class Programa:
             parts.append(net_io_helpers)
         if self._read_bytes_usados:
             parts.append(self._read_bytes_helpers_c())
+        if self.needs_file_f32:
+            parts.append(self._file_f32_c())
         if self.needs_fmt_f64:
             parts.append(fmt_f64_helper)
         if self.needs_fmt_f32:

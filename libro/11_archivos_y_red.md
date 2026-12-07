@@ -49,6 +49,47 @@ contenido como texto), `.read_u8(n)` y `.write_bytes(v)` (bytes crudos, en un
 un `Vec<i32>`, siempre que cada valor sea un byte. Un `Socket` tiene los mismos
 `.read_u8`, `.read_bytes` y `.write_bytes`.
 
+Para guardar números decimales en binario (los pesos de una red, capítulo 17), un
+`File` tiene `.write_f32(v)` y `.read_f32(n)`: un `Vec<f32>` entero de una vez, 4
+bytes por número en *little endian*, el mismo orden en cualquier máquina. Los dos
+cuentan números, no bytes: `write_f32` devuelve cuántos escribió, y `read_f32(n)`
+lee hasta `n` (menos si se acaba el archivo, un `Vec` vacío al final). Si el
+archivo termina a mitad de un número, es un `Err`. Los bits vuelven exactos, así
+que un modelo guardado y leído de nuevo es el mismo, número por número. Para uno
+suelto están `bits_f32(x)` y `f32_de_bits(u)` (apéndice A).
+
+```scar
+fn guardar(ruta: str, pesos: Vec<f32>) -> Result<i32> {
+    let f = file_open(ruta, "w")?
+    let n = f.write_f32(pesos)?
+    f.close()
+    return Ok(n)
+}
+
+fn main() {
+    let pesos: Vec<f32> = [0.5, -1.25, 3.0]
+    match guardar("/tmp/pesos_libro.bin", pesos) {
+        Ok(n) => print("guardados:", n)
+        Err(e) => print(e)
+    }
+    match file_open("/tmp/pesos_libro.bin", "r") {
+        Ok(f) => {
+            match f.read_f32(100) {
+                Ok(v) => print("leídos:", v)
+                Err(e) => print(e)
+            }
+            f.close()
+        }
+        Err(e) => print(e)
+    }
+}
+```
+
+```
+guardados: 3
+leídos: [0.5, -1.25, 3.0]
+```
+
 Los errores del sistema no detienen el programa: llegan como `Err`.
 
 ```scar

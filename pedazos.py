@@ -35,7 +35,8 @@ from types_ import ESCALARES  # familias de tipos (types_.py)
 # lo que se le puede hacer a un Vec sin cambiarle el largo (la misma lista que
 # fresh_owned._METODOS_FIJOS)
 METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar",
-                           "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"])
+                           "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar",
+                           "acumular_producto"])
 # lo que solo lee: lo único que vale sobre lo que contiene al Vec de origen
 METODOS_QUE_LEEN = frozenset(["len", "get", "suma", "punto", "punto_crelu", "punto_crelu2", "precargar"])
 
@@ -1325,6 +1326,7 @@ def subir_llamadas(items, nombre_de, contador):
 
 
 _FNS_QUE_SOLO_CALCULAN = frozenset(["to_f64", "to_f32", "to_i32", "to_i64", "len", "a_texto", "abs", "sqrt", "bits_unos", "bit_bajo", "bit_alto",
+                                    "bits_f32", "f32_de_bits", "bits_f64", "f64_de_bits",
                                     "min", "max"])
 
 

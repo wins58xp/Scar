@@ -346,8 +346,10 @@ class Expresiones:
             if expr.method in ("read_bytes", "read_u8"):
                 elem = "u8" if expr.method == "read_u8" else "i32"
                 return TypeAnn("Result", [TypeAnn(VEC_MARK, [TypeAnn(elem)])])
-            if expr.method in ("write", "write_bytes"):
+            if expr.method in ("write", "write_bytes", "write_f32"):
                 return TypeAnn("Result", [T_I32])
+            if expr.method == "read_f32":
+                return TypeAnn("Result", [TypeAnn(VEC_MARK, [T_F32])])
             if expr.method == "close":
                 return T_VOID
             raise CodegenError(f"File no tiene método '.{expr.method}()' en el backend de C")
@@ -386,7 +388,7 @@ class Expresiones:
                 return TypeAnn("Option", [inner])
             if expr.method in ("replace", "suma", "punto"):
                 return inner
-            if expr.method in ("acumular", "llenar", "copiar", "acumular_desde", "precargar"):
+            if expr.method in ("acumular", "llenar", "copiar", "acumular_desde", "precargar", "acumular_producto"):
                 return T_VOID
             if expr.method in ("punto_crelu", "punto_crelu2"):
                 return TypeAnn(CRELU_RESULTADO[inner.name])
@@ -1058,6 +1060,13 @@ class Expresiones:
             return f"scar_{name}_{ty}({args_code[0]}, {args_code[1]})"
         if name == "sqrt":
             return f"sqrt({args_code[0]})"
+        if name in ("bits_f32", "f32_de_bits", "bits_f64", "f64_de_bits"):
+            # copiar los bytes (no convertir el número): memcpy de un tamaño fijo,
+            # que el compilador baja a un movd/movq
+            de, a = {"bits_f32": ("float", "uint32_t"), "f32_de_bits": ("uint32_t", "float"),
+                     "bits_f64": ("double", "uint64_t"), "f64_de_bits": ("uint64_t", "double")}[name]
+            return (f"({{ {de} __bd = ({de})({args_code[0]}); {a} __ba; "
+                    f"__builtin_memcpy(&__ba, &__bd, sizeof __ba); __ba; }})")
         if name == "bits_unos":
             return f"((int32_t)__builtin_popcountll((uint64_t)({args_code[0]})))"
         if name == "bit_alto":

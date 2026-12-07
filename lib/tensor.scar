@@ -1,0 +1,221 @@
+# lib/tensor.scar: matrices de f32 para redes neuronales (use "tensor").
+#
+# Una matriz de filas x columnas es un Vec<f32> (o un pedazo de uno) con sus
+# números fila por fila: el número (i, j) está en v[i * columnas + j]. Las
+# funciones prestan los Vec (no se los quedan) y escriben el resultado en uno
+# que les pasa quien llama, así que en un entrenamiento no se crea nada nuevo en
+# cada paso. Un largo que no calza con las medidas es un panic.
+#
+#   use "tensor"
+#
+#   fn main() {
+#       let a: Vec<f32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]       # 2 x 3
+#       let b: Vec<f32> = [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]       # 3 x 2
+#       let mut c: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+#       tensor.producto(c, a, b, 2, 3, 2)                       # c = a · b
+#       print(c)                                                # [4.0, 5.0, 10.0, 11.0]
+#       tensor.softmax_filas(c, 2, 2)
+#   }
+#
+# Qué hay:
+# - producto(c, a, b, m, k, n): c = a · b. Para sumar al c que ya hay (los
+#   gradientes de un lote), c.acumular_producto(a, b, m, k, n) directo.
+# - transponer(t, a, filas, columnas): t = a transpuesta. Con eso salen a · bᵀ y
+#   aᵀ · b (la vuelta atrás de una capa), transponiendo primero.
+# - Funciones de un número en f32, calculadas en f64 y redondeadas una vez:
+#   exp_f32, tanh_f32, sigmoide_f32. Y sobre un Vec entero, en su lugar: exp_todo.
+# - softmax_filas(v, filas, columnas): cada fila pasa a probabilidades (restando
+#   su máximo, sumando en f64).
+# - rmsnorm_filas(y, x, g, filas, columnas, eps): y = x / raíz(media(x²) + eps)
+#   * g, por fila (g es un Vec de `columnas` pesos).
+# - suma_f64(v): la suma en f64 y en orden (v.suma() suma en f32, y con millones
+#   de números pierde cifras), maximo(v) y posicion_maximo(v).
+#
+# Todo da el mismo resultado, bit a bit, en `scar run` y en el binario: cada
+# cuenta tiene su orden fijo, y exp viene de la misma libm en los dos.
+
+# c = a · b: c (m x n), a (m x k), b (k x n)
+fn producto(c: Vec<f32>, a: Vec<f32>, b: Vec<f32>, m: i32, k: i32, n: i32) {
+    c.llenar(0.0)
+    c.acumular_producto(a, b, m, k, n)
+}
+
+# t (columnas x filas) = a (filas x columnas) transpuesta
+fn transponer(t: Vec<f32>, a: Vec<f32>, filas: i32, columnas: i32) {
+    if a.len() != filas * columnas or t.len() != filas * columnas {
+        panic("tensor.transponer: los largos no calzan con " + a_texto(filas) + " x " + a_texto(columnas)
+              + " (a: " + a_texto(a.len()) + ", t: " + a_texto(t.len()) + ")")
+    }
+    # de a bloques de 32 x 32, para que lo que se lee y lo que se escribe quepa en la caché
+    let mut i0 = 0
+    while i0 < filas {
+        let mut i1 = i0 + 32
+        if i1 > filas {
+            i1 = filas
+        }
+        let mut j0 = 0
+        while j0 < columnas {
+            let mut j1 = j0 + 32
+            if j1 > columnas {
+                j1 = columnas
+            }
+            let mut i = i0
+            while i < i1 {
+                let mut j = j0
+                while j < j1 {
+                    t[j * filas + i] = a[i * columnas + j]
+                    j = j + 1
+                }
+                i = i + 1
+            }
+            j0 = j1
+        }
+        i0 = i1
+    }
+}
+
+# e elevado a x, calculada en f64 y redondeada a f32 una vez
+fn exp_f32(x: f32) -> f32 {
+    return to_f32(exp(to_f64(x)))
+}
+
+# tanh en f64 a partir de exp, redondeada a f32 al final. Para |x| < 1e-4,
+# tanh(x) = x - x³/3 + ..., y x³/3 ya no cambia un f32: da x (y -0.0 da -0.0).
+fn tanh_f32(x: f32) -> f32 {
+    let d = to_f64(x)
+    if d != d {
+        return x
+    }
+    let a = abs(d)
+    if a < 0.0001 {
+        return x
+    }
+    if a > 20.0 {
+        # 1 - tanh(20) es 8e-18: en f32 ya es 1
+        if d > 0.0 {
+            return 1.0
+        }
+        return -1.0
+    }
+    let t = exp(-2.0 * a)
+    let r = (1.0 - t) / (1.0 + t)
+    if d < 0.0 {
+        return to_f32(-r)
+    }
+    return to_f32(r)
+}
+
+# 1 / (1 + e^-x), calculada en f64 y redondeada a f32 una vez
+fn sigmoide_f32(x: f32) -> f32 {
+    return to_f32(1.0 / (1.0 + exp(-to_f64(x))))
+}
+
+# v[i] = exp(v[i]), en su lugar
+fn exp_todo(v: Vec<f32>) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] = to_f32(exp(to_f64(v[i])))
+        i = i + 1
+    }
+}
+
+# la suma de todos, en f64 y en orden
+fn suma_f64(v: Vec<f32>) -> f64 {
+    let mut s: f64 = 0.0
+    let mut i = 0
+    while i < v.len() {
+        s = s + to_f64(v[i])
+        i = i + 1
+    }
+    return s
+}
+
+# el mayor (panic si v está vacío)
+fn maximo(v: Vec<f32>) -> f32 {
+    if v.len() == 0 {
+        panic("tensor.maximo: el Vec está vacío")
+    }
+    let mut m = v[0]
+    let mut i = 1
+    while i < v.len() {
+        if v[i] > m {
+            m = v[i]
+        }
+        i = i + 1
+    }
+    return m
+}
+
+# la posición del mayor (el primero, si hay empate)
+fn posicion_maximo(v: Vec<f32>) -> i32 {
+    if v.len() == 0 {
+        panic("tensor.posicion_maximo: el Vec está vacío")
+    }
+    let mut k = 0
+    let mut i = 1
+    while i < v.len() {
+        if v[i] > v[k] {
+            k = i
+        }
+        i = i + 1
+    }
+    return k
+}
+
+# cada fila de v (filas x columnas) pasa a softmax, en su lugar: exp(x - máximo)
+# en f64, sumada en f64 y en orden, y cada número dividido por la suma
+fn softmax_filas(v: Vec<f32>, filas: i32, columnas: i32) {
+    if v.len() != filas * columnas or columnas < 1 {
+        panic("tensor.softmax_filas: el largo " + a_texto(v.len()) + " no calza con "
+              + a_texto(filas) + " x " + a_texto(columnas))
+    }
+    let mut e: Vec<f64> = vec_new(columnas)
+    while e.len() < columnas {
+        e.push(0.0)
+    }
+    let mut f = 0
+    while f < filas {
+        let base = f * columnas
+        let m = to_f64(maximo(v[base..base + columnas]))
+        let mut s: f64 = 0.0
+        let mut j = 0
+        while j < columnas {
+            e[j] = exp(to_f64(v[base + j]) - m)
+            s = s + e[j]
+            j = j + 1
+        }
+        j = 0
+        while j < columnas {
+            v[base + j] = to_f32(e[j] / s)
+            j = j + 1
+        }
+        f = f + 1
+    }
+}
+
+# y = x / raíz(media(x²) + eps) * g, por fila; x e y de filas x columnas, g de columnas.
+# y no puede ser el mismo Vec que x (se lee x mientras se escribe y).
+fn rmsnorm_filas(y: Vec<f32>, x: Vec<f32>, g: Vec<f32>, filas: i32, columnas: i32, eps: f64) {
+    if x.len() != filas * columnas or y.len() != x.len() or g.len() != columnas or columnas < 1 {
+        panic("tensor.rmsnorm_filas: los largos no calzan con " + a_texto(filas) + " x " + a_texto(columnas)
+              + " (x: " + a_texto(x.len()) + ", y: " + a_texto(y.len()) + ", g: " + a_texto(g.len()) + ")")
+    }
+    let mut f = 0
+    while f < filas {
+        let base = f * columnas
+        let mut s: f64 = 0.0
+        let mut j = 0
+        while j < columnas {
+            let d = to_f64(x[base + j])
+            s = s + d * d
+            j = j + 1
+        }
+        let inv = 1.0 / sqrt(s / to_f64(columnas) + eps)
+        j = 0
+        while j < columnas {
+            y[base + j] = to_f32(to_f64(x[base + j]) * inv) * g[j]
+            j = j + 1
+        }
+        f = f + 1
+    }
+}

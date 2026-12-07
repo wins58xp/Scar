@@ -54,6 +54,8 @@ lenguaje, que acepta cualquier cantidad de valores de cualquier tipo.
 | `to_u64(x) -> u64` | lo mismo que `to_u8`, de 0 a 18.446.744.073.709.551.615 |
 | `to_i16(x) -> i16` | lo mismo que `to_u8`, de -32.768 a 32.767 |
 | `to_i8(x) -> i8` | lo mismo que `to_u8`, de -128 a 127 |
+| `bits_f32(x: f32) -> u32`, `f32_de_bits(u: u32) -> f32` | los 32 bits de un `f32` tal cual (IEEE 754), como `u32`, y de vuelta: `bits_f32(1.0)` es `0x3F800000`. El viaje de ida y vuelta conserva los bits exactos, también con `-0.0`, `inf` y cada `nan` (§11.1) |
+| `bits_f64(x: f64) -> u64`, `f64_de_bits(u: u64) -> f64` | lo mismo con los 64 bits de un `f64` |
 | `suma_ciclica(a, b)`, `resta_ciclica(a, b)`, `mult_ciclica(a, b)` | la cuenta de dos enteros sin signo (`u8`, `u32` o `u64`; con dos de distinto tipo, el más ancho: un `u8` con un `u32` da `u32`) dando la vuelta en vez del panic de desborde: en `u8`, `suma_ciclica(200, 100)` es 44 y `resta_ciclica(3, 5)` es 254 |
 | `rand() -> f64` | número al azar en [0, 1), el mismo generador en los dos backends |
 | `seed(n: i32)` | fija la semilla de `rand()` de la tarea actual (las tareas que cree después derivan la suya de esta) |

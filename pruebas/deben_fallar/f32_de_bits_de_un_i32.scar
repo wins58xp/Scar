@@ -1,0 +1,7 @@
+# espera: 'f32_de_bits' argumento 1: se esperaba u32, se dio i32
+# f32_de_bits lee los bits de un u32: un i32 tiene signo, y pasar de uno a otro
+# tiene que ser explícito (to_u32).
+fn main() {
+    let n: i32 = 7
+    print(f32_de_bits(n))
+}

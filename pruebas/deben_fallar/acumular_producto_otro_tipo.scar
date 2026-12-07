@@ -1,0 +1,7 @@
+# espera: en c.acumular_producto(a, b, m, k, n), b tiene que ser otro Vec<f32>, se dio Vec<f64>
+fn main() {
+    let a: Vec<f32> = [1.0, 2.0, 3.0, 4.0]
+    let b: Vec<f64> = [1.0, 0.0, 0.0, 1.0]
+    let mut c: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    c.acumular_producto(a, b, 2, 2, 2)
+}

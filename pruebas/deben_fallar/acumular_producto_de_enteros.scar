@@ -1,0 +1,8 @@
+# espera: '.acumular_producto()' es para un Vec<f32> o un Vec<f64>
+# con enteros cada suma tendría que revisar que cabe; por ahora es solo para decimales
+fn main() {
+    let a: Vec<i32> = [1, 2, 3, 4]
+    let b: Vec<i32> = [1, 0, 0, 1]
+    let mut c: Vec<i32> = [0, 0, 0, 0]
+    c.acumular_producto(a, b, 2, 2, 2)
+}

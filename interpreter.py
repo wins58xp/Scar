@@ -44,6 +44,7 @@ import re
 import select
 import signal as _signal_module
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -601,6 +602,41 @@ class ScarFile:
             self.handle.flush()
             self.handle.buffer.write(data)
             return Ok(len(data))
+        except OSError as e:
+            return Err(f"error de escritura: {e.strerror or str(e)}")
+
+    def read_f32(self, n):
+        """Hasta n f32 (4 bytes cada uno, little endian); menos en el fin del
+        archivo, y Err si termina a mitad de un número. Mismo contrato que
+        scar_file_read_f32. Los nan pasan por _f32_de_bits, que conserva sus
+        bits (struct 'f' volvería silencioso uno de señal)."""
+        if n < 0:
+            raise ScarRuntimeError(f"read_f32: cantidad negativa ({n})")
+        if self.cerrado:
+            return Err("archivo cerrado")
+        try:
+            data = self.handle.buffer.read(4 * n)
+        except OSError as e:
+            return Err(f"error de lectura: {e.strerror or str(e)}")
+        if len(data) % 4:
+            return Err("read_f32: el archivo termina a mitad de un f32")
+        k = len(data) // 4
+        bits = struct.unpack(f"<{k}I", data)
+        nums = struct.unpack(f"<{k}f", data)
+        v = ScarVec(k)
+        v.items = [_f32_de_bits(u) if (u & 0x7F800000) == 0x7F800000 and (u & 0x7FFFFF) else F32(x)
+                   for u, x in zip(bits, nums)]
+        return Ok(v)
+
+    def write_f32(self, v):
+        """Los f32 del Vec, 4 bytes cada uno en little endian; Ok(cuántos)."""
+        if self.cerrado:
+            return Err("archivo cerrado")
+        data = struct.pack(f"<{len(v.items)}I", *[_bits_f32(x) for x in v.items])
+        try:
+            self.handle.flush()
+            self.handle.buffer.write(data)
+            return Ok(len(v.items))
         except OSError as e:
             return Err(f"error de escritura: {e.strerror or str(e)}")
 
@@ -1957,6 +1993,15 @@ class Interpreter:
                 raise ScarRuntimeError(f"acumular: los Vec tienen largos distintos ({xn} y {yn})")
             _acumular(xs, xa, ys, ya, xn, k, expr.tipo_reduccion)
             return None
+        if expr.method == "acumular_producto" and getattr(expr, "tipo_reduccion", None) in ("f32", "f64"):
+            # c.acumular_producto(a, b, m, k, n): los Vec como (lista, desde, largo),
+            # en orden, como el C; mismos chequeos y mensajes
+            c = self._lado_vivo(expr.obj, env)
+            a = self._lado_vivo(expr.args[0], env)
+            b = self._lado_vivo(expr.args[1], env)
+            m, k, n = (int(self.eval(x, env)) for x in expr.args[2:5])
+            _acumular_producto(c, a, b, m, k, n, expr.tipo_reduccion)
+            return None
         if expr.method == "copiar" and getattr(expr, "tipo_reduccion", None) in NUMERICOS:
             # a.copiar(b): a[i] = b[i]; b se copia aparte primero, así dos
             # pedazos del mismo Vec que se pisan dan lo mismo que el memmove del C
@@ -2236,6 +2281,10 @@ class Interpreter:
                 return obj.write(args[0])
             if method == "write_bytes":
                 return obj.write_bytes(args[0])
+            if method == "read_f32":
+                return obj.read_f32(args[0])
+            if method == "write_f32":
+                return obj.write_f32(args[0])
             if method == "close":
                 obj.close()
                 return None
@@ -2418,6 +2467,28 @@ def _entero_a_f32(n):
     return F32(-float(a) if n < 0 else float(a))
 
 
+def _bits_f32(x):
+    """bits_f32(x): los 32 bits del f32 x, como U32. Un nan se arma a mano: un
+    float de Python es un double, y pasar por struct 'f' convierte de double a
+    float, lo que vuelve silencioso un nan de señal (C solo copia los bytes)."""
+    x = float(x)
+    if x != x:
+        d = struct.unpack("<Q", struct.pack("<d", x))[0]
+        return U32(((d >> 63) << 31) | 0x7F800000 | ((d >> 29) & 0x7FFFFF))
+    return U32(struct.unpack("<I", struct.pack("<f", x))[0])
+
+
+def _f32_de_bits(u):
+    """f32_de_bits(u): el f32 de esos 32 bits. Un nan queda como el double con
+    la misma marca de señal y la misma carga (corrida 29 bits), que _bits_f32
+    devuelve tal cual: el viaje de ida y vuelta conserva los 32 bits."""
+    u = int(u) & 0xFFFFFFFF
+    if (u & 0x7F800000) == 0x7F800000 and (u & 0x7FFFFF):
+        d = ((u >> 31) << 63) | (0x7FF << 52) | ((u & 0x7FFFFF) << 29)
+        return F32(struct.unpack("<d", struct.pack("<Q", d))[0])
+    return F32(struct.unpack("<f", struct.pack("<I", u))[0])
+
+
 def _builtin_to_f32(x):
     if isinstance(x, int):
         return _entero_a_f32(x)
@@ -2449,6 +2520,47 @@ def _acumular(xs, xa, ys, ya, n, k, tipo):
         k = float(k)
         for i in range(n):
             xs[xa + i] = xs[xa + i] + k * ys[ya + i]
+
+
+def _acumular_producto(c, a, b, m, k, n, tipo):
+    """c.acumular_producto(a, b, m, k, n): c (m x n) += a (m x k) · b (k x n), fila
+    por fila. Cada c[i][j] suma sus k productos en orden (p = 0, 1, ...); en f32,
+    cada producto y cada suma redondeados a 32 bits. Es exactamente lo que hace el
+    mosaico de scar_vec_acumular_producto_* del nativo, elemento por elemento."""
+    (cs, ca, cn), (as_, aa, an), (bs, ba, bn) = c, a, b
+    if m < 0 or k < 0 or n < 0:
+        raise ScarRuntimeError(f"acumular_producto: m, k y n no pueden ser negativos ({m}, {k} y {n})")
+    if cn != m * n or an != m * k or bn != k * n:
+        raise ScarRuntimeError(f"acumular_producto: los largos no calzan con m = {m}, k = {k} y n = {n} "
+                               f"(c: {cn}, a: {an}, b: {bn})")
+
+    def pisa(xs, xa, xn):
+        return cn > 0 and xn > 0 and xs is cs and ca < xa + xn and xa < ca + cn
+    if pisa(as_, aa, an) or pisa(bs, ba, bn):
+        raise ScarRuntimeError("acumular_producto: c no puede pisarse con a ni con b")
+    if tipo == "f32":
+        r = redondear_f32
+        for i in range(m):
+            ci = ca + i * n
+            fila = [float(cs[ci + j]) for j in range(n)]
+            for p in range(k):
+                x = float(as_[aa + i * k + p])
+                bo = ba + p * n
+                for j in range(n):
+                    fila[j] = r(fila[j] + r(x * float(bs[bo + j])))
+            for j in range(n):
+                cs[ci + j] = F32(fila[j])
+    else:
+        for i in range(m):
+            ci = ca + i * n
+            fila = [cs[ci + j] for j in range(n)]
+            for p in range(k):
+                x = as_[aa + i * k + p]
+                bo = ba + p * n
+                for j in range(n):
+                    fila[j] = fila[j] + x * bs[bo + j]
+            for j in range(n):
+                cs[ci + j] = fila[j]
 
 
 def _punto_crelu(xs, xa, xn, ys, ya, yn, tope, tipo):
@@ -3019,6 +3131,11 @@ BUILTINS = {
     "bits_unos": lambda x: bin(x & 0xFFFFFFFFFFFFFFFF).count("1"),
     "bit_alto": lambda x: (x & 0xFFFFFFFFFFFFFFFF).bit_length() - 1,
     "bit_bajo": lambda x: ((x & -x).bit_length() - 1) if x & 0xFFFFFFFFFFFFFFFF else 64,
+    "bits_f32": _bits_f32,
+    "f32_de_bits": _f32_de_bits,
+    # un double de Python ya es un f64: struct 'd' copia los 8 bytes tal cual
+    "bits_f64": lambda x: U64(struct.unpack("<Q", struct.pack("<d", float(x)))[0]),
+    "f64_de_bits": lambda u: struct.unpack("<d", struct.pack("<Q", int(u) & 0xFFFFFFFFFFFFFFFF))[0],
     "sin": _libm(math.sin, lambda x: math.nan),
     "cos": _libm(math.cos, lambda x: math.nan),
     "tan": _libm(math.tan, lambda x: math.nan),

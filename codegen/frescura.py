@@ -65,7 +65,8 @@ class Frescura:
                 obj_ty = self.infer(expr.obj, env)
             except CodegenError:
                 return False
-            if obj_ty.name == FILE_MARK and expr.method in ("read_all", "read_bytes", "read_u8", "write", "write_bytes"):
+            if obj_ty.name == FILE_MARK and expr.method in ("read_all", "read_bytes", "read_u8", "write", "write_bytes",
+                                                            "read_f32", "write_f32"):
                 return True
             if obj_ty.name == SOCKET_MARK and expr.method in ("read", "read_bytes", "read_u8", "write", "write_bytes"):
                 return True
@@ -116,7 +117,7 @@ class Frescura:
                 return False
             if obj_ty.name == SOCKET_MARK and inner.method in ("read", "read_bytes", "read_u8"):
                 return True
-            if obj_ty.name == FILE_MARK and inner.method in ("read_all", "read_bytes", "read_u8"):
+            if obj_ty.name == FILE_MARK and inner.method in ("read_all", "read_bytes", "read_u8", "read_f32"):
                 return True
         return False
 

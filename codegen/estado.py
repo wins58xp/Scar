@@ -105,6 +105,7 @@ class Estado:
         self.needs_chr_ord = False  # chr()/ord(): scar_chr/scar_ord
         self.needs_shift = False  # << / >> con corrimiento no constante: scar_shl/scar_shr
         self._usa_sar_k = False   # >> con corrimiento literal: scar_sar_k
+        self.needs_file_f32 = False  # f.read_f32 / f.write_f32 (file_f32.c)
         self._read_bytes_usados = set()  # read_bytes() usado en "file"/"socket"
         self.needs_imod = False  # módulo i32/i32: necesita scar_imod() con panic real
         self.needs_iarith = False  # +,-,* y negación de i32 con panic por overflow

@@ -289,6 +289,10 @@ BUILTIN_SIGS = {
     "bits_unos": ([T_U64], T_I32),
     "bit_bajo": ([T_U64], T_I32),
     "bit_alto": ([T_U64], T_I32),
+    "bits_f32": ([T_F32], T_U32),
+    "f32_de_bits": ([T_U32], T_F32),
+    "bits_f64": ([T_F64], T_U64),
+    "f64_de_bits": ([T_U64], T_F64),
     "to_i16": ([T_F64], T_I16),
     "to_i8": ([T_F64], T_I8),
     "suma_ciclica": ([T_U8, T_U8], T_U8),   # el tipo real sale del checker (tipo_int)

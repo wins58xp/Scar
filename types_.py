@@ -132,6 +132,8 @@ VEC_ARGS_LEIDOS = {
     "acumular_desde": (0, 1, 3, 5),
     # a.punto_crelu2(wa, b, wb, tope)
     "punto_crelu2": (0, 1, 2),
+    # c.acumular_producto(a, b, m, k, n)
+    "acumular_producto": (0, 1),
 }
 
 

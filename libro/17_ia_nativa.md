@@ -389,6 +389,13 @@ quieres resultados ya. `autodiff` cuando el modelo es tuyo: una fórmula física
 con parámetros, una pérdida rara, algo que no es una red. Y cualquiera de los
 dos vive cómodo dentro de una región cognitiva.
 
+Para un modelo grande (millones de pesos, como un transformer) conviene trabajar
+con matrices enteras: `c.acumular_producto(a, b, m, k, n)` (§6.2) hace el
+producto de dos matrices de `f32` por mosaicos, con las instrucciones vectoriales
+del procesador, y `lib/tensor` trae lo demás (transpuesta, softmax por filas,
+rmsnorm, tanh y sigmoide en `f32`, y una suma en `f64`). Los pesos se guardan y
+se leen con `f.write_f32(v)` y `f.read_f32(n)` (§11.1), bit a bit.
+
 ## 17.6 Ejercicios
 
 1. En el programa de §17.2 prueba con `tasa = 0.001` y con `tasa = 0.5`. ¿Qué

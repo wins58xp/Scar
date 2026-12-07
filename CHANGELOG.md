@@ -1,5 +1,38 @@
 # Cambios
 
+## 0.5.2
+
+Lo nuevo sobre la 0.5.1: el producto de matrices, los decimales en binario y una
+librería de matrices para redes.
+
+### Nuevo
+
+- **Producto de matrices: `c.acumular_producto(a, b, m, k, n)`.** Le suma a `c`
+  (de `m x n`) el producto de `a` (de `m x k`) por `b` (de `k x n`), las tres
+  fila por fila en un `Vec<f32>` o `Vec<f64>`, o en pedazos de uno. Cada número
+  suma sus `k` productos en orden, redondeando cada producto y cada suma, así que
+  da exactamente lo mismo que el bucle de filas con `acumular`, en `scar run` y en
+  el binario. En el binario va por mosaicos de 4 x 16 en registros, sobre una
+  franja de `b` copiada seguida que queda en la caché L2, con los vectores de
+  GCC/clang (AVX con `-march=native`). Medido con 1024 x 1024 en `f32`, en una
+  máquina virtual de 2 núcleos sobre el Ryzen 5 5600X: 61 GFLOPS con una tarea
+  (el bucle con `acumular`: 28) y 117 con dos. Largos que no calzan, o `c`
+  pisándose con `a` o con `b`, son un panic. Ejemplos `392_` a `392c_`, libro §6.2.
+- **Decimales en binario.** `bits_f32(x) -> u32` y `f32_de_bits(u) -> f32` (y
+  `bits_f64` / `f64_de_bits` con `u64`): los bits de un decimal tal cual, y de
+  vuelta, exactos también con `-0.0`, `inf` y los `nan` de señal (el intérprete
+  los arma a mano, porque un `float` de Python los volvería silenciosos).
+  `f.write_f32(v)` y `f.read_f32(n)`: un `Vec<f32>` entero en un archivo, 4 bytes
+  por número en little endian, copiado de a bloques; `read_f32` da un `Err` si el
+  archivo termina a mitad de un número. Para guardar los pesos de una red.
+  Ejemplos `390_` y `391_`, libro §11.1 y apéndice A.
+- **`lib/tensor`**: matrices de `f32` para redes: `producto`, `transponer`,
+  `softmax_filas`, `rmsnorm_filas`, `tanh_f32`, `sigmoide_f32`, `exp_f32`,
+  `exp_todo`, `suma_f64`, `maximo` y `posicion_maximo`. `tanh` no es una función
+  incorporada (ese nombre ya lo usan `lib/neuronalgames`, `lib/autodiff` y el
+  ejemplo 99), así que va acá, calculada en f64 a partir de `exp`. Pruebas en
+  `pruebas/lib_tensor.scar`, ejemplo `393_`.
+
 ## 0.5.1
 
 Solo un arreglo, sobre la 0.5.0. No trae nada nuevo del lenguaje.

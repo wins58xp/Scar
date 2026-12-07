@@ -8,7 +8,7 @@ Esta lista sale del código: cada función pública de cada librería, con su fi
 real y el comentario que tiene encima en el `.scar`. El comentario del principio
 de cada archivo de `lib/` cuenta además cómo usarla, con ejemplos.
 
-35 librerías, 1132 funciones públicas: [`algebra`](#algebra) (24), [`animacion`](#animacion) (27), [`ansi`](#ansi) (27), [`audio`](#audio) (21), [`autodiff`](#autodiff) (47), [`buffer`](#buffer) (45), [`codigos`](#codigos) (34), [`colecciones`](#colecciones) (56), [`colores`](#colores) (58), [`config`](#config) (23), [`csv`](#csv) (20), [`editor`](#editor) (22), [`estadistica`](#estadistica) (41), [`fecha`](#fecha) (29), [`fisica`](#fisica) (20), [`grafico`](#grafico) (30), [`grafos`](#grafos) (29), [`gui`](#gui) (97), [`https`](#https) (10), [`imagen`](#imagen) (11), [`json`](#json) (69), [`juego`](#juego) (51), [`lienzo`](#lienzo) (37), [`mate`](#mate) (78), [`motor3d`](#motor3d) (17), [`neuronalgames`](#neuronalgames) (34), [`pantalla`](#pantalla) (2), [`parlante`](#parlante) (5), [`patron`](#patron) (31), [`prueba`](#prueba) (12), [`senal`](#senal) (33), [`tablero`](#tablero) (24), [`texto`](#texto) (31), [`web`](#web) (28), [`zlib`](#zlib) (9).
+36 librerías, 1143 funciones públicas: [`algebra`](#algebra) (24), [`animacion`](#animacion) (27), [`ansi`](#ansi) (27), [`audio`](#audio) (21), [`autodiff`](#autodiff) (47), [`buffer`](#buffer) (45), [`codigos`](#codigos) (34), [`colecciones`](#colecciones) (56), [`colores`](#colores) (58), [`config`](#config) (23), [`csv`](#csv) (20), [`editor`](#editor) (22), [`estadistica`](#estadistica) (41), [`fecha`](#fecha) (29), [`fisica`](#fisica) (20), [`grafico`](#grafico) (30), [`grafos`](#grafos) (29), [`gui`](#gui) (97), [`https`](#https) (10), [`imagen`](#imagen) (11), [`json`](#json) (69), [`juego`](#juego) (51), [`lienzo`](#lienzo) (37), [`mate`](#mate) (78), [`motor3d`](#motor3d) (17), [`neuronalgames`](#neuronalgames) (34), [`pantalla`](#pantalla) (2), [`parlante`](#parlante) (5), [`patron`](#patron) (31), [`prueba`](#prueba) (12), [`senal`](#senal) (33), [`tablero`](#tablero) (24), [`tensor`](#tensor) (11), [`texto`](#texto) (31), [`web`](#web) (28), [`zlib`](#zlib) (9).
 
 ## `algebra`
 
@@ -1289,6 +1289,22 @@ piezas de tablero de control (dashboard) sobre lib/gui (use "tablero"). Tarjetas
 - `tablero.boton_grande(ui: gui.Ui, ancho: i32, alto: i32, titulo: str, detalle: str, color: i32) -> bool` — tablero.boton_grande(ui, ancho, alto, titulo, detalle, color) -> bool: un botón-tarjeta de color (-1: el acento) con un título y una línea de detalle (puede ser ""); true en el cuadro del clic.
 - `tablero.interruptor(ui: gui.Ui, texto: str, encendido: bool) -> bool` — tablero.interruptor(ui, texto, encendido) -> bool: un interruptor con su texto; devuelve cómo queda (cambia con un clic en el interruptor o en el texto).
 - `tablero.encabezado(ui: gui.Ui, titulo: str, subtitulo: str)` — tablero.encabezado(ui, titulo, subtitulo): el título de la página, una línea gris debajo y un separador.
+
+## `tensor`
+
+matrices de f32 para redes neuronales (use "tensor").
+
+- `tensor.producto(c: Vec<f32>, a: Vec<f32>, b: Vec<f32>, m: i32, k: i32, n: i32)` — c = a · b: c (m x n), a (m x k), b (k x n)
+- `tensor.transponer(t: Vec<f32>, a: Vec<f32>, filas: i32, columnas: i32)` — t (columnas x filas) = a (filas x columnas) transpuesta
+- `tensor.exp_f32(x: f32) -> f32` — e elevado a x, calculada en f64 y redondeada a f32 una vez
+- `tensor.tanh_f32(x: f32) -> f32` — tanh en f64 a partir de exp, redondeada a f32 al final. Para |x| < 1e-4, tanh(x) = x - x³/3 + ..., y x³/3 ya no cambia un f32: da x (y -0.0 da -0.0).
+- `tensor.sigmoide_f32(x: f32) -> f32` — 1 / (1 + e^-x), calculada en f64 y redondeada a f32 una vez
+- `tensor.exp_todo(v: Vec<f32>)` — v[i] = exp(v[i]), en su lugar
+- `tensor.suma_f64(v: Vec<f32>) -> f64` — la suma de todos, en f64 y en orden
+- `tensor.maximo(v: Vec<f32>) -> f32` — el mayor (panic si v está vacío)
+- `tensor.posicion_maximo(v: Vec<f32>) -> i32` — la posición del mayor (el primero, si hay empate)
+- `tensor.softmax_filas(v: Vec<f32>, filas: i32, columnas: i32)` — cada fila de v (filas x columnas) pasa a softmax, en su lugar: exp(x - máximo) en f64, sumada en f64 y en orden, y cada número dividido por la suma
+- `tensor.rmsnorm_filas(y: Vec<f32>, x: Vec<f32>, g: Vec<f32>, filas: i32, columnas: i32, eps: f64)` — y = x / raíz(media(x²) + eps) * g, por fila; x e y de filas x columnas, g de columnas. y no puede ser el mismo Vec que x (se lee x mientras se escribe y).
 
 ## `texto`
 

@@ -832,6 +832,49 @@ fn main() {
 Un pedazo puede ser de listas de números, `bool`, textos, structs comunes u
 otras listas de esas cosas.
 
+### Matrices: `acumular_producto`
+
+Una matriz de `m` filas y `n` columnas cabe en un `Vec` de `m * n` números,
+fila por fila: el número de la fila `i` y la columna `j` está en `v[i * n + j]`.
+Así guarda sus pesos una red (capítulo 17). La cuenta que más se repite al
+entrenarla es el producto de dos matrices, y para eso está
+`c.acumular_producto(a, b, m, k, n)`: le suma a `c` (de `m x n`) el producto de
+`a` (de `m x k`) por `b` (de `k x n`). Para el producto solo, se llena `c` de
+ceros antes:
+
+```scar
+fn main() {
+    let a: Vec<f32> = [1.0, 2.0, 3.0,
+                       4.0, 5.0, 6.0]
+    let b: Vec<f32> = [0.5, -1.0,
+                       0.25, 2.0,
+                       1.0, 0.0]
+    let mut c: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    c.acumular_producto(a, b, 2, 3, 2)
+    print(c)
+    c.acumular_producto(a, b, 2, 3, 2)
+    print(c)
+}
+```
+
+```
+[4.0, 3.0, 9.25, 6.0]
+[8.0, 6.0, 18.5, 12.0]
+```
+
+Es para listas de `f32` o de `f64`, y las tres pueden ser pedazos (los pesos de
+varias capas en una misma lista). Cada número de `c` suma sus `k` productos en
+orden, redondeando cada producto y cada suma, así que da exactamente lo mismo que
+el bucle con `acumular` de cada fila, en `scar run` y en el binario. El binario no
+lo hace fila por fila: deja un mosaico de 4 filas y 16 columnas de `c` en los
+registros del procesador mientras recorre `k`, con sus instrucciones vectoriales.
+Con matrices de 1024 x 1024 en `f32` es unas cuatro veces más rápido que el bucle
+con `acumular`.
+
+Si los largos no calzan con `m`, `k` y `n`, es un panic. También lo es que `c` se
+pise con `a` o con `b` (dos pedazos de la misma lista que comparten números):
+como el binario lee y escribe `c` por mosaicos, el resultado dependería del orden.
+
 ## 6.3 Vaciar una lista con `while let`
 
 `v.pop()` saca el último elemento y lo devuelve en un `Some`; cuando la lista

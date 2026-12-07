@@ -7,7 +7,7 @@ from parser import (marca_new_generico, Parser,
     NumLit, StrLit, BoolLit, Ident, Call, FieldAccess, ArrayLit, MethodCall,
 )
 from types_ import ENTEROS  # familias de tipos (types_.py)
-from types_ import TypeAnn, T_I32, T_STR, T_VOID, T_U64, COMP_MARK, OPTION_MARK, arg_vec_leido
+from types_ import TypeAnn, T_I32, T_STR, T_VOID, T_U64, T_F32, COMP_MARK, OPTION_MARK, arg_vec_leido
 
 from . import runtime as runtime_c
 from .comun import (
@@ -225,6 +225,17 @@ class Metodos:
         hecho = self._metodo_de_bytes(expr, obj_code, env, out, pad, "file", "needs_file_io")
         if hecho is not None:
             return hecho
+        if expr.method in ("read_f32", "write_f32"):
+            # un Vec<f32> entero de una vez (native/runtime/file_f32.c)
+            self.needs_file_io = True
+            self.needs_file_f32 = True
+            self.c_type(TypeAnn("Result", [TypeAnn(VEC_MARK, [T_F32])]))
+            self.c_type(TypeAnn("Result", [T_STR]))
+            self.c_type(TypeAnn("Result", [T_I32]))
+            arg_code = self.gen_expr(expr.args[0], env, out, pad)
+            if expr.method == "write_f32":
+                arg_code = self._capture_fresh_owned_arg(expr.args[0], arg_code, env, out, pad)
+            return f"scar_file_{expr.method}({obj_code}, {arg_code})"
         if expr.method == "close":
             self.needs_file_io = True
             out.append(f"{pad}scar_file_close({obj_code});")
@@ -340,6 +351,21 @@ class Metodos:
                                      METODO=metodo, T=elem, CT=C_TYPE[elem], SUF=suf,
                                      AHORA=str(ahora), CANCEL=str(cancel))
         return c
+
+    def _file_f32_c(self):
+        """scar_file_read_f32 / scar_file_write_f32 (native/runtime/file_f32.c),
+        con su constructor de Err."""
+        vec = self.c_type(TypeAnn(VEC_MARK, [T_F32]))
+        res = self.c_type(TypeAnn("Result", [TypeAnn(VEC_MARK, [T_F32])]))
+        return (
+            f"static {res} scar_f32_err(const char *msg) {{\n"
+            f"    size_t n = strlen(msg);\n"
+            f"    char *e = scar_malloc(n + 1);\n"
+            f"    memcpy(e, msg, n + 1);\n"
+            f"    return {res}_Err(e);\n"
+            f"}}\n"
+            + runtime_c.texto("file_f32", RES=str(res), VEC=str(vec), PANIC=str(panic_c(self.has_tasks)))
+        )
 
     def _gen_listener_method(self, expr: "MethodCall", env, out, pad) -> str:
         """.accept()/.close()/.puerto() de Listener -> scar_listener_*(). .accept() espera
@@ -538,6 +564,23 @@ class Metodos:
             if expr.method == "punto_crelu2":
                 return llamada
             out.append(f"{pad}{llamada};")
+            return "((void)0)"
+        if expr.method == "acumular_producto":
+            # cada argumento a un temporal, en orden (como el intérprete)
+            vals = []
+            tmp = self._new_tmp()
+            out.append(f"{pad}__auto_type {tmp} = {obj_code};")
+            vals.append(tmp)
+            for j, a in enumerate(expr.args):
+                code = self.gen_expr(a, env, out, pad) if j < 2 else self.gen_expr(a, env, out, pad, expected_ty=T_I32)
+                tmp = self._new_tmp()
+                out.append(f"{pad}__auto_type {tmp} = {code};")
+                vals.append(tmp)
+            if ("acumular_producto", name_part) not in self.vec_trozo_defs:
+                self.vec_trozo_defs[("acumular_producto", name_part)] = runtime_c.texto(
+                    "acumular_producto", NP=name_part, VEC=self.c_type(obj_ty), T=self.c_type(inner),
+                    PANIC=panic_c(self.has_tasks))
+            out.append(f"{pad}scar_vec_acumular_producto_{name_part}({', '.join(vals)});")
             return "((void)0)"
         if expr.method == "punto_crelu":
             otro = self.gen_expr(expr.args[0], env, out, pad)

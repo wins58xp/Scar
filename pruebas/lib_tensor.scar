@@ -1,0 +1,149 @@
+# lib/tensor: producto y transpuesta contra el bucle a mano, softmax, rmsnorm,
+# y tanh_f32 contra la tanh de libm (a lo más 1 ulp de f32 de distancia).
+use "tensor"
+use "prueba"
+
+extern "C" fn tanh(x: f64) -> f64
+
+fn datos(n: i32, semilla: i32) -> Vec<f32> {
+    let mut v: Vec<f32> = vec_new()
+    let mut s = semilla
+    let mut i = 0
+    while i < n {
+        s = (s * 1103 + 12345) % 65536
+        v.push(to_f32(s) / 32768.0 - 1.0)
+        i = i + 1
+    }
+    return v
+}
+
+fn ceros(n: i32) -> Vec<f32> {
+    let mut v: Vec<f32> = vec_new(n)
+    while v.len() < n {
+        v.push(0.0)
+    }
+    return v
+}
+
+# cuántos f32 hay entre a y b (0 si son iguales)
+fn ulps(a: f32, b: f32) -> i64 {
+    let mut x = to_i64(bits_f32(a))
+    let mut y = to_i64(bits_f32(b))
+    if x >= 2147483648 {
+        x = 2147483648 - x
+    }
+    if y >= 2147483648 {
+        y = 2147483648 - y
+    }
+    if x > y {
+        return x - y
+    }
+    return y - x
+}
+
+fn main() -> i32 {
+    let t = prueba.nueva("tensor")
+
+    prueba.seccion(t, "producto")
+    let m = 7
+    let k = 13
+    let n = 21
+    let a = datos(m * k, 1)
+    let b = datos(k * n, 2)
+    let c = ceros(m * n)
+    c.llenar(5.0)
+    tensor.producto(c, a, b, m, k, n)
+    let mut malos = 0
+    let mut i = 0
+    while i < m {
+        let mut j = 0
+        while j < n {
+            let mut s: f32 = 0.0
+            let mut p = 0
+            while p < k {
+                s = s + a[i * k + p] * b[p * n + j]
+                p = p + 1
+            }
+            if bits_f32(s) != bits_f32(c[i * n + j]) {
+                malos = malos + 1
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    prueba.afirmar_igual_i32(t, malos, 0, "cada número igual al bucle a mano, bit a bit")
+
+    prueba.seccion(t, "transponer")
+    let tr = ceros(m * k)
+    tensor.transponer(tr, a, m, k)
+    prueba.afirmar(t, tr[3 * m + 5] == a[5 * k + 3], "t[j][i] es a[i][j]")
+    let grande = datos(70 * 45, 3)
+    let g1 = ceros(70 * 45)
+    let g2 = ceros(70 * 45)
+    tensor.transponer(g1, grande, 70, 45)
+    tensor.transponer(g2, g1, 45, 70)
+    malos = 0
+    i = 0
+    while i < grande.len() {
+        if g2[i] != grande[i] {
+            malos = malos + 1
+        }
+        i = i + 1
+    }
+    prueba.afirmar_igual_i32(t, malos, 0, "dos veces vuelve a la original (70 x 45, más de un bloque)")
+
+    prueba.seccion(t, "softmax")
+    let mut v: Vec<f32> = [1.0, 2.0, 3.0, 1000.0, 1001.0, 1002.0]
+    tensor.softmax_filas(v, 2, 3)
+    prueba.afirmar_cerca(t, tensor.suma_f64(v[0..3]), 1.0, 1e-6, "una fila suma 1")
+    prueba.afirmar(t, v[0] == v[3] and v[1] == v[4] and v[2] == v[5], "sumar una constante a la fila no cambia nada (ni con 1000)")
+    prueba.afirmar_cerca(t, to_f64(v[2]), 0.66524096, 1e-7, "softmax(1, 2, 3)[2]")
+    prueba.afirmar_igual_i32(t, tensor.posicion_maximo(v[0..3]), 2, "posicion_maximo")
+
+    prueba.seccion(t, "tanh, sigmoide y exp")
+    let xs = datos(5000, 9)
+    let mut peor: i64 = 0
+    i = 0
+    while i < xs.len() {
+        let x = xs[i] * 8.0
+        let d = ulps(tensor.tanh_f32(x), to_f32(tanh(to_f64(x))))
+        if d > peor {
+            peor = d
+        }
+        i = i + 1
+    }
+    prueba.afirmar(t, peor <= 1, "tanh_f32 a lo más a 1 ulp de la de libm en [-8, 8] (peor: " + a_texto(peor) + ")")
+    prueba.afirmar(t, bits_f32(tensor.tanh_f32(-0.0)) == 0x80000000, "tanh(-0.0) es -0.0")
+    prueba.afirmar(t, tensor.tanh_f32(50.0) == 1.0 and tensor.tanh_f32(-50.0) == -1.0, "tanh de algo grande es ±1")
+    prueba.afirmar(t, tensor.tanh_f32(0.00001) == 0.00001, "tanh de algo chico es él mismo")
+    prueba.afirmar_cerca(t, to_f64(tensor.sigmoide_f32(0.0)), 0.5, 0.0, "sigmoide(0)")
+    prueba.afirmar_cerca(t, to_f64(tensor.sigmoide_f32(-200.0)), 0.0, 0.0, "sigmoide de algo muy negativo")
+    let mut e: Vec<f32> = [0.0, 1.0, -1.0]
+    tensor.exp_todo(e)
+    prueba.afirmar_cerca(t, to_f64(e[1]), 2.7182817, 1e-6, "exp_todo")
+
+    prueba.seccion(t, "rmsnorm")
+    let x = datos(4 * 64, 5)
+    let y = ceros(4 * 64)
+    let mut uno: Vec<f32> = vec_new()
+    while uno.len() < 64 {
+        uno.push(1.0)
+    }
+    tensor.rmsnorm_filas(y, x, uno, 4, 64, 0.0)
+    let mut s: f64 = 0.0
+    i = 0
+    while i < 64 {
+        s = s + to_f64(y[64 + i]) * to_f64(y[64 + i])
+        i = i + 1
+    }
+    prueba.afirmar_cerca(t, s / 64.0, 1.0, 1e-5, "con g = 1, cada fila queda con media de cuadrados 1")
+
+    prueba.seccion(t, "suma_f64")
+    let mut medios: Vec<f32> = vec_new()
+    while medios.len() < 1000000 {
+        medios.push(0.5)
+    }
+    medios.push(1.5)
+    prueba.afirmar_cerca(t, tensor.suma_f64(medios), 500001.5, 0.0, "un millón de 0.5 y un 1.5, exacta")
+    return prueba.terminar(t)
+}

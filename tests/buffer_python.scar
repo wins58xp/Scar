@@ -1,0 +1,247 @@
+# lib/buffer contra un modelo de referencia en Python: lo corre tests/test_buffer_python.py.
+# Lee "casos.json" (en la carpeta donde corre): "ops" es una lista de pasos (cada uno una lista
+# [nombre, argumentos...]) que se aplican, uno tras otro, a un buffer que empieza con "ini"; después
+# de cada paso se escribe una línea "E k estado". "clases" es una lista de líneas de código de las
+# que se escribe la clase de cada carácter ("C k 0,0,1,..."). Los textos van como puntos de código
+# separados por comas ("_" = vacío) para que no los toque ninguna codificación.
+
+use "json"
+use "buffer"
+
+fn cps(s: str) -> str {
+    let n = len(s)
+    if n == 0 {
+        return "_"
+    }
+    let mut r = ""
+    for i in 0..n {
+        if i > 0 {
+            r = r + ","
+        }
+        r = r + to_str(ord(s[i]))
+    }
+    return r
+}
+
+fn de_cps(s: str) -> str {
+    let mut r = ""
+    let mut n = 0
+    let mut en_numero = false
+    for i in 0..len(s) {
+        let c = ord(s[i])
+        if c >= 48 and c <= 57 {
+            n = n * 10 + (c - 48)
+            en_numero = true
+        } else {
+            if en_numero {
+                r = r + chr(n)
+            }
+            n = 0
+            en_numero = false
+        }
+    }
+    if en_numero {
+        r = r + chr(n)
+    }
+    return r
+}
+
+fn estado(b: buffer.Buffer) -> str {
+    let mut s = cps(buffer.content(b)) + " " + to_str(b.row) + " " + to_str(b.col) + " " + to_str(b.anchor_row) + " " + to_str(b.anchor_col)
+    s = s + " " + to_str(b.u_row.len()) + " " + to_str(b.r_row.len())
+    if b.dirty {
+        s = s + " 1"
+    } else {
+        s = s + " 0"
+    }
+    return s
+}
+
+fn bandera(d: json.Doc, r: str, k: i32) -> bool {
+    return json.get_int(d, r + "." + to_str(k)) != 0
+}
+
+fn paso(d: json.Doc, b: buffer.Buffer, k: i32) -> str {
+    let r = "ops." + to_str(k)
+    let nombre = json.get_str(d, r + ".0")
+    let mut extra = ""
+    if nombre == "ins" {
+        buffer.insert(b, de_cps(json.get_str(d, r + ".1")))
+    }
+    if nombre == "esc" {
+        buffer.type_text(b, de_cps(json.get_str(d, r + ".1")))
+    }
+    if nombre == "pegar" {
+        buffer.paste(b, de_cps(json.get_str(d, r + ".1")))
+    }
+    if nombre == "enter" {
+        buffer.enter(b)
+    }
+    if nombre == "tab" {
+        buffer.tab(b, bandera(d, r, 1))
+    }
+    if nombre == "bs" {
+        buffer.backspace(b, bandera(d, r, 1))
+    }
+    if nombre == "del" {
+        buffer.delete_forward(b, bandera(d, r, 1))
+    }
+    if nombre == "izq" {
+        buffer.left(b, bandera(d, r, 1), bandera(d, r, 2))
+    }
+    if nombre == "der" {
+        buffer.right(b, bandera(d, r, 1), bandera(d, r, 2))
+    }
+    if nombre == "arr" {
+        buffer.up(b, bandera(d, r, 1))
+    }
+    if nombre == "abj" {
+        buffer.down(b, bandera(d, r, 1))
+    }
+    if nombre == "ini" {
+        buffer.home(b, bandera(d, r, 1), bandera(d, r, 2))
+    }
+    if nombre == "fin" {
+        buffer.end(b, bandera(d, r, 1), bandera(d, r, 2))
+    }
+    if nombre == "pag" {
+        buffer.page(b, to_i32(json.get_int(d, r + ".1")), bandera(d, r, 2))
+    }
+    if nombre == "ir" {
+        buffer.move_to(b, to_i32(json.get_int(d, r + ".1")), to_i32(json.get_int(d, r + ".2")), bandera(d, r, 3))
+    }
+    if nombre == "todo" {
+        buffer.select_all(b)
+    }
+    if nombre == "aj" {
+        buffer.wrap(b, to_i32(json.get_int(d, r + ".1")))
+    }
+    if nombre == "pal" {
+        buffer.select_word(b)
+    }
+    if nombre == "undo" {
+        if buffer.undo(b) {
+            extra = " U1"
+        } else {
+            extra = " U0"
+        }
+    }
+    if nombre == "redo" {
+        if buffer.redo(b) {
+            extra = " U1"
+        } else {
+            extra = " U0"
+        }
+    }
+    if nombre == "buscar" {
+        if buffer.find(b, de_cps(json.get_str(d, r + ".1")), bandera(d, r, 2), bandera(d, r, 3)) {
+            extra = " B1"
+        } else {
+            extra = " B0"
+        }
+    }
+    if nombre == "reemplazar" {
+        extra = " R" + to_str(buffer.replace_all(b, de_cps(json.get_str(d, r + ".1")), de_cps(json.get_str(d, r + ".2"))))
+    }
+    if nombre == "pares" {
+        buffer.auto_pairs(b, bandera(d, r, 1))
+    }
+    if nombre == "com" {
+        buffer.move_to(b, to_i32(json.get_int(d, r + ".1")), to_i32(json.get_int(d, r + ".2")), false)
+        buffer.toggle_comment(b)
+    }
+    if nombre == "ctx" {
+        buffer.auto_pairs(b, true)
+        buffer.insert(b, de_cps(json.get_str(d, r + ".1")))
+        buffer.move_to(b, b.row, b.col - to_i32(json.get_int(d, r + ".2")), false)
+        buffer.type_text(b, de_cps(json.get_str(d, r + ".3")))
+    }
+    if nombre == "deshist" {
+        let x = buffer.undo(b)
+        let h = buffer.history(b)
+        let t = buffer.content(b)
+        buffer.set_text(b, "otra pestaña\n")
+        buffer.set_text(b, t)
+        buffer.set_history(b, h)
+        if buffer.redo(b) {
+            extra = " U1"
+        } else {
+            extra = " U0"
+        }
+    }
+    if nombre == "dup" {
+        buffer.duplicate(b)
+    }
+    if nombre == "par" {
+        buffer.move_to(b, to_i32(json.get_int(d, r + ".1")), to_i32(json.get_int(d, r + ".2")), false)
+        let p = buffer.matching_pair(b)
+        if p.found {
+            extra = " P" + to_str(p.row0) + "," + to_str(p.col0) + "," + to_str(p.row1) + "," + to_str(p.col1)
+        } else {
+            extra = " P-"
+        }
+    }
+    if nombre == "hist" {
+        # como cambiar de pestaña y volver: el texto y el historial se guardan, el buffer recibe otro
+        # texto, y después vuelven los dos
+        let h = buffer.history(b)
+        let t = buffer.content(b)
+        buffer.set_text(b, "otra pestaña\n")
+        buffer.set_text(b, t)
+        buffer.set_history(b, h)
+    }
+    if nombre == "sel" {
+        extra = " S" + cps(buffer.sel_text(b))
+    }
+    return estado(b) + extra
+}
+
+fn correr() -> Result<i32> {
+    let d = json.read_file("casos.json")?
+    let b = buffer.new(de_cps(json.get_str(d, "ini")))
+    for k in 0..json.length(d, "ops") {
+        print("E " + to_str(k) + " " + paso(d, b, k))
+    }
+    let bc = buffer.new(de_cps(json.get_str(d, "codigo")))
+    for k in 0..json.length(d, "llaves") {
+        let r = "llaves." + to_str(k)
+        buffer.move_to(bc, to_i32(json.get_int(d, r + ".0")), to_i32(json.get_int(d, r + ".1")), false)
+        let p = buffer.matching_pair(bc)
+        if p.found {
+            print("P " + to_str(k) + " P" + to_str(p.row0) + "," + to_str(p.col0) + "," + to_str(p.row1) + "," + to_str(p.col1))
+        } else {
+            print("P " + to_str(k) + " P-")
+        }
+    }
+    for k in 0..json.length(d, "clases") {
+        let cl = buffer.char_classes(de_cps(json.get_str(d, "clases." + to_str(k))))
+        let mut s = ""
+        let n = cl.len()
+        for i in 0..n {
+            let mut o = cl.get(i)
+            while let Some(x) = o {
+                if i > 0 {
+                    s = s + ","
+                }
+                s = s + to_str(x)
+                o = None
+            }
+        }
+        print("C " + to_str(k) + " " + s)
+    }
+    return Ok(0)
+}
+
+fn main() -> i32 {
+    let r = correr()
+    match r {
+        Ok(x) => {
+            return 0
+        }
+        Err(e) => {
+            print("ERROR " + e)
+            return 1
+        }
+    }
+    return 1
+}

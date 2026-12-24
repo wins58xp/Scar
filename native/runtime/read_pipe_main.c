@@ -11,7 +11,7 @@ static Result_str scar_read_pipe(int32_t fd) {
     for (;;) {
         double __scar_remaining = __scar_deadline - __scar_io_monotonic_now();
         if (__scar_remaining <= 0) {
-            scar_panic_main("read_pipe: timeout de I/O (%.1fs) sin datos en fd=%d",
+            scar_panic_main(SCAR_TR("read_pipe: I/O timeout (%.1fs) without data on fd=%d", "read_pipe: timeout de I/O (%.1fs) sin datos en fd=%d"),
                 (double)SCAR_IO_TIMEOUT_SECONDS, fd);
         }
         double __scar_step = __scar_remaining < 0.02 ? __scar_remaining : 0.02;

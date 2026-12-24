@@ -1,0 +1,43 @@
+# lib/screen.scar: mostrar en la ventana de lib/gui un canvas.Canvas de lib/canvas
+# (use "screen").
+#
+#   use "gui"
+#   use "canvas"
+#   use "screen"
+#
+#   let ui = gui.window("Dibujo", 400, 300)
+#   let l = canvas.new(160, 120, canvas.color(0, 0, 0))
+#   while gui.is_open(ui) {
+#       canvas.fill_circle(l, 80, 60, 30, canvas.color(255, 200, 0))
+#       screen.show(ui, l, 2)          # cada píxel, un cuadrado de 2 x 2
+#   }
+#
+# Un lienzo es un buffer de píxeles en memoria (lo que dibujan lienzo, imagen
+# o motor3d); mostrar le pasa a C los píxeles de una vez (un Vec<i32> en la
+# firma de una extern fn: puntero + largo) y
+# C los copia a una textura de SDL que se dibuja con su alfa.
+#
+# Es un módulo aparte para que gui no dependa de lienzo, ni lienzo de SDL (y
+# porque gui ya tiene una pieza que se llama gui.area: el rectángulo para
+# dibujar a mano).
+
+use "gui"
+use "canvas"
+
+extern "C" fn scar_sdl_pixeles(datos: Vec<i32>, ancho: i32, alto: i32, x: i32, y: i32, escala: i32) -> i32 from "scarsdl"
+
+# Muestra el lienzo como una pieza de la ventana (debajo de la anterior, o en
+# la fila), centrado en el ancho libre, cada píxel como un cuadrado de
+# escala x escala. Si no entra, se recorta.
+fn show(ui: gui.Ui, l: canvas.Canvas, escala: i32) {
+    let e = max(1, escala)
+    let zona = gui.area(ui, l.height * e)
+    let x = zona.x + max(0, (zona.width - l.width * e) / 2)
+    scar_sdl_pixeles(l.pixels, l.width, l.height, x, zona.y, e)
+}
+
+# Lo mismo en un lugar fijo de la ventana, sin acomodarlo con las piezas: la
+# esquina de arriba a la izquierda en (x, y).
+fn show_at(l: canvas.Canvas, x: i32, y: i32, escala: i32) {
+    scar_sdl_pixeles(l.pixels, l.width, l.height, x, y, max(1, escala))
+}

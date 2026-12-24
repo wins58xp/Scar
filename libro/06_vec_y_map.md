@@ -56,8 +56,8 @@ Los métodos de un `Vec`:
 | `v.pop()`        | saca el último, como `Option`: `None` si está vacío             |
 | `v.set(i, x)`    | pone `x` en el lugar `i`                                        |
 | `v.replace(i, x)`| pone `x` en el lugar `i` y devuelve el que estaba               |
-| `v.suma()`       | la suma de los elementos (un `Vec` de números)                  |
-| `a.punto(b)`     | la suma de `a[i] * b[i]`, el producto punto (dos `Vec` iguales) |
+| `v.sum()`       | la suma de los elementos (un `Vec` de números)                  |
+| `a.dot(b)`     | la suma de `a[i] * b[i]`, el producto punto (dos `Vec` iguales) |
 
 ## 6.2 Leer un elemento: `get` da un `Option`
 
@@ -183,7 +183,7 @@ fn main() {
     m.push([1.0, 2.0])
     m.push([3.0, 4.0])
     m[1][0] = m[0][1] * 10.0
-    print(m, m[1].len(), m[0].punto(m[1]))
+    print(m, m[1].len(), m[0].dot(m[1]))
 }
 ```
 
@@ -214,7 +214,7 @@ struct Neurona {
 }
 
 fn activar(n: Neurona, x: Vec<f32>) -> f32 {
-    return n.pesos.punto(x) + n.sesgo
+    return n.pesos.dot(x) + n.sesgo
 }
 
 fn main() {
@@ -275,9 +275,63 @@ escribir los números de una lista, se recorren los índices,
 de textos (se recorren sus índices, con `get`) ni una lista de una función
 genérica (capítulo 13).
 
-### `suma` y `punto`
+### Listas de enums
 
-`v.suma()` suma los elementos de un `Vec` de números, y `a.punto(b)` suma
+Un elemento de una lista de enums (capítulo 5) también es un lugar: `match v[i]`
+y el `match x` de un `for` miran el elemento ahí mismo, y lo que ligan sus
+brazos son vistas de adentro del elemento, sin copiar. Se pueden leer, imprimir
+o prestar a una función.
+
+```scar
+enum Tarea {
+    Hecha(str)
+    Pendiente(str, i32)
+    Grupo(Vec<Tarea>)
+}
+
+fn contar(t: Tarea) -> i32 {
+    match t {
+        Grupo(ts) => {
+            let mut k = 0
+            for x in ts {
+                k = k + contar(x)
+            }
+            return k
+        }
+        _ => { return 1 }
+    }
+}
+
+fn main() {
+    let mut casa: Vec<Tarea> = vec_new()
+    casa.push(Hecha("barrer"))
+    casa.push(Pendiente("pintar", 3))
+    let mut lista: Vec<Tarea> = vec_new()
+    lista.push(Pendiente("comprar pan", 1))
+    lista.push(Grupo(casa))
+    for t in lista {
+        match t {
+            Pendiente(que, prioridad) => { print(que, "prioridad", prioridad) }
+            Grupo(ts) => { print("grupo de", contar(t), "tareas") }
+            Hecha(_) => { }
+        }
+    }
+}
+```
+
+```
+comprar pan prioridad 1
+grupo de 2 tareas
+```
+
+Lo que no se puede es **llevarse** un dato de un elemento (guardarlo en otra
+lista o devolverlo): dejaría un hueco en el elemento, y el compilador lo dice.
+Para eso se saca el elemento entero con `v.replace(i, otro)`, o se usa
+`v.get(i)` para una copia.
+
+### `sum` y `dot`
+
+`v.sum()` suma los elementos de un `Vec` de números, y `a.dot(b)` suma
 `a[i] * b[i]` (el *producto punto*, la cuenta de cada neurona de una red):
 
 ```scar
@@ -285,7 +339,7 @@ fn main() {
     let precios = [1200, 990, 4500]
     let pesos: Vec<f32> = [0.5, -0.25, 0.125]
     let x: Vec<f32> = [1.0, 2.0, 4.0]
-    print(precios.suma(), pesos.punto(x))
+    print(precios.sum(), pesos.dot(x))
 }
 ```
 
@@ -294,7 +348,7 @@ fn main() {
 ```
 
 Con enteros, el resultado es la suma exacta, y un panic si no cabe en el tipo.
-Con decimales, `suma` y `punto` no suman de a uno en orden: suman en 16 grupos a
+Con decimales, `sum` y `dot` no suman de a uno en orden: suman en 16 grupos a
 la vez (el elemento `i` va al grupo `i % 16`) y al final juntan los grupos, siempre
 de la misma manera. Así el procesador hace muchas sumas a la vez, y en el binario
 un producto punto de un millón de `f32` es unas cinco veces más rápido que un loop.
@@ -313,7 +367,7 @@ fn main() {
     for i in 0..d.len() {
         en_orden = en_orden + d[i]
     }
-    print(d.suma(), en_orden)
+    print(d.sum(), en_orden)
 }
 ```
 
@@ -321,15 +375,15 @@ fn main() {
 3.7 3.700000000000002
 ```
 
-`a.punto(b)` con largos distintos es un panic. Por ahora son para un `Vec` de
+`a.dot(b)` con largos distintos es un panic. Por ahora son para un `Vec` de
 `i32`, `i64`, `f64` o `f32` (no de un `T` en una función genérica), y el `b` de
-`punto` tiene que estar en una variable o en un campo.
+`dot` tiene que estar en una variable o en un campo.
 
-### Pedazos: `v[a..b]`, y `acumular`
+### Pedazos: `v[a..b]`, y `accumulate`
 
 `v[a..b]` es el pedazo de una lista que va de la posición `a` (incluida) a la `b`
 (sin incluir), **sin copiarlo**. Por ahora sirve para sumar o multiplicar una
-parte: con `.suma()`, `.punto()` y `.acumular()`. Es justo lo que hace falta para
+parte: con `.sum()`, `.dot()` y `.accumulate()`. Es justo lo que hace falta para
 una matriz guardada fila por fila, donde cada fila es un pedazo:
 
 ```scar
@@ -337,7 +391,7 @@ fn main() {
     let w: Vec<f32> = [1.0, 2.0, 3.0, 0.5, 0.25, 0.125]
     let x: Vec<f32> = [2.0, 4.0, 8.0]
     for f in 0..2 {
-        print("fila", f, ":", w[f * 3..f * 3 + 3].punto(x))
+        print("fila", f, ":", w[f * 3..f * 3 + 3].dot(x))
     }
 }
 ```
@@ -347,7 +401,7 @@ fila 0 : 34.0
 fila 1 : 3.0
 ```
 
-`a.acumular(b, k)` le suma a cada `a[i]` el `b[i]` multiplicado por `k`, en su
+`a.accumulate(b, k)` le suma a cada `a[i]` el `b[i]` multiplicado por `k`, en su
 lugar (`a` cambia). Es la cuenta de un paso de entrenamiento: los pesos más la
 tasa por el gradiente. Funciona sobre la lista entera o sobre un pedazo, y si es
 un pedazo lo que cambia es la lista original:
@@ -356,9 +410,9 @@ un pedazo lo que cambia es la lista original:
 fn main() {
     let pesos: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
     let gradiente: Vec<f32> = [0.5, -0.5, 1.0, 2.0]
-    pesos.acumular(gradiente, -0.1)
+    pesos.accumulate(gradiente, -0.1)
     print(pesos)
-    pesos[0..2].acumular(gradiente[2..4], 1.0)
+    pesos[0..2].accumulate(gradiente[2..4], 1.0)
     print(pesos)
 }
 ```
@@ -368,9 +422,9 @@ fn main() {
 [1.95, 3.05, 0.9, 0.8]
 ```
 
-Cada elemento de `acumular` se calcula por su cuenta, así que el binario hace
+Cada elemento de `accumulate` se calcula por su cuenta, así que el binario hace
 muchos a la vez y da exactamente lo mismo que `scar run`. Un pedazo fuera de la
-lista (o al revés, con `a` mayor que `b`) es un panic, como `v[i]`; `acumular`
+lista (o al revés, con `a` mayor que `b`) es un panic, como `v[i]`; `accumulate`
 pide los dos del mismo largo y del mismo tipo de número.
 
 Con enteros (`i32` o `i64`) sirve para juntar cuentas, por ejemplo dos
@@ -382,10 +436,10 @@ fn main() {
     let total: Vec<i32> = [0, 0, 0]
     let mañana: Vec<i32> = [3, 0, 1]
     let tarde: Vec<i32> = [1, 2, 0]
-    total.acumular(mañana, 1)
-    total.acumular(tarde, 1)
+    total.accumulate(mañana, 1)
+    total.accumulate(tarde, 1)
     print(total)
-    total.acumular(tarde, -1)
+    total.accumulate(tarde, -1)
     print(total)
 }
 ```
@@ -395,16 +449,16 @@ fn main() {
 [3, 0, 1]
 ```
 
-Para dejar toda una lista (o un pedazo) en un mismo valor está `v.llenar(x)`, por
+Para dejar toda una lista (o un pedazo) en un mismo valor está `v.fill(x)`, por
 ejemplo para poner en cero un gradiente antes de volver a calcularlo. El largo no
 cambia, y el binario lo hace de una vez, sin revisar cada elemento:
 
 ```scar
 fn main() {
     let gradiente: Vec<f32> = [0.5, -1.0, 2.0, 0.25]
-    gradiente.llenar(0.0)
+    gradiente.fill(0.0)
     print(gradiente)
-    gradiente[1..3].llenar(9.5)
+    gradiente[1..3].fill(9.5)
     print(gradiente)
 }
 ```
@@ -414,21 +468,21 @@ fn main() {
 [0.0, 9.5, 9.5, 0.0]
 ```
 
-`llenar` es para listas de números o de `bool`. El valor tiene que ser una lectura
+`fill` es para listas de números o de `bool`. El valor tiene que ser una lectura
 simple (un número, una variable, una cuenta): si hay que llamar a una función para
 calcularlo, se guarda antes en una variable.
 
-Para una red NNUE (la de los motores de ajedrez) hay dos más. `a.copiar(b)` deja
+Para una red NNUE (la de los motores de ajedrez) hay dos más. `a.copy_from(b)` deja
 en cada `a[i]` el `b[i]`, los dos del mismo largo (si son dos pedazos de la misma
 lista que se pisan, da lo mismo que copiar `b` aparte primero). Y
-`a.punto_crelu(w, tope)` suma `clamp(a[i], 0, tope) * w[i]`: cada elemento de `a`
+`a.dot_crelu(w, tope)` suma `clamp(a[i], 0, tope) * w[i]`: cada elemento de `a`
 se lleva primero al rango de 0 a `tope`. Es para listas de `i16` (da un `i32`) o
 de `i32` (da un `i64`), y la suma es exacta: si no cabe, o si `tope` es negativo,
 es un panic.
 
 Con eso, el acumulador de un bando arranca copiando el sesgo, cada jugada le resta
 la columna de pesos de lo que sale y le suma la de lo que entra, y la salida es un
-`punto_crelu`. Los pedazos dicen desde dónde y cuántos: el rango se revisa una vez,
+`dot_crelu`. Los pedazos dicen desde dónde y cuántos: el rango se revisa una vez,
 al tomar el pedazo, y no en cada elemento:
 
 ```scar
@@ -438,13 +492,13 @@ fn main() {
     let w: Vec<i16> = [5, 5, 5, 5, 100, -100, 200, 7, -3, 2, 1, 0]
     let salida: Vec<i16> = [2, -1, 1, 3]
     let acc: Vec<i16> = [0, 0, 0, 0]
-    acc.copiar(sesgo)
-    acc.acumular(w[4..8], 1)
-    print(acc, acc.punto_crelu(salida, 127))
+    acc.copy_from(sesgo)
+    acc.accumulate(w[4..8], 1)
+    print(acc, acc.dot_crelu(salida, 127))
     # la jugada: sale la entrada 1, entra la 2
-    acc.acumular(w[4..8], -1)
-    acc.acumular(w[8..12], 1)
-    print(acc, acc.punto_crelu(salida, 127))
+    acc.accumulate(w[4..8], -1)
+    acc.accumulate(w[8..12], 1)
+    print(acc, acc.dot_crelu(salida, 127))
 }
 ```
 
@@ -453,26 +507,26 @@ fn main() {
 [7, -18, 31, 0] 45
 ```
 
-Con `i16`, `acumular` sigue siendo un panic si un elemento no cabe, como
-`acc[i] = acc[i] + w[i]`. En el binario, `acumular` de `i16` e `i32` y
-`punto_crelu` de `i16` son bucles sin saltos por elemento: con `scar build` (que
+Con `i16`, `accumulate` sigue siendo un panic si un elemento no cabe, como
+`acc[i] = acc[i] + w[i]`. En el binario, `accumulate` de `i16` e `i32` y
+`dot_crelu` de `i16` son bucles sin saltos por elemento: con `scar build` (que
 compila con `-march=native`) salen con las instrucciones vectoriales del
 procesador (AVX2 en uno de x86 de los últimos años), y en `scar run` son un bucle
 normal que da lo mismo.
 
 Hay tres más para cuando importa cada nanosegundo:
 
-- `d.acumular_desde(o, w1, s1, w2, s2, w3, s3)` deja en cada `d[i]` el
-  `o[i] + s1 * w1[i] + s2 * w2[i] + s3 * w3[i]`: lo mismo que `d.copiar(o)` y tres
-  `acumular`, pero recorriendo la memoria una sola vez. Una jugada que mueve una
+- `d.accumulate_from(o, w1, s1, w2, s2, w3, s3)` deja en cada `d[i]` el
+  `o[i] + s1 * w1[i] + s2 * w2[i] + s3 * w3[i]`: lo mismo que `d.copy_from(o)` y tres
+  `accumulate`, pero recorriendo la memoria una sola vez. Una jugada que mueve una
   pieza resta una columna y suma otra; si además come, resta una tercera (con
   `s3 = 0`, esa fila no cuenta, pero igual tiene que ser un pedazo del mismo
   largo). La cuenta es exacta y solo el resultado tiene que caber.
   Las tres filas pueden ser de `i8` en un acumulador de `i16` (pesos de 8 bits,
-  la mitad de memoria), igual que el otro Vec de `acumular`.
-- `a.punto_crelu2(wa, b, wb, tope)` es `a.punto_crelu(wa, tope) +
-  b.punto_crelu(wb, tope)` de una vez (la salida con los dos bandos).
-- `w[a..b].precargar()` le pide al procesador que vaya trayendo esas filas a la
+  la mitad de memoria), igual que el otro Vec de `accumulate`.
+- `a.dot_crelu2(wa, b, wb, tope)` es `a.dot_crelu(wa, tope) +
+  b.dot_crelu(wb, tope)` de una vez (la salida con los dos bandos).
+- `w[a..b].prefetch()` le pide al procesador que vaya trayendo esas filas a la
   caché mientras el programa sigue; no lee ni cambia nada, y en `scar run` no
   hace nada.
 
@@ -481,9 +535,9 @@ fn main() {
     let antes: Vec<i16> = [10, 20, 30, 40]
     let w: Vec<i16> = [1, 1, 1, 1, 5, 5, 5, 5, 100, 0, 0, 100]
     let d: Vec<i16> = [0, 0, 0, 0]
-    w[4..8].precargar()
-    d.acumular_desde(antes, w[0..4], -1, w[4..8], 1, w[8..12], -1)
-    print(d, d.punto_crelu2(w[4..8], antes, w[0..4], 30))
+    w[4..8].prefetch()
+    d.accumulate_from(antes, w[0..4], -1, w[4..8], 1, w[8..12], -1)
+    print(d, d.dot_crelu2(w[4..8], antes, w[0..4], 30))
 }
 ```
 
@@ -505,7 +559,7 @@ fn relu(f: Vec<f32>) {
 
 fn total(v: Vec<i32>) -> i32 {
     if v.len() <= 2 {
-        return v.suma()
+        return v.sum()
     }
     let m = v.len() / 2
     return total(v[0..m]) + total(v[m..v.len()])
@@ -542,7 +596,7 @@ fn main() {
         if fila[1] < 0.0 {
             fila[1] = 0.0
         }
-        print("fila", f, ":", fila, "suma", fila.suma())
+        print("fila", f, ":", fila, "suma", fila.sum())
     }
     w.push(7.0)
     print(w)
@@ -556,7 +610,7 @@ fila 1 : [-4.0, 5.0, -6.0] suma -5.0
 ```
 
 Con un pedazo guardado puedes hacer lo mismo que con una lista que no cambia de
-largo: `fila[i]`, `fila[i] = x`, `len`, `get`, `suma`, `punto`, `acumular`,
+largo: `fila[i]`, `fila[i] = x`, `len`, `get`, `sum`, `dot`, `accumulate`,
 imprimirlo, tomarle otro pedazo (`fila[0..2]`) y pasarlo a una función que no le
 cambia el largo. Hay dos reglas, y el compilador las revisa:
 
@@ -629,7 +683,7 @@ fn main() {
     let datos = [9.0, 1.0, 2.0, 3.0, 9.0]
     let centro = sin_bordes(datos)
     centro[0] = 5.0
-    print(centro, centro.suma())
+    print(centro, centro.sum())
     print(datos)
     datos.push(4.0)
 }
@@ -651,7 +705,7 @@ cosas que el compilador pide:
   creada adentro de la función no sirve: esa lista deja de existir al volver.
 - El resultado se guarda (`let p = f(v)`), se le asigna a un pedazo `let mut`, se
   recorre (`for x in f(v)`), se devuelve, o se usa directo (`print(f(v))`,
-  `f(v).suma()`, `g(f(v))`). Directo vale donde se evalúa una sola vez y antes
+  `f(v).sum()`, `g(f(v))`). Directo vale donde se evalúa una sola vez y antes
   que cualquier otra llamada de la sentencia; a la derecha de un `and`/`or` o en
   la condición de un `while`, primero el `let`.
 
@@ -666,7 +720,7 @@ struct Capa {
 }
 
 fn activar(c: Capa, x: Vec<f64>) -> f64 {
-    return c.w.punto(x) + c.sesgo
+    return c.w.dot(x) + c.sesgo
 }
 
 fn bajar(c: Capa, paso: f64) {
@@ -762,7 +816,7 @@ fn main() {
         c.w[0] = 0.0
     }
     print(red.len(), pesos)
-    print(capa(pesos, 4, 2).w.suma())
+    print(capa(pesos, 4, 2).w.sum())
 }
 ```
 
@@ -832,13 +886,13 @@ fn main() {
 Un pedazo puede ser de listas de números, `bool`, textos, structs comunes u
 otras listas de esas cosas.
 
-### Matrices: `acumular_producto`
+### Matrices: `accumulate_product`
 
 Una matriz de `m` filas y `n` columnas cabe en un `Vec` de `m * n` números,
 fila por fila: el número de la fila `i` y la columna `j` está en `v[i * n + j]`.
 Así guarda sus pesos una red (capítulo 17). La cuenta que más se repite al
 entrenarla es el producto de dos matrices, y para eso está
-`c.acumular_producto(a, b, m, k, n)`: le suma a `c` (de `m x n`) el producto de
+`c.accumulate_product(a, b, m, k, n)`: le suma a `c` (de `m x n`) el producto de
 `a` (de `m x k`) por `b` (de `k x n`). Para el producto solo, se llena `c` de
 ceros antes:
 
@@ -850,9 +904,9 @@ fn main() {
                        0.25, 2.0,
                        1.0, 0.0]
     let mut c: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
-    c.acumular_producto(a, b, 2, 3, 2)
+    c.accumulate_product(a, b, 2, 3, 2)
     print(c)
-    c.acumular_producto(a, b, 2, 3, 2)
+    c.accumulate_product(a, b, 2, 3, 2)
     print(c)
 }
 ```
@@ -865,11 +919,11 @@ fn main() {
 Es para listas de `f32` o de `f64`, y las tres pueden ser pedazos (los pesos de
 varias capas en una misma lista). Cada número de `c` suma sus `k` productos en
 orden, redondeando cada producto y cada suma, así que da exactamente lo mismo que
-el bucle con `acumular` de cada fila, en `scar run` y en el binario. El binario no
+el bucle con `accumulate` de cada fila, en `scar run` y en el binario. El binario no
 lo hace fila por fila: deja un mosaico de 4 filas y 16 columnas de `c` en los
 registros del procesador mientras recorre `k`, con sus instrucciones vectoriales.
 Con matrices de 1024 x 1024 en `f32` es unas cuatro veces más rápido que el bucle
-con `acumular`.
+con `accumulate`.
 
 Si los largos no calzan con `m`, `k` y `n`, es un panic. También lo es que `c` se
 pise con `a` o con `b` (dos pedazos de la misma lista que comparten números):
@@ -981,7 +1035,7 @@ quitado: Some(2) quedan 1
 ```
 
 Para recorrer todas las claves de un `Map`, ordenar listas y otras
-colecciones (pila, cola, conjunto), está la librería `colecciones` (capítulo
+colecciones (pila, cola, conjunto), está la librería `collections` (capítulo
 10).
 
 ## 6.6 Ejercicios
@@ -994,4 +1048,4 @@ colecciones (pila, cola, conjunto), está la librería `colecciones` (capítulo
 4. Haz una lista de compras con structs `Item { nombre: str  precio: i64 }` e
    imprime el total.
 
-El programa de este capítulo está en `ejemplos/06_vec_y_map.scar`.
+El programa de este capítulo está en `tutorial/06_vec_and_map.scar`.

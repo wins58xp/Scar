@@ -3,14 +3,14 @@ un extern fn, qué librerías van aisladas en un worker por pipe y el wrapper
 que habla con él, y las export fn de una librería (modo --lib).
 """
 
-from types_ import ESCALARES_STR  # familias de tipos (types_.py)
+from types_ import SCALAR_TYPES_STR  # familias de tipos (types_.py)
 from types_ import TypeAnn, T_VOID
 
-from .comun import (
-    _raiz_fin_c, _raiz_inicio_c, SCAR_RAND_SEED_LINE,
+from .common import (
+    _root_end_c, _root_start_c, SCAR_RAND_SEED_LINE,
     VEC_MARK, C_TYPE,
 )
-from types_ import ESCALARES
+from types_ import SCALAR_TYPES
 
 
 class FFI:
@@ -25,13 +25,13 @@ class FFI:
         (ffi_worker.py: _param_kind/_ret_kind). Más angosto que types_.ffi_tipo_ok:
         sin struct por valor ni fn como valor. Esa diferencia decide si una
         librería puede aislarse (_library_pipe_eligible)."""
-        if ty.name in ESCALARES_STR:
+        if ty.name in SCALAR_TYPES_STR:
             return True
-        if self._es_vec_ffi(ty):
+        if self._is_ffi_vec(ty):
             return True  # el largo y los elementos, ida y vuelta
         return ty.name in self.extern_types and not ty.args
 
-    def _es_vec_ffi(self, ty) -> bool:
+    def _is_ffi_vec(self, ty) -> bool:
         """Un Vec de i32/i64/f32/f64/bool como parámetro de una extern fn: en C son
         dos parámetros, `T*` y `int64_t` (el largo). C lo recibe prestado durante
         la llamada y lo que cambie en los elementos queda en el Vec (con el
@@ -61,9 +61,9 @@ class FFI:
     def _pipe_kind(self, ty: TypeAnn) -> str:
         """'i32'|'f64'|'bool'|'str'|'ptr' para el protocolo de pipe; _pipe_type_ok
         ya garantizó que ty es uno de estos."""
-        if ty.name in ESCALARES_STR:
+        if ty.name in SCALAR_TYPES_STR:
             return ty.name
-        if self._es_vec_ffi(ty):
+        if self._is_ffi_vec(ty):
             return "vec_" + ty.args[0].name
         return "ptr"
 
@@ -211,9 +211,9 @@ class FFI:
             return ty.name
         return self.c_type(ty)
 
-    def _extern_str_en_proceso(self) -> bool:
+    def _extern_str_in_process(self) -> bool:
         """True si alguna extern fn corre dentro del proceso y devuelve str (o
-        Result<str>): su retorno se copia con scar_ffi_str_propia()."""
+        Result<str>): su retorno se copia con scar_ffi_str_own()."""
         for name, (params, ret) in self.extern_sigs.items():
             base = ret.args[0] if ret.name == "Result" else ret
             library = self.extern_fn_library.get(name)
@@ -222,7 +222,7 @@ class FFI:
                 return True
         return False
 
-    def _exportadas_c(self, fns):
+    def _exported_c(self, fns):
         """Por cada `export fn`, una función de C con el nombre que escribió el
         usuario (sin `static`) que llama a la de SCAR. Cada llamada es un
         main chico en el hilo que llama: arma su contexto raíz (las tareas
@@ -230,42 +230,42 @@ class FFI:
         scar_error() da el mensaje) y al volver cancela y espera a las tareas
         sin join(). El estado del runtime es por hilo (o tiene su lock): varias
         llamadas pueden correr a la vez desde hilos distintos."""
-        out, vecs_c, tipo_frontera = self._exportadas_inicio()
-        cuerpos = self._exportadas_funciones(fns, tipo_frontera)
-        return self._exportadas_vecs(out, vecs_c, cuerpos)
+        out, vecs_c, type_border = self._exported_prologue()
+        bodies = self._exported_functions(fns, type_border)
+        return self._exported_vecs(out, vecs_c, bodies)
 
-    def _exportadas_inicio(self):
+    def _exported_prologue(self):
         """Los tipos de C de la frontera, el encabezado del bloque exportado y
         tipo_frontera (que va anotando los Vec escalares que cruzan)."""
         # los escalares con su tipo de C de siempre; str cruza como char* propio
-        tipos_c = {**{t: C_TYPE[t] for t in ESCALARES}, "str": "char*", "void": "void"}
+        types_c = {**{t: C_TYPE[t] for t in SCALAR_TYPES}, "str": "char*", "void": "void"}
         out = [
-            "// ---- lo que exporta la librería ----",
-            "// el mensaje del último panic de este hilo (NULL si su última llamada",
-            "// terminó bien): cada hilo que llama ve el error de su propia llamada.",
-            "// Vive en una clave de pthread para que se libere cuando el hilo termina.",
-            "static pthread_key_t scar_lib_error_clave;",
-            "static pthread_once_t scar_lib_error_una = PTHREAD_ONCE_INIT;",
-            "static void scar_lib_error_crear(void) { pthread_key_create(&scar_lib_error_clave, free); }",
-            "static void scar_lib_poner_error(char* m) {",
-            "    pthread_once(&scar_lib_error_una, scar_lib_error_crear);",
-            "    free(pthread_getspecific(scar_lib_error_clave));",
-            "    pthread_setspecific(scar_lib_error_clave, m);",
+            "// ---- what the library exports ----",
+            "// the message of this thread's last panic (NULL if its last call",
+            "// ended fine): each calling thread sees the error of its own call.",
+            "// It lives in a pthread key so it is freed when the thread ends.",
+            "static pthread_key_t scar_lib_error_key;",
+            "static pthread_once_t scar_lib_error_once = PTHREAD_ONCE_INIT;",
+            "static void scar_lib_error_create(void) { pthread_key_create(&scar_lib_error_key, free); }",
+            "static void scar_lib_set_error(char* m) {",
+            "    pthread_once(&scar_lib_error_once, scar_lib_error_create);",
+            "    free(pthread_getspecific(scar_lib_error_key));",
+            "    pthread_setspecific(scar_lib_error_key, m);",
             "}",
             "const char* scar_error(void) {",
-            "    pthread_once(&scar_lib_error_una, scar_lib_error_crear);",
-            "    return pthread_getspecific(scar_lib_error_clave);",
+            "    pthread_once(&scar_lib_error_once, scar_lib_error_create);",
+            "    return pthread_getspecific(scar_lib_error_key);",
             "}",
-            "// un str que devolvió una export fn es de quien llamó: se suelta con esta",
-            "void scar_liberar_str(char* s) { scar_free(s); }",
-            "__attribute__((constructor)) static void scar_lib_iniciar(void) {",
+            "// a str returned by an export fn belongs to the caller: it is released with this",
+            "void scar_free_str(char* s) { scar_free(s); }",
+            "__attribute__((constructor)) static void scar_lib_init(void) {",
         ]
         if self.needs_rand:
             out.append(SCAR_RAND_SEED_LINE.rstrip("\n"))
         out.append("}")
         vecs_c = {}  # sufijo -> tipo C del elemento, de los Vec en las firmas
 
-        def tipo_frontera(t, param=False):
+        def type_border(t, param=False):
             if t is None or t.name == "void":
                 return "void"
             if t.name == "str":
@@ -276,167 +276,144 @@ class FFI:
                 return f"ScarVecC_{suf}"
             if t.name in self.structs:
                 return t.name  # por valor, como en una extern fn
-            return tipos_c[t.name]
-        return out, vecs_c, tipo_frontera
+            return types_c[t.name]
+        return out, vecs_c, type_border
 
-    def _exportadas_funciones(self, fns, tipo_frontera):
+    def _exported_functions(self, fns, type_border):
         """Una función de C por cada export fn: convierte los argumentos, llama
         a la fn de SCAR dentro de su raíz y entrega el resultado."""
-        cuerpos = []
+        bodies = []
         for d in fns:
-            if not getattr(d, "exportada", False):
+            if not getattr(d, "exported", False):
                 continue
-            nombre = self.nombres.originales.get(d.name, d.name)
+            name = self.c_names_map.originals.get(d.name, d.name)
             params, ret = self.fn_sigs[d.name]
-            ret_c = tipo_frontera(ret)
-            ps = [f"{tipo_frontera(t, param=True)} a{i}" for i, t in enumerate(params)]
-            consumidos = self.consumed_params.get(d.name, ())
-            own = self.fn_ownership.get(d.name)
-            ret_struct = ret is not None and ret.name in self.structs
-            pre, armar, args, soltar, volvio = [], [], [], [], []
+            ret_c = type_border(ret)
+            ps = [f"{type_border(t, param=True)} a{i}" for i, t in enumerate(params)]
+            build, args = [], []
             for i, t in enumerate(params):
                 if t.name in self.structs:
-                    # el struct que llega por valor pasa a ser uno de SCAR (un puntero
-                    # propio); si la fn solo lo presta, lo suelta el wrapper, también si la
-                    # fn hace panic
-                    campos = ", ".join(f"a{i}.{c}" for c in self.structs[t.name])
-                    puede_volver = ret_struct and (own is None or own.ret_set is None
-                                                   or own.may_return_param(i))
-                    if i in consumidos:
-                        armar.append(f"        {t.name}* p{i} = {t.name}_new({campos});")
-                    else:
-                        pre.append(f"    {t.name}* volatile p{i} = NULL;")
-                        armar.append(f"        p{i} = {t.name}_new({campos});")
-                        soltar.append(f"    if (p{i}) {self._struct_free_fn(t)}(p{i});")
-                        if puede_volver:
-                            # la fn puede devolver este mismo struct: si lo hizo, se suelta como el
-                            # resultado; si no, como prestado
-                            volvio.append(f"        if (p{i} == rs) p{i} = NULL;")
-                    args.append(f"p{i}")
+                    # el struct que llega por valor ya es un valor de SCAR (un struct de
+                    # la frontera solo tiene campos primitivos: nunca es recursivo, y no
+                    # hay nada que soltar después, ni tras un panic). Si la fn lo presta,
+                    # recibe su dirección (_borrowed_vec).
+                    args.append(f"&a{i}" if self._borrowed_vec(d.name, i, t) else f"a{i}")
                 elif t.name == VEC_MARK:
                     # un Vec que entra se copia y es de la fn (como en SCAR)
                     suf = self.c_type(t)[len("Vec_"):]
-                    armar.append(f"        Vec_{suf} v{i} = scar_vec_de_c_{suf}(a{i});")
+                    build.append(f"        Vec_{suf} v{i} = scar_vec_from_c_{suf}(a{i});")
                     args.append(f"v{i}")
                 else:
                     args.append(f"a{i}")
-            llamada = f"{d.name}({', '.join(args)})"
-            cuerpo = [f"static {ret_c} scar_exp_{nombre}({', '.join(ps) or 'void'}) {{",
-                      "    TaskContext *__scar_previo = __scar_ctx;",
+            call = f"{d.name}({', '.join(args)})"
+            body = [f"static {ret_c} scar_exp_{name}({', '.join(ps) or 'void'}) {{",
+                      "    TaskContext *__scar_prev = __scar_ctx;",
                       "    /*SCAR_STRC*/",
-                      "    scar_lib_poner_error(NULL);"]
-            compuesto = ret is not None and (ret_struct or ret.name == VEC_MARK)
+                      "    scar_lib_set_error(NULL);"]
+            compound = ret is not None and (ret.name in self.structs or ret.name == VEC_MARK)
             if ret_c != "void":
-                if compuesto:
-                    cuerpo.append(f"    {ret_c} r;")
-                    cuerpo.append("    memset(&r, 0, sizeof r);")
+                if compound:
+                    body.append(f"    {ret_c} r;")
+                    body.append("    memset(&r, 0, sizeof r);")
                 else:
-                    cero = "NULL" if ret_c == "char*" else "0"
-                    cuerpo.append(f"    {ret_c} volatile r = {cero};")
-            cuerpo += pre
-            cuerpo.append(_raiz_inicio_c(nombre).rstrip("\n"))
-            cuerpo.append("    if (sigsetjmp(__scar_root.panic_env, 1) == 0) {")
-            cuerpo += armar
+                    zero = "NULL" if ret_c == "char*" else "0"
+                    body.append(f"    {ret_c} volatile r = {zero};")
+            body.append(_root_start_c(name).rstrip("\n"))
+            body.append("    if (sigsetjmp(__scar_root.panic_env, 1) == 0) {")
+            body += build
             if ret_c == "void":
-                cuerpo.append(f"        {llamada};")
-            elif ret_struct:
-                # el struct que devuelve sale por valor; el de SCAR se suelta
-                cuerpo.append(f"        {ret.name}* rs = {llamada};")
-                cuerpo += volvio
-                cuerpo.append("        r = *rs;")
-                cuerpo.append(f"        {self._struct_free_fn(ret)}(rs);")
+                body.append(f"        {call};")
             elif ret.name == VEC_MARK:
-                # el buffer del Vec pasa a quien llama (scar_liberar_vec)
-                cuerpo.append(f"        {self.c_type(ret)} rv = {llamada};")
-                cuerpo.append("        r.datos = rv.data;")
-                cuerpo.append("        r.n = rv.len;")
+                # el buffer del Vec pasa a quien llama (scar_free_vec)
+                body.append(f"        {self.c_type(ret)} rv = {call};")
+                body.append("        r.data = rv.data;")
+                body.append("        r.n = rv.len;")
             elif ret_c == "char*":
-                cuerpo.append(f"        r = (char*){llamada};")
+                body.append(f"        r = (char*){call};")
             else:
-                cuerpo.append(f"        r = {llamada};")
-            cuerpo.append("    } else {")
-            if compuesto:
-                cuerpo.append("        memset(&r, 0, sizeof r);")
-            cuerpo.append("        scar_lib_poner_error(strdup(__scar_root.panic_msg ? __scar_root.panic_msg : \"panic\"));")
-            cuerpo.append("    }")
-            cuerpo += soltar
-            cuerpo.append(_raiz_fin_c().rstrip("\n"))
+                body.append(f"        r = {call};")
+            body.append("    } else {")
+            if compound:
+                body.append("        memset(&r, 0, sizeof r);")
+            body.append("        scar_lib_set_error(strdup(__scar_root.panic_msg ? __scar_root.panic_msg : \"panic\"));")
+            body.append("    }")
+            body.append(_root_end_c().rstrip("\n"))
             # el registro de dueñas del hilo: el hilo es de quien llama y puede
             # terminar sin avisar; entre llamadas no hay nada vivo
-            cuerpo.append("    scar_vivos_liberar_registro();")
-            cuerpo.append("    __scar_ctx = __scar_previo;")
+            body.append("    scar_live_free_registry();")
+            body.append("    __scar_ctx = __scar_prev;")
             # lo que imprimió la librería sale ya, en orden con lo del que llama
-            cuerpo.append("    fflush(stdout);")
+            body.append("    fflush(stdout);")
             if ret_c != "void":
-                cuerpo.append("    return r;")
-            cuerpo.append("}")
-            cuerpos.append("\n".join(cuerpo))
-            cuerpos.append(self._exportada_en_pila(nombre, ret_c, ps))
-        return cuerpos
+                body.append("    return r;")
+            body.append("}")
+            bodies.append("\n".join(body))
+            bodies.append(self._exported_on_stack(name, ret_c, ps))
+        return bodies
 
     @staticmethod
-    def _exportada_en_pila(nombre, ret_c, ps):
+    def _exported_on_stack(name, ret_c, ps):
         """La export fn de verdad: corre el cuerpo (scar_exp_<nombre>) en una pila
-        de SCAR (scar_lib_en_pila, pilas.c), porque quien
+        de SCAR (scar_lib_on_stack, stacks.c), porque quien
         la llama lo hace desde su propia pila. Los argumentos y el resultado van
         en un struct."""
         n = len(ps)
-        campos = [p + ";" for p in ps] + ([f"{ret_c} r;"] if ret_c != "void" else [])
-        llamada = f"scar_exp_{nombre}({', '.join(f'e->a{i}' for i in range(n))})"
-        directa = f"scar_exp_{nombre}({', '.join(f'a{i}' for i in range(n))})"
-        iniciar = ", ".join(f".a{i} = a{i}" for i in range(n))
+        fields = [p + ";" for p in ps] + ([f"{ret_c} r;"] if ret_c != "void" else [])
+        call = f"scar_exp_{name}({', '.join(f'e->a{i}' for i in range(n))})"
+        direct_call = f"scar_exp_{name}({', '.join(f'a{i}' for i in range(n))})"
+        init = ", ".join(f".a{i} = a{i}" for i in range(n))
         if ret_c == "void":
-            sin_pila = "        return;"
-            con_pila = "        return;"
-            directo = f"    {directa};"
+            without_stack = "        return;"
+            with_stack = "        return;"
+            direct_stmt = f"    {direct_call};"
         else:
-            sin_pila = (f"        {ret_c} z;\n"
+            without_stack = (f"        {ret_c} z;\n"
                         "        memset(&z, 0, sizeof z);\n"
                         "        return z;")
-            con_pila = "        return e.r;"
-            directo = f"    return {directa};"
+            with_stack = "        return e.r;"
+            direct_stmt = f"    return {direct_call};"
         return "\n".join([
-            "#if defined(SCAR_HAY_CAMBIO_PILA)",
-            f"typedef struct {{ {' '.join(campos) or 'char vacio;'} }} ScarExpA_{nombre};",
-            f"static void scar_exp_t_{nombre}(void *p) {{",
-            f"    ScarExpA_{nombre} *e = p;",
+            "#if defined(SCAR_HAS_STACK_SWITCH)",
+            f"typedef struct {{ {' '.join(fields) or 'char empty;'} }} ScarExpA_{name};",
+            f"static void scar_exp_t_{name}(void *p) {{",
+            f"    ScarExpA_{name} *e = p;",
             "    (void)e;",
-            f"    {'e->r = ' if ret_c != 'void' else ''}{llamada};",
+            f"    {'e->r = ' if ret_c != 'void' else ''}{call};",
             "}",
             "#endif",
-            f"{ret_c} {nombre}({', '.join(ps) or 'void'}) {{",
-            "#if defined(SCAR_HAY_CAMBIO_PILA)",
-            f"    ScarExpA_{nombre} e = {{ {iniciar or '0'} }};",
-            f"    if (!scar_lib_en_pila(scar_exp_t_{nombre}, &e)) {{",
-            "        scar_lib_poner_error(strdup(\"no hay memoria para la pila de SCAR\"));",
-            sin_pila,
+            f"{ret_c} {name}({', '.join(ps) or 'void'}) {{",
+            "#if defined(SCAR_HAS_STACK_SWITCH)",
+            f"    ScarExpA_{name} e = {{ {init or '0'} }};",
+            f"    if (!scar_lib_on_stack(scar_exp_t_{name}, &e)) {{",
+            "        scar_lib_set_error(strdup(SCAR_TR(\"out of memory for the SCAR stack\", \"no hay memoria para la pila de SCAR\")));",
+            without_stack,
             "    }",
-            con_pila,
+            with_stack,
             "#else",
-            directo,
+            direct_stmt,
             "#endif",
             "}",
         ])
 
-    def _exportadas_vecs(self, out, vecs_c, cuerpos):
+    def _exported_vecs(self, out, vecs_c, bodies):
         """Las funciones de C para liberar los Vec que la librería entrega, y el
         bloque entero como texto."""
         if vecs_c:
-            out.append("// Un Vec cruza la frontera como {datos, n}. El que devuelve")
-            out.append("// una export fn es de quien llama: lo suelta con scar_liberar_vec(datos).")
-            out.append("// (el buffer viene del reciclador con su encabezado; vuelve al sistema)")
-            out.append("void scar_liberar_vec(void* datos) { if (datos) free((unsigned char*)datos - SCAR_VBUF_HDR); }")
+            out.append("// A Vec crosses the boundary as {data, n}. The one returned by")
+            out.append("// an export fn belongs to the caller: it releases it with scar_free_vec(data).")
+            out.append("// (the buffer comes from the recycler with its header; it goes back to the system)")
+            out.append("void scar_free_vec(void* data) { if (data) free((unsigned char*)data - SCAR_VBUF_HDR); }")
         for suf, elem in vecs_c.items():
-            out.append(f"typedef struct {{ {elem}* datos; int64_t n; }} ScarVecC_{suf};")
-            out.append(f"static Vec_{suf} scar_vec_de_c_{suf}(ScarVecC_{suf} c) {{")
-            out.append("    if (c.n < 0 || c.n > INT32_MAX || (c.n > 0 && c.datos == NULL)) {")
-            out.append("        scar_panic(\"Vec inválido desde quien llama: n=%lld%s\", (long long)c.n,")
-            out.append("                   c.n > 0 && c.datos == NULL ? \" con datos NULL\" : \"\");")
+            out.append(f"typedef struct {{ {elem}* data; int64_t n; }} ScarVecC_{suf};")
+            out.append(f"static Vec_{suf} scar_vec_from_c_{suf}(ScarVecC_{suf} c) {{")
+            out.append("    if (c.n < 0 || c.n > INT32_MAX || (c.n > 0 && c.data == NULL)) {")
+            out.append("        scar_panic(SCAR_TR(\"invalid Vec from the caller: n=%lld%s\", \"Vec inválido desde quien llama: n=%lld%s\"), (long long)c.n,")
+            out.append("                   c.n > 0 && c.data == NULL ? SCAR_TR(\" with NULL data\", \" con datos NULL\") : \"\");")
             out.append("    }")
             out.append(f"    Vec_{suf} v = scar_vec_new_{suf}((int32_t)c.n);")
-            out.append(f"    if (c.n > 0) memcpy(v.data, c.datos, (size_t)c.n * sizeof({elem}));")
+            out.append(f"    if (c.n > 0) memcpy(v.data, c.data, (size_t)c.n * sizeof({elem}));")
             out.append("    v.len = (int32_t)c.n;")
             out.append("    return v;")
             out.append("}")
-        out += cuerpos
+        out += bodies
         return "\n".join(out)

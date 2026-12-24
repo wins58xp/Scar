@@ -1,0 +1,165 @@
+# lib/autodiff: cada operación, y una cuenta que las usa todas, contra la
+# derivada numérica (diferencias centradas).
+use "autodiff"
+use "testing"
+
+# f(x, y) con la operación `cual` (0 = todas juntas). Devuelve el resultado.
+fn armar(c: autodiff.Tape, x: i32, y: i32, cual: i32) -> i32 {
+    if cual == 1 {
+        return autodiff.add(c, x, y)
+    }
+    if cual == 2 {
+        return autodiff.sub(c, x, y)
+    }
+    if cual == 3 {
+        return autodiff.mul(c, x, y)
+    }
+    if cual == 4 {
+        return autodiff.div(c, x, y)
+    }
+    if cual == 5 {
+        return autodiff.neg(c, x)
+    }
+    if cual == 6 {
+        return autodiff.scale(c, x, 3.5)
+    }
+    if cual == 7 {
+        return autodiff.square(c, x)
+    }
+    if cual == 8 {
+        return autodiff.exponential(c, x)
+    }
+    if cual == 9 {
+        return autodiff.logarithm(c, y)
+    }
+    if cual == 10 {
+        return autodiff.tanh(c, x)
+    }
+    if cual == 11 {
+        return autodiff.sigmoid(c, x)
+    }
+    if cual == 12 {
+        return autodiff.relu(c, x)
+    }
+    # todas juntas: sigmoide(x*y) + tanh(x - y) + exp(x) / (y*y + 1)
+    #               + ln(y*y + 1) + relu(x) - 3*y + x*x
+    let uno = autodiff.constant(c, 1.0)
+    let yy1 = autodiff.add(c, autodiff.square(c, y), uno)
+    let a = autodiff.sigmoid(c, autodiff.mul(c, x, y))
+    let b = autodiff.tanh(c, autodiff.sub(c, x, y))
+    let d = autodiff.div(c, autodiff.exponential(c, x), yy1)
+    let e = autodiff.logarithm(c, yy1)
+    let f = autodiff.relu(c, x)
+    let g = autodiff.scale(c, autodiff.neg(c, y), 3.0)
+    let h = autodiff.square(c, x)
+    let s1 = autodiff.add(c, a, b)
+    let s2 = autodiff.add(c, s1, d)
+    let s3 = autodiff.add(c, s2, e)
+    let s4 = autodiff.add(c, s3, f)
+    let s5 = autodiff.add(c, s4, g)
+    return autodiff.add(c, s5, h)
+}
+
+fn nombre_de(k: i32) -> str {
+    let nombres = ["suma", "resta", "mul", "div", "neg", "escalar", "cuadrado", "exponencial", "logaritmo", "tanh", "sigmoide", "relu"]
+    let mut i = 1
+    while let Some(n) = nombres.pop() {
+        if 13 - i == k {
+            return n
+        }
+        i = i + 1
+    }
+    return "?"
+}
+
+fn evaluar(x: f64, y: f64, cual: i32) -> f64 {
+    let c = autodiff.tape()
+    let vx = autodiff.variable(c, x)
+    let vy = autodiff.variable(c, y)
+    return autodiff.value(c, armar(c, vx, vy, cual))
+}
+
+fn probar(t: testing.Test, x: f64, y: f64, cual: i32, nombre: str) {
+    let c = autodiff.tape()
+    let vx = autodiff.variable(c, x)
+    let vy = autodiff.variable(c, y)
+    let r = armar(c, vx, vy, cual)
+    autodiff.backward(c, r)
+    let h = 0.000001
+    let dx = (evaluar(x + h, y, cual) - evaluar(x - h, y, cual)) / (2.0 * h)
+    let dy = (evaluar(x, y + h, cual) - evaluar(x, y - h, cual)) / (2.0 * h)
+    let tol = 0.000001 * (1.0 + abs(dx) + abs(dy))
+    testing.check_near(t, autodiff.grad(c, vx), dx, tol, nombre + " d/dx en (" + to_str(x) + ", " + to_str(y) + ")")
+    testing.check_near(t, autodiff.grad(c, vy), dy, tol, nombre + " d/dy en (" + to_str(x) + ", " + to_str(y) + ")")
+}
+
+fn main() -> i32 {
+    let t = testing.new("autodiff")
+
+    testing.section(t, "valores")
+    let c = autodiff.tape()
+    let x = autodiff.variable(c, 3.0)
+    let y = autodiff.mul(c, x, x)
+    autodiff.backward(c, y)
+    testing.check_eq_f64(t, autodiff.value(c, y), 9.0, "x*x con x = 3")
+    testing.check_eq_f64(t, autodiff.grad(c, x), 6.0, "d(x*x)/dx con x = 3")
+    testing.check_eq_i32(t, autodiff.size(c), 2, "la cinta tiene dos valores")
+    autodiff.backward(c, y)
+    testing.check_eq_f64(t, autodiff.grad(c, x), 6.0, "derivar dos veces no acumula")
+    autodiff.clear(c)
+    testing.check_eq_i32(t, autodiff.size(c), 0, "limpiar vacía la cinta")
+
+    testing.section(t, "cada operación contra la derivada numérica")
+    let puntos_x = [0.7, -1.3, 2.1]
+    let puntos_y = [1.9, 0.6, -2.4]
+    let mut k = 1
+    while k <= 12 {
+        let mut j = 0
+        while j < 3 {
+            let px = puntos_x.get(j).unwrap_or(0.0)
+            let py = puntos_y.get(j).unwrap_or(1.0)
+            let nombre = nombre_de(k)
+            # logaritmo usa y: que sea positivo
+            let mut yy = py
+            if k == 9 and yy < 0.0 {
+                yy = 0.0 - yy
+            }
+            probar(t, px, yy, k, nombre)
+            j = j + 1
+        }
+        k = k + 1
+    }
+
+    testing.section(t, "una cuenta con todas")
+    probar(t, 0.7, 1.9, 0, "todas")
+    probar(t, 1.3, -0.4, 0, "todas")
+    probar(t, 2.5, 3.0, 0, "todas")
+
+    testing.section(t, "aprender una recta (y = 2x + 1)")
+    let c2 = autodiff.tape()
+    let mut w = 0.0
+    let mut b = 0.0
+    let mut paso = 0
+    while paso < 300 {
+        let mut i = 0
+        while i < 5 {
+            let xi = to_f64(i) - 2.0
+            autodiff.clear(c2)
+            let vw = autodiff.variable(c2, w)
+            let vb = autodiff.variable(c2, b)
+            let vx = autodiff.constant(c2, xi)
+            let pred = autodiff.add(c2, autodiff.mul(c2, vw, vx), vb)
+            let err = autodiff.sub(c2, pred, autodiff.constant(c2, 2.0 * xi + 1.0))
+            let perdida = autodiff.square(c2, err)
+            autodiff.backward(c2, perdida)
+            w = w - 0.05 * autodiff.grad(c2, vw)
+            b = b - 0.05 * autodiff.grad(c2, vb)
+            i = i + 1
+        }
+        paso = paso + 1
+    }
+    testing.check_near(t, w, 2.0, 0.0001, "w llega a 2")
+    testing.check_near(t, b, 1.0, 0.0001, "b llega a 1")
+
+    return testing.finish(t)
+}

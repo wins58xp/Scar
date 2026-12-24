@@ -1,0 +1,54 @@
+# Las funciones puras de lib/dashboard, contra Python: lo corre tests/test_dashboard_python.py.
+# Lee "casos.json" (en la carpeta donde corre) y escribe "ETIQUETA k valor" por caso.
+
+use "json"
+use "gui"
+use "dashboard"
+
+fn sal(e: str, k: i32, v: str) {
+    print(e + " " + to_str(k) + " " + v)
+}
+
+fn correr() -> Result<i32> {
+    let d = json.read_file("casos.json")?
+    for k in 0..json.length(d, "fr") {
+        let r = "fr." + to_str(k)
+        sal("FR", k, to_str(dashboard.fraction(json.get_number(d, r + ".0"), json.get_number(d, r + ".1"), json.get_number(d, r + ".2"))))
+    }
+    for k in 0..json.length(d, "es") {
+        let r = "es." + to_str(k)
+        sal("ES", k, to_str(dashboard.status(json.get_number(d, r + ".0"), json.get_number(d, r + ".1"), json.get_number(d, r + ".2"))))
+    }
+    for k in 0..json.length(d, "co") {
+        sal("CO", k, dashboard.compact(json.get_number(d, "co." + to_str(k))))
+    }
+    for k in 0..json.length(d, "ar") {
+        let r = "ar." + to_str(k)
+        let cx = to_i32(json.get_int(d, r + ".0"))
+        let ra = json.get_number(d, r + ".1")
+        let f = json.get_number(d, r + ".2")
+        sal("AR", k, to_str(dashboard.arc_x(cx, ra, f)) + " " + to_str(dashboard.arc_y(cx, ra, f)))
+    }
+    for k in 0..json.length(d, "mz") {
+        let r = "mz." + to_str(k)
+        sal("MZ", k, to_str(dashboard.mix(to_i32(json.get_int(d, r + ".0")), to_i32(json.get_int(d, r + ".1")), to_i32(json.get_int(d, r + ".2")))))
+    }
+    for k in 0..json.length(d, "so") {
+        sal("SO", k, to_str(dashboard.text_on(to_i32(json.get_int(d, "so." + to_str(k))))))
+    }
+    return Ok(0)
+}
+
+fn main() -> i32 {
+    let r = correr()
+    match r {
+        Ok(x) => {
+            return 0
+        }
+        Err(e) => {
+            print("ERROR " + e)
+            return 1
+        }
+    }
+    return 1
+}

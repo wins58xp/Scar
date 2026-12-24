@@ -1,0 +1,6 @@
+# espera: wrapping_add
+# Las operaciones cíclicas son para enteros sin signo.
+fn main() {
+    let n = 5
+    print(wrapping_add(n, 1))
+}

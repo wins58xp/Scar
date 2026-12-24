@@ -1,0 +1,87 @@
+# lib/web (la parte de URLs) contra urllib.parse: lo corre tests/test_web_python.py. Lee
+# "casos.json" (en la carpeta donde corre) con las listas "urls" (textos), "joins" (pares
+# base, ref), "consultas" (textos) y "pares" (listas de [nombre, valor]) y escribe una línea
+# "ETIQUETA k valor" por resultado. Los textos salen en hexadecimal UTF-8 para que ningún
+# carácter raro rompa la línea.
+
+use "json"
+use "encoding"
+use "web"
+
+fn h(t: str) -> str {
+    return encoding.hex(encoding.encode(t))
+}
+
+fn sal(etiqueta: str, k: i32, valor: str) {
+    print(etiqueta + " " + to_str(k) + " " + valor)
+}
+
+fn caso_url(d: json.Doc, k: i32) {
+    let t = json.get_str(d, "urls." + to_str(k))
+    match web.parse(t) {
+        Err(e) => {
+            sal("ANA", k, "ERR")
+        }
+        Ok(u) => {
+            sal("ANA", k, h(u.scheme) + "," + h(u.authority) + "," + h(u.path) + "," + h(u.query) + "," + h(u.fragment))
+            sal("HOST", k, h(web.host(u)))
+            sal("PUERTO", k, to_str(web.port(u)))
+            sal("USUARIO", k, h(web.user(u)))
+            sal("CLAVE", k, h(web.password(u)))
+            sal("ARMAR", k, h(web.build(u)))
+        }
+    }
+}
+
+fn caso_join(d: json.Doc, k: i32) {
+    let base = json.get_str(d, "joins." + to_str(k) + ".0")
+    let ref = json.get_str(d, "joins." + to_str(k) + ".1")
+    sal("UNIR", k, h(web.urljoin(base, ref)))
+}
+
+fn caso_consulta(d: json.Doc, k: i32) {
+    let t = json.get_str(d, "consultas." + to_str(k))
+    let a = web.query_parse(t, true)
+    let mut s = ""
+    for i in 0..web.count(a) {
+        s = s + h(web.name_at(a, i)) + ":" + h(web.value_at(a, i)) + ","
+    }
+    sal("QSV", k, s)
+    let b = web.query_parse(t, false)
+    let mut s2 = ""
+    for i in 0..web.count(b) {
+        s2 = s2 + h(web.name_at(b, i)) + ":" + h(web.value_at(b, i)) + ","
+    }
+    sal("QSN", k, s2)
+}
+
+fn caso_pares(d: json.Doc, k: i32) {
+    let p = web.params()
+    let r = "pares." + to_str(k)
+    for i in 0..json.length(d, r) {
+        web.set(p, json.get_str(d, r + "." + to_str(i) + ".0"), json.get_str(d, r + "." + to_str(i) + ".1"))
+    }
+    sal("QSA", k, h(web.query_build(p)))
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "urls") {
+                caso_url(d, k)
+            }
+            for k in 0..json.length(d, "joins") {
+                caso_join(d, k)
+            }
+            for k in 0..json.length(d, "consultas") {
+                caso_consulta(d, k)
+            }
+            for k in 0..json.length(d, "pares") {
+                caso_pares(d, k)
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+# lib/text, probada con lib/testing.
+#
+# Casos fijos de cada función, con tildes, ñ y emojis, incluidos los bordes que
+# Python resuelve de una forma particular (split con separadores seguidos,
+# count con el texto vacío, center con ancho impar, f"{x:.2f}" en un empate).
+# La comparación al azar contra Python está en tests/test_text_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "text"
+
+fn lista(v: Vec<str>) -> str {
+    return "[" + text.join(v, "|") + "]"
+}
+
+fn main() -> i32 {
+    let t = testing.new("texto")
+
+    testing.section(t, "pedazos")
+    testing.check_eq_str(t, text.substr("ñandú🦤ok", 2, 7), "ndú🦤o", "subtexto con emoji")
+    testing.check_eq_str(t, text.substr("abc", 0 - 5, 99), "abc", "subtexto se ajusta")
+    testing.check_eq_str(t, text.substr("abc", 2, 1), "", "subtexto al revés es vacío")
+    testing.check_eq_str(t, text.reverse("añob🦤"), "🦤boña", "invertir")
+    testing.check_eq_str(t, text.repeat("ñ", 3), "ñññ", "repetir")
+    testing.check_eq_str(t, text.repeat("x", 0 - 1), "", "repetir negativo")
+    testing.check_eq_str(t, lista(text.chars("aé🦤")), "[a|é|🦤]", "caracteres")
+    testing.check_eq_str(t, text.join(text.chars(""), ","), "", "unir vacío")
+    let largo = text.repeat("áb", 5000)
+    testing.check_eq_i32(t, len(largo), 10000, "repetir largo")
+    testing.check_eq_str(t, text.substr(largo, 9997, 10000), "báb", "subtexto del final")
+
+    testing.section(t, "buscar")
+    testing.check_eq_i32(t, text.find("hola mundo", "mu"), 5, "buscar")
+    testing.check_eq_i32(t, text.find("año, año", "ño"), 1, "buscar con ñ")
+    testing.check_eq_i32(t, text.find("abc", "z"), 0 - 1, "buscar sin encontrar")
+    testing.check_eq_i32(t, text.find("abc", ""), 0, "buscar vacío")
+    testing.check_eq_i32(t, text.find_from("abcabc", "b", 2), 4, "buscar desde")
+    testing.check_eq_i32(t, text.find_from("abc", "", 5), 0 - 1, "buscar desde más allá")
+    testing.check_eq_i32(t, text.rfind("abcabc", "bc"), 4, "buscar el último")
+    testing.check_eq_i32(t, text.rfind("abc", ""), 3, "buscar el último vacío")
+    testing.check_eq_i32(t, text.count("aaaa", "aa"), 2, "contar sin pisarse")
+    testing.check_eq_i32(t, text.count("abc", ""), 4, "contar vacío")
+    testing.check(t, text.contains("ñandú", "and"), "contiene")
+    testing.check(t, text.starts_with("ñandú", "ña"), "empieza")
+    testing.check(t, text.ends_with("ñandú", "dú"), "termina")
+    testing.check(t, not text.ends_with("ñandú", "du"), "una tilde cuenta")
+
+    testing.section(t, "reemplazar")
+    testing.check_eq_str(t, text.replace("a-b-c", "-", "--"), "a--b--c", "reemplazar")
+    testing.check_eq_str(t, text.replace("ñañaña", "ña", "Ñ"), "ÑÑÑ", "reemplazar con ñ")
+    testing.check_eq_str(t, text.replace("abc", "", "x"), "abc", "reemplazar vacío")
+    testing.check_eq_str(t, text.replace("abc", "z", "x"), "abc", "reemplazar sin encontrar")
+
+    testing.section(t, "dividir")
+    testing.check_eq_str(t, lista(text.split("uno,dos,,tres", ",")), "[uno|dos||tres]", "dividir")
+    testing.check_eq_str(t, lista(text.split(",a,", ",")), "[|a|]", "dividir con bordes")
+    testing.check_eq_str(t, lista(text.split("", ",")), "[]", "dividir vacío da un pedazo vacío")
+    testing.check_eq_i32(t, text.split("", ",").len(), 1, "un pedazo")
+    testing.check_eq_str(t, lista(text.split("a<>b<>c", "<>")), "[a|b|c]", "separador de dos")
+    testing.check_eq_str(t, lista(text.split_whitespace("  hola \t mundo\n ")), "[hola|mundo]",
+                             "dividir por espacios")
+    testing.check_eq_i32(t, text.split_whitespace("   ").len(), 0, "solo espacios")
+    testing.check_eq_str(t, lista(text.lines("a\r\nb\n\nc\n")), "[a|b||c]", "líneas")
+    testing.check_eq_str(t, lista(text.lines("x\r\n")), "[x]", "línea con \\r\\n al final")
+    testing.check_eq_str(t, text.join(text.split("1 2 3", " "), " + "), "1 + 2 + 3", "unir")
+
+    testing.section(t, "espacios y relleno")
+    testing.check_eq_str(t, text.trim("  x y \n"), "x y", "recortar")
+    testing.check_eq_str(t, text.trim_start("\t x "), "x ", "recortar a la izquierda")
+    testing.check_eq_str(t, text.trim_end(" x 　"), " x", "recortar a la derecha (espacio ideográfico)")
+    testing.check_eq_str(t, text.pad_left("7", 3, "0"), "007", "rellenar a la izquierda")
+    testing.check_eq_str(t, text.pad_right("ñ", 3, "."), "ñ..", "rellenar a la derecha")
+    testing.check_eq_str(t, text.pad_left("largo", 2, "0"), "largo", "no corta")
+    testing.check_eq_str(t, text.center("ab", 7, "*"), "***ab**", "centrar con ancho impar")
+    testing.check_eq_str(t, text.center("ab", 6, "*"), "**ab**", "centrar con ancho par")
+    testing.check_eq_str(t, text.center("abc", 6, "-"), "-abc--", "centrar, sobra uno")
+    testing.check(t, text.is_space(" "), "el espacio que no corta es espacio")
+    testing.check(t, not text.is_space("x"), "x no es espacio")
+
+    testing.section(t, "mayúsculas")
+    testing.check_eq_str(t, text.upper("año ñandú, pingüino"), "AÑO ÑANDÚ, PINGÜINO", "mayúsculas")
+    testing.check_eq_str(t, text.lower("ÁRBOL ÇA VA Ñ"), "árbol ça va ñ", "minúsculas")
+    testing.check_eq_str(t, text.upper("straße"), "STRASSE", "ß da SS")
+    testing.check_eq_str(t, text.upper("łódź žluťoučký"), "ŁÓDŹ ŽLUŤOUČKÝ", "polaco y checo")
+    testing.check_eq_str(t, text.lower("ŒUVRE ĞÜŞ"), "œuvre ğüş", "latín extendido")
+    testing.check_eq_str(t, text.upper("ÿ"), "Ÿ", "ÿ")
+    testing.check_eq_str(t, text.upper("123 🦤 中"), "123 🦤 中", "lo que no tiene mayúscula queda")
+    testing.check(t, text.is_alpha("ñ") and text.is_alpha("Ł") and not text.is_alpha("1"), "es_letra")
+    testing.check(t, text.is_digit("7") and not text.is_digit("a") and not text.is_digit("77"), "es_digito")
+
+    testing.section(t, "números")
+    testing.check_eq_str(t, text.to_fixed(3.14159, 2), "3.14", "decimales")
+    testing.check_eq_str(t, text.to_fixed(2.675, 2), "2.67", "2.675 es un poco menos")
+    testing.check_eq_str(t, text.to_fixed(0.125, 2), "0.12", "empate exacto: al par")
+    testing.check_eq_str(t, text.to_fixed(0.375, 2), "0.38", "empate exacto: al par (arriba)")
+    testing.check_eq_str(t, text.to_fixed(2.5, 0), "2", "2.5 sin decimales")
+    testing.check_eq_str(t, text.to_fixed(0.0 - 0.001, 2), "-0.00", "el signo queda")
+    testing.check_eq_str(t, text.to_fixed(7.0, 3), "7.000", "ceros")
+    testing.check_eq_str(t, text.to_fixed(1e22, 1), "10000000000000000000000.0", "grande")
+    testing.check_eq_str(t, text.to_fixed(0.1, 20), "0.10000000000000000555", "el valor exacto del f64")
+    testing.check_eq_str(t, text.to_fixed(sqrt(0.0 - 1.0), 2), "nan", "nan")
+    testing.check_eq_str(t, text.to_fixed(0.0 - 1.0 / 0.0, 2), "-inf", "-inf")
+    testing.check_eq_str(t, text.with_thousands(1234567, "."), "1.234.567", "miles")
+    testing.check_eq_str(t, text.with_thousands(0 - 999, "."), "-999", "miles, menos de mil")
+    testing.check_eq_str(t, text.with_thousands(0 - 9223372036854775807 - 1, ","),
+                             "-9,223,372,036,854,775,808", "el i64 más chico")
+    testing.check_eq_str(t, text.to_fixed_grouped(1234567.891, 2, ".", ","), "1.234.567,89", "a la chilena")
+    testing.check_eq_str(t, text.to_fixed_grouped(0.0 - 1234.5, 0, ",", "."), "-1,234", "sin decimales")
+
+    return testing.finish(t)
+}

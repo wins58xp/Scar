@@ -257,7 +257,7 @@ fn main() {
     let total: i32 = rojo               # un u8 pasa solo a i32
     print(total * 1000)
     print(to_u8(65), to_u8(99.9))
-    print(suma_ciclica(rojo, 100), resta_ciclica(to_u8(3), 5))
+    print(wrapping_add(rojo, 100), wrapping_sub(to_u8(3), 5))
     let pixel: Vec<u8> = [255, 128, 0, 255]
     print(pixel, pixel.len())
 }
@@ -279,8 +279,8 @@ Las reglas son las de los otros enteros:
 - Una cuenta entre dos `u8` da `u8`. Pasarse de 255, o bajar de 0 al restar, es
   un **panic**, igual que pasarse del máximo de un `i32`. Cuando lo que quieres
   es dar la vuelta (un contador de un byte, un hash), se pide con
-  `suma_ciclica`, `resta_ciclica` y `mult_ciclica`: `suma_ciclica(200, 100)` es
-  44 y `resta_ciclica(3, 5)` es 254.
+  `wrapping_add`, `wrapping_sub` y `wrapping_mul`: `wrapping_add(200, 100)` es
+  44 y `wrapping_sub(3, 5)` es 254.
 - Un `u8` pasa solo a `i32`, `i64`, `f32` y `f64`, porque siempre cabe. Al revés
   hay que pedirlo: `to_u8(x)` deja igual un entero de 0 a 255, trunca un
   decimal hacia cero, y es un panic si no cabe.
@@ -332,7 +332,7 @@ fn main() {
     let mut h: u32 = 2166136261            # el hash FNV-1a de "hola"
     let texto: Vec<u8> = [104, 111, 108, 97]
     for b in texto {
-        h = mult_ciclica(h ^ b, 16777619)
+        h = wrapping_mul(h ^ b, 16777619)
     }
     print(h)
 }
@@ -374,7 +374,7 @@ fn main() {
     let mut h: u64 = 14695981039346656037  # el hash FNV-1a de 64 bits de "hola"
     let texto: Vec<u8> = [104, 111, 108, 97]
     for b in texto {
-        h = mult_ciclica(h ^ b, 1099511628211)
+        h = wrapping_mul(h ^ b, 1099511628211)
     }
     print(h)
     print(to_i64(tamano) * -1)             # a un i64, revisado: es un panic si no cabe
@@ -414,7 +414,7 @@ fn main() {
     let suma: i32 = to_i32(muestra) * 2    # para pasarse del rango, a i32 antes
     print(suma, abs(to_i16(-300)), to_i16(1234.9))
     let onda: Vec<i16> = [1000, -2000, 3000, -4000]
-    print(onda.suma(), onda.len(), onda[1..3].suma())
+    print(onda.sum(), onda.len(), onda[1..3].sum())
 }
 ```
 
@@ -428,7 +428,7 @@ fn main() {
 bits, de 0 a 7 lugares). Sirve para guardar muchos números chicos en la mitad
 de memoria que `i16`: los pesos de 8 bits de una red neuronal, por ejemplo. Un
 `i8` pasa solo a `i16`, `i32`, `i64`, `f32` y `f64`; al revés, `to_i8(x)`. Un
-`Vec<i16>` puede `acumular` un `Vec<i8>` (capítulo 6).
+`Vec<i16>` puede `accumulate` un `Vec<i8>` (capítulo 6).
 
 ```scar
 fn main() {
@@ -438,7 +438,7 @@ fn main() {
     print(p + q, r * 300, -q, p >> 2)
     let pesos: Vec<i8> = [127, -128, 5]
     let acc: Vec<i16> = [1000, 1000, 1000]
-    acc.acumular(pesos, 2)
+    acc.accumulate(pesos, 2)
     print(acc)
 }
 ```
@@ -541,4 +541,4 @@ de con qué lo corras.
 4. Usa `&` y `>>` para separar los tres bytes de un color `0xFF8800`
    (`16746496`): rojo, verde y azul.
 
-El programa de este capítulo está en `ejemplos/02_valores.scar`.
+El programa de este capítulo está en `tutorial/02_values.scar`.

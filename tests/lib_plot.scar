@@ -1,0 +1,143 @@
+# lib/plot, probada con lib/testing.
+#
+# Marcas "bonitas" de los ejes y sus etiquetas, histograma como numpy, el diseño
+# (rectángulo, rangos, marcas) y los píxeles de un gráfico de líneas, de puntos, de
+# barras y de un histograma dibujados en un lienzo, más un PNG guardado. La
+# comparación con una referencia en Python, con numpy y Pillow, sobre 121
+# gráficos al azar está en tests/test_plot_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "plot"
+use "canvas"
+
+fn lista(v: Vec<f64>) -> str {
+    let mut s = ""
+    for i in 0..v.len() {
+        if i > 0 {
+            s = s + " "
+        }
+        s = s + to_str(v.get(i).unwrap_or(0.0))
+    }
+    return s
+}
+
+fn lista_i(v: Vec<i32>) -> str {
+    let mut s = ""
+    for i in 0..v.len() {
+        if i > 0 {
+            s = s + " "
+        }
+        s = s + to_str(v.get(i).unwrap_or(0))
+    }
+    return s
+}
+
+fn texto_de(v: Vec<str>) -> str {
+    let mut s = ""
+    for i in 0..v.len() {
+        if i > 0 {
+            s = s + " "
+        }
+        let mut o = v.get(i)
+        while let Some(e) = o {
+            s = s + e
+            o = None
+        }
+    }
+    return s
+}
+
+fn los_datos() -> Vec<f64> {
+    let v: Vec<f64> = [1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 5.0]
+    return v
+}
+
+fn correr(t: testing.Test) -> Result<i32> {
+    testing.section(t, "marcas de los ejes")
+    testing.check_eq_str(t, lista(plot.ticks(0.0, 10.0, 6)), "0.0 2.0 4.0 6.0 8.0 10.0", "0 a 10")
+    testing.check_eq_str(t, lista(plot.ticks(0.0, 1.0, 6)), "0.0 0.2 0.4 0.6 0.8 1.0", "0 a 1")
+    testing.check_eq_str(t, lista(plot.ticks(1.3, 8.7, 6)), "0.0 2.0 4.0 6.0 8.0 10.0", "se extiende hasta la marca de afuera")
+    testing.check_eq_str(t, lista(plot.ticks(0.0, 1000.0, 5)), "0.0 200.0 400.0 600.0 800.0 1000.0", "mil")
+    testing.check_eq_str(t, lista(plot.ticks(0.0 - 3.0, 12.0, 6)), "-5.0 0.0 5.0 10.0 15.0", "con negativos")
+    testing.check_eq_str(t, lista(plot.ticks(5.0, 5.0, 6)), "2.0 3.0 4.0 5.0 6.0 7.0 8.0", "un solo valor se abre alrededor")
+    testing.check_eq_str(t, lista(plot.ticks(0.0, 0.0, 6)), "-1.0 -0.5 0.0 0.5 1.0", "cero")
+    testing.check_eq_str(t, texto_de(plot.tick_labels(plot.ticks(0.0, 1.0, 6))), "0.0 0.2 0.4 0.6 0.8 1.0", "etiquetas con un decimal")
+    testing.check_eq_str(t, texto_de(plot.tick_labels(plot.ticks(0.0, 100.0, 5))), "0 20 40 60 80 100", "etiquetas enteras")
+    testing.check_eq_str(t, texto_de(plot.tick_labels(plot.ticks(0.0, 0.01, 5))), "0.000 0.002 0.004 0.006 0.008 0.010", "etiquetas con tres decimales")
+
+    testing.section(t, "histograma como numpy")
+    testing.check_eq_str(t, lista_i(plot.bin_counts(los_datos(), 4)), "1 2 3 5", "4 cajas, el máximo en la última (como numpy)")
+    testing.check_eq_str(t, lista(plot.bin_edges(los_datos(), 4)), "1.0 2.0 3.0 4.0 5.0", "bordes")
+    let iguales: Vec<f64> = vec_new()
+    for i in 0..5 {
+        iguales.push(7.0)
+    }
+    testing.check_eq_str(t, lista_i(plot.bin_counts(iguales, 1)), "5", "todos iguales, una caja")
+
+    testing.section(t, "diseño y píxeles de líneas y puntos")
+    let g = plot.new(300, 200, "")
+    let xs: Vec<f64> = [0.0, 5.0, 10.0]
+    let ys: Vec<f64> = [0.0, 10.0, 0.0]
+    plot.line(g, "", xs, ys, canvas.red())
+    let d = plot.layout(g)
+    testing.check_eq_i32(t, d.x1, 285, "borde derecho")
+    testing.check_eq_i32(t, d.y1, 175, "borde de abajo (alto - 1 - 24)")
+    testing.check_eq_i32(t, d.y0, 8, "borde de arriba sin título")
+    testing.check_near(t, d.xmax, 10.0, 1e-12, "rango de x")
+    testing.check_eq_i32(t, plot.px(d, 0.0), d.x0, "x mínimo en el borde izquierdo")
+    testing.check_eq_i32(t, plot.px(d, 10.0), d.x1, "x máximo en el borde derecho")
+    testing.check_eq_i32(t, plot.py(d, 0.0), d.y1, "y mínimo abajo")
+    testing.check_eq_i32(t, plot.py(d, 10.0), d.y0, "y máximo arriba")
+    let l = plot.draw(g)
+    testing.check_eq_i32(t, canvas.width(l), 300, "ancho del lienzo")
+    testing.check_eq_i32(t, canvas.get(l, 0, 0), canvas.white(), "fondo blanco")
+    testing.check_eq_i32(t, canvas.get(l, plot.px(d, 5.0), plot.py(d, 10.0)), canvas.red(), "la línea pasa por la punta")
+    testing.check_eq_i32(t, canvas.get(l, d.x0, (d.y0 + d.y1) / 2), canvas.black(), "eje y negro")
+    testing.check_eq_i32(t, canvas.get(l, (d.x0 + d.x1) / 2, d.y1), canvas.black(), "eje x negro")
+    let m = (plot.px(d, 2.5) + plot.px(d, 2.5)) / 2
+    testing.check(t, canvas.get(l, m, plot.py(d, 5.0)) == canvas.red() or canvas.get(l, m, plot.py(d, 5.0) + 1) == canvas.red(), "la línea pasa por la mitad del primer tramo")
+
+    testing.section(t, "barras")
+    let b = plot.new(300, 200, "")
+    let cats: Vec<str> = vec_new()
+    cats.push("a")
+    cats.push("b")
+    plot.categories(b, cats)
+    let v: Vec<f64> = vec_new()
+    v.push(10.0)
+    v.push(5.0)
+    plot.bars(b, "", v, canvas.blue())
+    let db = plot.layout(b)
+    testing.check(t, db.categorical, "eje de categorías")
+    testing.check_near(t, db.ymin, 0.0, 1e-12, "las barras empiezan en 0")
+    testing.check_near(t, db.ymax, 10.0, 1e-12, "y llega al máximo")
+    let lb = plot.draw(b)
+    let ranura = (db.x1 - db.x0) / 2
+    testing.check_eq_i32(t, canvas.get(lb, db.x0 + ranura / 2, (db.y0 + db.y1) / 2 + 20), canvas.blue(), "barra a dentro")
+    testing.check_eq_i32(t, canvas.get(lb, db.x0 + ranura + ranura / 2, db.y0 + 5), canvas.white(), "la segunda barra es más baja")
+
+    testing.section(t, "histograma dibujado y PNG")
+    let h = plot.new(120, 90, "")
+    plot.histogram(h, "", los_datos(), 4, canvas.green())
+    let dh = plot.layout(h)
+    testing.check_near(t, dh.xmin, 1.0, 1e-12, "x empieza en el mínimo")
+    testing.check_near(t, dh.xmax, 5.0, 1e-12, "y termina en el máximo")
+    let lh = plot.draw(h)
+    let cx = (plot.px(dh, 4.0) + plot.px(dh, 5.0)) / 2
+    testing.check_eq_i32(t, canvas.get(lh, cx, (dh.y0 + dh.y1) / 2 + 3), canvas.green(), "la caja más alta tiene color")
+    let bytes = plot.save_png(h, "/tmp/scar_prueba_grafico.png")?
+    testing.check(t, bytes > 100, "el PNG se guardó")
+
+    return Ok(testing.finish(t))
+}
+
+fn main() -> i32 {
+    let t = testing.new("lib/grafico")
+    let r = correr(t)
+    if r.is_err() {
+        print("ERROR:", r.err())
+        return 1
+    }
+    return 0
+}

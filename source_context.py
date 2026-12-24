@@ -29,21 +29,21 @@ def source_context(path, line, col, context_lines=1):
     # una línea gigante (un literal de 100.000 dígitos) se muestra recortada
     # alrededor de la columna señalada
     MAX = 160
-    corrido = 0
+    shifted = 0
     if col is not None and col > MAX - 20:
-        corrido = col - 40
+        shifted = col - 40
     for n in range(start, end + 1):
         marker = ">" if n == line else " "
-        texto = lines[n - 1]
-        if corrido:
-            texto = "…" + texto[corrido:]
-        if len(texto) > MAX:
-            texto = texto[:MAX] + "…"
-        out.append(f"  {marker} {n:>{width}} | {texto}")
+        text = lines[n - 1]
+        if shifted:
+            text = "…" + text[shifted:]
+        if len(text) > MAX:
+            text = text[:MAX] + "…"
+        out.append(f"  {marker} {n:>{width}} | {text}")
         if n == line and col is not None:
             # El prefijo de cada línea es "  > N | ": 2 + 1 + 1 + width + 3
             # = width + 7 caracteres. Con width + 6 el '^' quedaba una
             # columna a la izquierda de lo señalado.
-            pad = " " * (width + 7) + " " * (col - 1 - corrido + (1 if corrido else 0))
+            pad = " " * (width + 7) + " " * (col - 1 - shifted + (1 if shifted else 0))
             out.append(f"{pad}^")
     return "\n".join(out)

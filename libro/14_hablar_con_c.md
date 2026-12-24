@@ -132,7 +132,7 @@ SCAR como *callback*, si recibe un struct por valor, o si se llama miles de
 veces por segundo (una interfaz gráfica). Eso se declara con una línea:
 
 ```scar-nocheck
-extern lib "scarsdl" en_proceso
+extern lib "scarsdl" in_process
 ```
 
 Si falta y hace falta, el compilador lo dice. Dentro del proceso, el binario
@@ -144,7 +144,7 @@ aislamiento: si la librería corrompe memoria sin caerse, es la del programa.
 Al revés: una función marcada con `export` se puede llamar desde otro
 lenguaje, compilando el programa como librería compartida.
 
-`calculos.scar`:
+`calculations.scar`:
 
 ```scar
 export fn saludo(nombre: str) -> str {
@@ -153,14 +153,14 @@ export fn saludo(nombre: str) -> str {
 
 export fn dividir(a: i32, b: i32) -> i32 {
     if b == 0 {
-        panic("división por cero: " + a_texto(a) + " / 0")
+        panic("división por cero: " + to_str(a) + " / 0")
     }
     return a / b
 }
 ```
 
 ```
-scar build --lib calculos.scar        # da libcalculos.so
+scar build --lib calculations.scar        # da libcalculos.so
 ```
 
 Desde Python, con `ctypes`:
@@ -169,7 +169,7 @@ Desde Python, con `ctypes`:
 import ctypes
 lib = ctypes.CDLL("./libcalculos.so")
 lib.scar_error.restype = ctypes.c_char_p
-lib.scar_liberar_str.argtypes = [ctypes.c_void_p]
+lib.scar_free_str.argtypes = [ctypes.c_void_p]
 
 lib.dividir.argtypes = [ctypes.c_int32, ctypes.c_int32]
 lib.dividir.restype = ctypes.c_int32
@@ -180,7 +180,7 @@ lib.saludo.argtypes = [ctypes.c_char_p]
 lib.saludo.restype = ctypes.c_void_p
 p = lib.saludo("Ana".encode())
 print(ctypes.string_at(p).decode())             # hola, Ana!
-lib.scar_liberar_str(p)
+lib.scar_free_str(p)
 ```
 
 Las reglas:
@@ -189,7 +189,7 @@ Las reglas:
   de números (como `{ datos, n }`). Adentro de la función vale todo el
   lenguaje.
 - Un `str` que devuelve la librería es de quien llama, que lo suelta con
-  `scar_liberar_str` (y un `Vec`, con `scar_liberar_vec`).
+  `scar_free_str` (y un `Vec`, con `scar_free_vec`).
 - **Un panic no termina el programa que cargó la librería**: la llamada
   devuelve 0 (o `NULL`) y `scar_error()` da el mensaje.
 - Cada llamada es como un `main` chico: puede lanzar tareas y usar canales, y
@@ -206,4 +206,4 @@ Las reglas:
 4. Exporta una función que lance cuatro tareas y sume sus resultados; llámala
    desde Python y mide cuánto tarda.
 
-El programa de este capítulo está en `ejemplos/14_hablar_con_c.scar`.
+El programa de este capítulo está en `tutorial/14_calling_c.scar`.

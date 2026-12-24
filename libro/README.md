@@ -8,7 +8,7 @@ de otra: lo que comparten, se lo mandan por canales.
 
 Este libro enseña SCAR desde cero. No hace falta saber otro lenguaje, aunque si
 conoces Rust, Go o Python vas a reconocer varias ideas. Cada capítulo trae su
-programa completo en [`ejemplos/`](../ejemplos/), que corre igual con
+programa completo en [`tutorial/`](../tutorial/), que corre igual con
 `scar run` (el intérprete) y con `scar build` (un binario nativo).
 
 ## Índice

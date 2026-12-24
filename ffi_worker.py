@@ -38,6 +38,7 @@
 # crash en una librería no debería tumbar código que usa otra librería
 # sin relación.
 
+from i18n import tr
 import ctypes
 import os
 import struct
@@ -47,18 +48,19 @@ import tempfile
 import threading
 import re
 
-import librerias_nativas
+import native_libs
 
 # El nombre de la librería va al comando del
 # compilador (-l<nombre>) y al código C del worker. El checker ya rechaza los
 # nombres raros; esto es la segunda barrera, por si alguien llama al backend
 # sin pasar por el checker.
-_NOMBRE_LIB_OK = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$')
+_LIB_NAME_OK = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$')
 
 
-def validar_nombre_lib(library):
-    if not isinstance(library, str) or not _NOMBRE_LIB_OK.match(library):
-        raise ValueError(f"nombre de librería inválido: {library!r}")
+def validate_lib_name(library):
+    if not isinstance(library, str) or not _LIB_NAME_OK.match(library):
+        raise ValueError(tr(f"invalid library name: {library!r}",
+            f"nombre de librería inválido: {library!r}"))
 
 
 class ScarFfiWorkerError(Exception):
@@ -85,7 +87,8 @@ def _c_type_name(type_name, extern_types):
         return _C_TYPE_NAMES[type_name]
     if type_name in extern_types:
         return "void*"
-    raise ValueError(f"extern: tipo {type_name!r} no soportado en worker FFI")
+    raise ValueError(tr(f"extern: type {type_name!r} not supported in the FFI worker",
+        f"extern: tipo {type_name!r} no soportado en worker FFI"))
 
 
 # Un Vec de escalares cruza como puntero +
@@ -105,7 +108,7 @@ _VEC_CONV = {"vec_i32": int, "vec_i64": int, "vec_f32": float, "vec_f64": float,
 _VAL_CONV = {"i64": int, "f32": float, "u8": int, "u32": int, "u64": int, "i16": int}
 # Los números que van por el pipe tal cual, con el tamaño y el formato de
 # struct de _VEC_ELEM (bool va como un byte 0/1, aparte).
-_NUMEROS_PIPE = ("i32", "i64", "f64", "f32", "u8", "u32", "u64", "i16")
+_PIPE_NUMBERS = ("i32", "i64", "f64", "f32", "u8", "u32", "u64", "i16")
 
 
 def _param_kind(type_name, extern_types):
@@ -118,7 +121,8 @@ def _param_kind(type_name, extern_types):
             elem = ann.args[0].name if ann.args else "i32"
             if elem in _VEC_ELEM:
                 return "vec_" + elem
-            raise ValueError(f"extern: Vec<{elem}> no soportado en worker FFI")
+            raise ValueError(tr(f"extern: Vec<{elem}> not supported in the FFI worker",
+                f"extern: Vec<{elem}> no soportado en worker FFI"))
         type_name = ann.name
     if type_name == "i32":
         return "i32"
@@ -128,7 +132,7 @@ def _param_kind(type_name, extern_types):
         return "f64"
     if type_name == "f32":
         return "f32"
-    if type_name in _NUMEROS_PIPE:
+    if type_name in _PIPE_NUMBERS:
         return type_name
     if type_name == "bool":
         return "bool"
@@ -136,7 +140,8 @@ def _param_kind(type_name, extern_types):
         return "str"
     if type_name in extern_types:
         return "ptr"
-    raise ValueError(f"extern: tipo {type_name!r} no soportado en worker FFI")
+    raise ValueError(tr(f"extern: type {type_name!r} not supported in the FFI worker",
+        f"extern: tipo {type_name!r} no soportado en worker FFI"))
 
 
 def _ret_kind(ret_ann, extern_types):
@@ -241,10 +246,10 @@ def _emit_call(idx, decl, extern_types, lines):
 
     raw_param_list = ", ".join(param_c_types) or "void"
     # nombre de C propio con la etiqueta del símbolo real (ver
-    # codegen/programa.py, _SIMBOLO_C): una extern fn que se llama como una
+    # codegen/program.py, _SIMBOLO_C): una extern fn que se llama como una
     # función de la libc ya declarada por los #include (strlen) no choca
     lines.append(f"extern {ret_c_type or 'void'} scar_ext_{decl.name}({raw_param_list}) "
-                 f"SCAR_SIMBOLO(\"{decl.name}\");\n")
+                 f"SCAR_SYMBOL(\"{decl.name}\");\n")
     lines.append(f"static void call_{idx}(void) {{\n")
 
     reader_for_kind = {
@@ -304,11 +309,11 @@ def _emit_call(idx, decl, extern_types, lines):
 
 
 def _build_worker_source(library, decls, extern_types):
-    validar_nombre_lib(library)
+    validate_lib_name(library)
     lines = [_HARNESS_PRELUDE, "#include <stdint.h>\n\n",
-             "#define SCAR_SIMBOLO_TXT2(x) #x\n"
-             "#define SCAR_SIMBOLO_TXT(x) SCAR_SIMBOLO_TXT2(x)\n"
-             "#define SCAR_SIMBOLO(n) __asm__(SCAR_SIMBOLO_TXT(__USER_LABEL_PREFIX__) n)\n\n"]
+             "#define SCAR_SYMBOL_TXT2(x) #x\n"
+             "#define SCAR_SYMBOL_TXT(x) SCAR_SYMBOL_TXT2(x)\n"
+             "#define SCAR_SYMBOL(n) __asm__(SCAR_SYMBOL_TXT(__USER_LABEL_PREFIX__) n)\n\n"]
     for idx, decl in enumerate(decls):
         _emit_call(idx, decl, extern_types, lines)
 
@@ -373,10 +378,10 @@ class FfiWorker:
             f.write(source)
 
         cc_cmd = ["cc", "-O2", "-o", bin_path, c_path,
-                  *librerias_nativas.flags_de_enlace([self.library]), f"-l{self.library}"]
+                  *native_libs.link_flags([self.library]), f"-l{self.library}"]
         result = subprocess.run(cc_cmd, capture_output=True, text=True)
         if result.returncode != 0:
-            raise OSError(result.stderr.strip() or "gcc/cc devolvió error sin detalle")
+            raise OSError(result.stderr.strip() or tr("gcc/cc returned an error with no details", "gcc/cc devolvió error sin detalle"))
 
         self.proc = subprocess.Popen(
             [bin_path],
@@ -398,7 +403,7 @@ class FfiWorker:
 
     def _crash_reason(self):
         if self.proc is None:
-            return "el proceso worker nunca llegó a iniciarse"
+            return tr("the worker process never started", "el proceso worker nunca llegó a iniciarse")
         code = self.proc.wait()
         if code < 0:
             import signal as _sig
@@ -406,9 +411,9 @@ class FfiWorker:
             try:
                 signame = _sig.Signals(-code).name
             except ValueError:
-                signame = f"señal {-code}"
-            return f"terminó por {signame}"
-        return f"terminó con código de salida {code}"
+                signame = tr(f"signal {-code}", f"señal {-code}")
+            return tr(f"it ended by {signame}", f"terminó por {signame}")
+        return tr(f"it ended with exit code {code}", f"terminó con código de salida {code}")
 
     def call(self, fn_name, args):
         # Todo el ida y vuelta (chequeo de 'dead', escritura del pedido y
@@ -419,8 +424,10 @@ class FfiWorker:
     def _call_locked(self, fn_name, args):
         if self.dead:
             raise ScarFfiWorkerError(
-                f"la librería '{self.library}' ya no está disponible en esta "
-                f"corrida (worker murió antes: {self.dead_reason})"
+                tr(f"the library '{self.library}' is no longer available in this "
+                f"run (the worker died earlier: {self.dead_reason})",
+                    f"la librería '{self.library}' ya no está disponible en esta "
+                f"corrida (worker murió antes: {self.dead_reason})")
             )
 
         idx = self.index_of[fn_name]
@@ -429,7 +436,7 @@ class FfiWorker:
         try:
             payload = struct.pack("<I", idx)
             for value, kind in zip(args, param_kinds):
-                if kind in _NUMEROS_PIPE:
+                if kind in _PIPE_NUMBERS:
                     payload += struct.pack(_VEC_ELEM[kind][2], value)
                 elif kind == "bool":
                     payload += struct.pack("<B", 1 if value else 0)
@@ -445,31 +452,35 @@ class FfiWorker:
                     payload += struct.pack("<" + fmt[1] * len(items), *items)
             self.proc.stdin.write(payload)
             self.proc.stdin.flush()
-            r = self._leer_retorno(ret_kind)
+            r = self._read_return(ret_kind)
             # Después del retorno, los elementos de cada Vec, que C
             # pudo cambiar: vuelven al Vec de SCAR.
             for value, kind in zip(args, param_kinds):
                 if kind.startswith("vec_") and value.items:
                     _, size, fmt = _VEC_ELEM[kind[4:]]
                     n = len(value.items)
-                    nuevos = struct.unpack("<" + fmt[1] * n, self._read(n * size))
-                    value.items[:] = [_VEC_CONV[kind](x) for x in nuevos]
+                    new = struct.unpack("<" + fmt[1] * n, self._read(n * size))
+                    value.items[:] = [_VEC_CONV[kind](x) for x in new]
             return r
         except (BrokenPipeError, OSError):
             reason = self._crash_reason()
             self._mark_dead(reason)
             raise ScarFfiWorkerError(
-                f"la función extern '{fn_name}' de la librería '{self.library}' "
+                tr(f"the extern function '{fn_name}' of the library '{self.library}' "
+                f"brought down its worker process ({reason}) -- the rest of the SCAR process "
+                "keeps running unharmed, but this library is unusable "
+                "for the rest of this run",
+                    f"la función extern '{fn_name}' de la librería '{self.library}' "
                 f"tumbó su proceso worker ({reason}) -- el resto del proceso SCAR "
                 "sigue corriendo sin daño, pero esta librería queda inutilizable "
-                "por el resto de esta corrida"
+                "por el resto de esta corrida")
             )
 
-    def _leer_retorno(self, ret_kind):
+    def _read_return(self, ret_kind):
         if True:
             if ret_kind == "void":
                 return None
-            if ret_kind in _NUMEROS_PIPE:
+            if ret_kind in _PIPE_NUMBERS:
                 _, size, fmt = _VEC_ELEM[ret_kind]
                 v = struct.unpack(fmt, self._read(size))[0]
                 return _VAL_CONV[ret_kind](v) if ret_kind in _VAL_CONV else v
@@ -556,9 +567,12 @@ class FfiWorkerPool:
         if library in self._failed:
             if self.strict:
                 raise ScarFfiWorkerError(
-                    f"modo seguro (SCAR_FFI_STRICT): la librería '{library}' "
+                    tr(f"safe mode (SCAR_FFI_STRICT): the library '{library}' "
+                    f"had already failed before ({self._failed[library]}) and "
+                    "retrying without isolation is not allowed",
+                        f"modo seguro (SCAR_FFI_STRICT): la librería '{library}' "
                     f"ya había fallado antes ({self._failed[library]}) y no "
-                    "se permite reintentar sin aislamiento"
+                    "se permite reintentar sin aislamiento")
                 )
             return None
         if not library_pipe_eligible(decls, extern_types):
@@ -571,27 +585,36 @@ class FfiWorkerPool:
             worker = FfiWorker(library, decls, extern_types)
         except OSError as e:
             self._failed[library] = str(e)
-            falta = librerias_nativas.explicar_fallo_de_enlace(str(e))
-            if falta is not None:
+            missing = native_libs.explain_link_failure(str(e))
+            if missing is not None:
                 # la librería no está: sin aislamiento tampoco va a cargar, y
                 # la carga lo dice en una línea (el aviso de abajo solo
                 # agregaba el error crudo del linker)
                 if self.strict:
-                    raise ScarFfiWorkerError(falta)
+                    raise ScarFfiWorkerError(missing)
                 return None
             if self.strict:
                 raise ScarFfiWorkerError(
-                    f"modo seguro (SCAR_FFI_STRICT): no se pudo iniciar el "
+                    tr(f"safe mode (SCAR_FFI_STRICT): could not start the "
+                    f"isolated FFI worker for '{library}' ({e}) -- loading "
+                    "is refused instead of running its extern calls without "
+                    "process isolation",
+                        f"modo seguro (SCAR_FFI_STRICT): no se pudo iniciar el "
                     f"worker FFI aislado para '{library}' ({e}) -- se rechaza "
                     "la carga en vez de ejecutar sus llamadas extern sin "
-                    "aislamiento de proceso"
+                    "aislamiento de proceso")
                 )
             print(
-                f"[scar] aviso: no se pudo iniciar el worker FFI aislado para "
+                tr(f"[scar] warning: could not start the isolated FFI worker for "
+                f"'{library}' ({e}) -- the extern calls of that library "
+                "will keep working but WITHOUT process isolation against a "
+                "crash. Run with SCAR_FFI_STRICT=1 "
+                "to refuse this instead of degrading.",
+                    f"[scar] aviso: no se pudo iniciar el worker FFI aislado para "
                 f"'{library}' ({e}) -- las llamadas extern de esa librería "
                 "seguirán funcionando pero SIN aislamiento de proceso ante un "
                 "crash. Corre con SCAR_FFI_STRICT=1 "
-                "para rechazar esto en vez de degradarse.",
+                "para rechazar esto en vez de degradarse."),
                 file=sys.stderr,
             )
             return None

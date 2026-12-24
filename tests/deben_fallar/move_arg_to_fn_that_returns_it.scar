@@ -1,0 +1,20 @@
+# espera: porque devuelve 'p'
+# Returning a parameter is keeping it:
+# the argument is moved, also when the result is used inside an expression.
+struct P {
+    n: str
+    x: i32
+}
+
+fn paso(p: P, k: i32) -> P {
+    if k > 0 {
+        return p
+    }
+    return P { n: "nuevo", x: k }
+}
+
+fn main() {
+    let m = P { n: "m", x: 1 }
+    print(paso(m, 1).n)
+    print(m.n)
+}

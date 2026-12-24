@@ -2,17 +2,17 @@
 # configurable, encabezados y columnas por nombre. Probada contra el módulo csv
 # de Python.
 #
-#   let t = csv.leer_archivo("ventas.csv", ",")?
-#   csv.filas(t)                      # cuántas filas (el encabezado cuenta)
-#   csv.celda(t, 1, 2)                # fila 1, columna 2 ("" si no existe)
-#   csv.dato(t, 0, "monto")           # primera fila de datos, columna "monto"
-#   csv.numero(t, 1, 2, 0.0)          # la celda como f64 (0.0 si no es número)
+#   let t = csv.read_file("ventas.csv", ",")?
+#   csv.rows(t)                      # cuántas filas (el encabezado cuenta)
+#   csv.cell(t, 1, 2)                # fila 1, columna 2 ("" si no existe)
+#   csv.get(t, 0, "monto")           # primera fila de datos, columna "monto"
+#   csv.number(t, 1, 2, 0.0)          # la celda como f64 (0.0 si no es número)
 #
-#   let s = csv.nueva()
-#   csv.agregar_celda(s, "lugar")
-#   csv.agregar_celda(s, "mag")
-#   csv.cerrar_fila(s)
-#   csv.guardar(s, "salida.csv", ";")?
+#   let s = csv.new()
+#   csv.add_cell(s, "lugar")
+#   csv.add_cell(s, "mag")
+#   csv.end_row(s)
+#   csv.save(s, "salida.csv", ";")?
 #
 # Lee como csv.reader (dialecto excel, sin modo estricto): campos entre comillas
 # con comillas dobladas (""), separador, saltos de línea (\n, \r o \r\n) dentro
@@ -24,22 +24,22 @@
 # Una tabla guarda todas las celdas en una sola lista y, por fila, dónde
 # termina: las filas pueden tener distinto número de celdas, como en Python.
 
-use "texto"
+use "text"
 
-struct Tabla {
-    celdas: Vec<str>
-    fin: Vec<i32>
+struct Table {
+    cells: Vec<str>
+    ends: Vec<i32>
 }
 
-fn nueva() -> Tabla {
+fn new() -> Table {
     let c: Vec<str> = vec_new()
     let f: Vec<i32> = vec_new()
-    return Tabla { celdas: c, fin: f }
+    return Table { cells: c, ends: f }
 }
 
-fn _celda_en(t: Tabla, i: i32) -> str {
+fn _celda_en(t: Table, i: i32) -> str {
     let mut s = ""
-    let mut o = t.celdas.get(i)
+    let mut o = t.cells.get(i)
     while let Some(e) = o {
         s = e + ""
         o = None
@@ -47,41 +47,41 @@ fn _celda_en(t: Tabla, i: i32) -> str {
     return s
 }
 
-fn _fin_de(t: Tabla, fila: i32) -> i32 {
-    return t.fin.get(fila).unwrap_or(0 - 1)
+fn _fin_de(t: Table, fila: i32) -> i32 {
+    return t.ends.get(fila).unwrap_or(0 - 1)
 }
 
 # ---------- armar ----------
 
-fn agregar_celda(t: Tabla, valor: str) {
-    t.celdas.push(valor)
+fn add_cell(t: Table, valor: str) {
+    t.cells.push(valor)
 }
 
 # Termina la fila con las celdas agregadas desde la anterior (puede quedar sin celdas).
-fn cerrar_fila(t: Tabla) {
-    t.fin.push(t.celdas.len())
+fn end_row(t: Table) {
+    t.ends.push(t.cells.len())
 }
 
 # Una fila entera de una vez.
-fn agregar_fila(t: Tabla, valores: Vec<str>) {
+fn add_row(t: Table, valores: Vec<str>) {
     for i in 0..valores.len() {
         match valores.get(i) {
-            Some(v) => { t.celdas.push(v + "") }
+            Some(v) => { t.cells.push(v + "") }
             None => {}
         }
     }
-    t.fin.push(t.celdas.len())
+    t.ends.push(t.cells.len())
 }
 
 # ---------- consultar ----------
 
-fn filas(t: Tabla) -> i32 {
-    return t.fin.len()
+fn rows(t: Table) -> i32 {
+    return t.ends.len()
 }
 
 # Cuántas celdas tiene la fila (0 si no existe).
-fn columnas(t: Tabla, fila: i32) -> i32 {
-    if fila < 0 or fila >= t.fin.len() {
+fn columns(t: Table, fila: i32) -> i32 {
+    if fila < 0 or fila >= t.ends.len() {
         return 0
     }
     let mut ini = 0
@@ -92,8 +92,8 @@ fn columnas(t: Tabla, fila: i32) -> i32 {
 }
 
 # La celda (fila, columna), o "" si no existe.
-fn celda(t: Tabla, fila: i32, columna: i32) -> str {
-    if columna < 0 or columna >= columnas(t, fila) {
+fn cell(t: Table, fila: i32, columna: i32) -> str {
+    if columna < 0 or columna >= columns(t, fila) {
         return ""
     }
     let mut ini = 0
@@ -103,15 +103,15 @@ fn celda(t: Tabla, fila: i32, columna: i32) -> str {
     return _celda_en(t, ini + columna)
 }
 
-fn existe(t: Tabla, fila: i32, columna: i32) -> bool {
-    return columna >= 0 and columna < columnas(t, fila)
+fn has(t: Table, fila: i32, columna: i32) -> bool {
+    return columna >= 0 and columna < columns(t, fila)
 }
 
 # La columna cuyo encabezado (fila 0) se llama así; -1 si no hay.
-fn indice(t: Tabla, nombre: str) -> i32 {
-    let n = columnas(t, 0)
+fn index_of(t: Table, nombre: str) -> i32 {
+    let n = columns(t, 0)
     for c in 0..n {
-        if celda(t, 0, c) == nombre {
+        if cell(t, 0, c) == nombre {
             return c
         }
     }
@@ -120,26 +120,26 @@ fn indice(t: Tabla, nombre: str) -> i32 {
 
 # La celda de la fila de datos número `fila` (0 es la primera después del
 # encabezado) en la columna de ese nombre; "" si no existe.
-fn dato(t: Tabla, fila: i32, nombre: str) -> str {
-    let c = indice(t, nombre)
+fn get(t: Table, fila: i32, nombre: str) -> str {
+    let c = index_of(t, nombre)
     if c < 0 {
         return ""
     }
-    return celda(t, fila + 1, c)
+    return cell(t, fila + 1, c)
 }
 
-fn dato_numero(t: Tabla, fila: i32, nombre: str, defecto: f64) -> f64 {
-    let c = indice(t, nombre)
+fn get_number(t: Table, fila: i32, nombre: str, defecto: f64) -> f64 {
+    let c = index_of(t, nombre)
     if c < 0 {
         return defecto
     }
-    return numero(t, fila + 1, c, defecto)
+    return number(t, fila + 1, c, defecto)
 }
 
 # La celda como número ("3.25", "-1e3", ".5", con espacios alrededor); `defecto`
 # si no es un número.
-fn numero(t: Tabla, fila: i32, columna: i32, defecto: f64) -> f64 {
-    match texto.a_f64(celda(t, fila, columna)) {
+fn number(t: Table, fila: i32, columna: i32, defecto: f64) -> f64 {
+    match text.parse_f64(cell(t, fila, columna)) {
         Ok(x) => {
             if x != x {
                 return defecto
@@ -237,12 +237,12 @@ fn _decodificar(v: Vec<i32>) -> str {
     return _unir(partes)
 }
 
-fn _guardar_campo(t: Tabla, campo: Vec<i32>) {
-    t.celdas.push(_decodificar(campo))
+fn _guardar_campo(t: Table, campo: Vec<i32>) {
+    t.cells.push(_decodificar(campo))
 }
 
 # Lee los bytes UTF-8 de un CSV. `separador` es un solo carácter ("," ";" "\t" "|").
-fn analizar(b: Vec<i32>, separador: str) -> Result<Tabla> {
+fn parse_bytes(b: Vec<i32>, separador: str) -> Result<Table> {
     if separador.len() != 1 {
         return Err("csv: el separador tiene que ser un solo carácter")
     }
@@ -250,7 +250,7 @@ fn analizar(b: Vec<i32>, separador: str) -> Result<Tabla> {
     if d == 34 or d == 10 or d == 13 {
         return Err("csv: el separador no puede ser una comilla ni un salto de línea")
     }
-    let t = nueva()
+    let t = new()
     let n = b.len()
     let mut campo: Vec<i32> = vec_new()
     # 0 inicio de fila, 1 inicio de campo, 2 dentro de un campo,
@@ -270,7 +270,7 @@ fn analizar(b: Vec<i32>, separador: str) -> Result<Tabla> {
                 _guardar_campo(t, campo)
                 campo = vec_new()
             }
-            cerrar_fila(t)
+            end_row(t)
             estado = 0
             listo = true
         }
@@ -327,13 +327,13 @@ fn analizar(b: Vec<i32>, separador: str) -> Result<Tabla> {
     }
     if estado != 0 {
         _guardar_campo(t, campo)
-        cerrar_fila(t)
+        end_row(t)
     }
     return Ok(t)
 }
 
 # Los bytes UTF-8 de un str.
-fn bytes_de(s: str) -> Vec<i32> {
+fn to_bytes(s: str) -> Vec<i32> {
     let v: Vec<i32> = vec_new()
     for i in 0..s.len() {
         let c = ord(s[i])
@@ -360,11 +360,11 @@ fn bytes_de(s: str) -> Vec<i32> {
     return v
 }
 
-fn analizar_texto(s: str, separador: str) -> Result<Tabla> {
-    return analizar(bytes_de(s), separador)
+fn parse(s: str, separador: str) -> Result<Table> {
+    return parse_bytes(to_bytes(s), separador)
 }
 
-fn bytes_de_archivo(ruta: str) -> Result<Vec<i32>> {
+fn file_bytes(ruta: str) -> Result<Vec<i32>> {
     let f = file_open(ruta, "r")?
     let todo: Vec<i32> = vec_new(4096)
     let mut seguir = true
@@ -387,8 +387,8 @@ fn bytes_de_archivo(ruta: str) -> Result<Vec<i32>> {
     return Ok(todo)
 }
 
-fn leer_archivo(ruta: str, separador: str) -> Result<Tabla> {
-    return analizar(bytes_de_archivo(ruta)?, separador)
+fn read_file(ruta: str, separador: str) -> Result<Table> {
+    return parse_bytes(file_bytes(ruta)?, separador)
 }
 
 # ---------- escribir ----------
@@ -435,17 +435,17 @@ fn _campo(s: str, d: i32, sola: bool) -> str {
 }
 
 # La tabla como texto, con `terminador` al final de cada fila.
-fn escribir_con(t: Tabla, separador: str, terminador: str) -> str {
+fn write_with(t: Table, separador: str, terminador: str) -> str {
     let d = ord(separador)
     let partes: Vec<str> = vec_new()
-    let nf = filas(t)
+    let nf = rows(t)
     for f in 0..nf {
-        let nc = columnas(t, f)
+        let nc = columns(t, f)
         for c in 0..nc {
             if c > 0 {
                 partes.push(separador)
             }
-            partes.push(_campo(celda(t, f, c), d, nc == 1))
+            partes.push(_campo(cell(t, f, c), d, nc == 1))
         }
         partes.push(terminador)
     }
@@ -454,12 +454,12 @@ fn escribir_con(t: Tabla, separador: str, terminador: str) -> str {
 }
 
 # Como csv.writer: filas terminadas en \r\n.
-fn escribir(t: Tabla, separador: str) -> str {
-    return escribir_con(t, separador, "\r\n")
+fn write(t: Table, separador: str) -> str {
+    return write_with(t, separador, "\r\n")
 }
 
-fn guardar(t: Tabla, ruta: str, separador: str) -> Result<i32> {
-    let bytes = bytes_de(escribir(t, separador))
+fn save(t: Table, ruta: str, separador: str) -> Result<i32> {
+    let bytes = to_bytes(write(t, separador))
     let f = file_open(ruta, "w")?
     f.write_bytes(bytes)?
     f.close()

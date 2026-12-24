@@ -1,0 +1,14 @@
+# espera: el método 'f' de 'P' espera 0 argumento(s), se dieron 1
+# The count of the arguments of a method does not include self (Paso 6c.3).
+struct P {
+    x: i32
+}
+impl P {
+    fn f(self) -> i32 {
+        return self.x
+    }
+}
+fn main() {
+    let p = P { x: 1 }
+    print(p.f(3))
+}

@@ -50,13 +50,13 @@ hola, mundo!
 ```
 
 `+` solo junta textos con textos. Para meter un número (o un `bool`) está
-`a_texto(x)`, que da el mismo texto que imprimiría `print`:
+`to_str(x)`, que da el mismo texto que imprimiría `print`:
 
 ```scar
 fn main() {
     let n = 42
     let precio = 19.5
-    print("n = " + a_texto(n) + ", precio = " + a_texto(precio) + ", listo: " + a_texto(true))
+    print("n = " + to_str(n) + ", precio = " + to_str(precio) + ", listo: " + to_str(true))
 }
 ```
 
@@ -139,25 +139,25 @@ true true
 ```
 
 `==` y `!=` comparan textos. Para ordenar textos alfabéticamente está
-`colecciones.ordenar_textos` (capítulo 10).
+`collections.sort_strs` (capítulo 10).
 
-## 7.5 La librería `texto`
+## 7.5 La librería `text`
 
 Para dividir, buscar, reemplazar, pasar a mayúsculas, recortar espacios o
-mostrar un número con decimales fijos, está la librería `texto`. Se trae con
-`use "texto"` al principio del archivo, y sus funciones se llaman con
-`texto.` delante (el capítulo 10 explica los módulos):
+mostrar un número con decimales fijos, está la librería `text`. Se trae con
+`use "text"` al principio del archivo, y sus funciones se llaman con
+`text.` delante (el capítulo 10 explica los módulos):
 
 ```scar
-use "texto"
+use "text"
 
 fn main() {
     let linea = "  manzana,pera,uva  "
-    let frutas = texto.dividir(texto.recortar(linea), ",")
+    let frutas = text.split(text.trim(linea), ",")
     print(frutas, frutas.len())
-    print(texto.mayusculas("ñandú"), texto.reemplazar("a-b-c", "-", "+"))
-    print(texto.buscar("hola mundo", "mundo"), texto.decimales(3.14159, 2))
-    print(texto.unir(["a", "b", "c"], " / "))
+    print(text.upper("ñandú"), text.replace("a-b-c", "-", "+"))
+    print(text.find("hola mundo", "mundo"), text.to_fixed(3.14159, 2))
+    print(text.join(["a", "b", "c"], " / "))
 }
 ```
 
@@ -176,6 +176,6 @@ La lista completa está en el apéndice B.
 2. Cuenta cuántas vocales tiene un texto.
 3. Escribe `fn es_palindromo(s: str) -> bool` (prueba con `"reconocer"`).
 4. Lee una lista de números separados por coma (`"4,8,15,16,23,42"`) con
-   `texto.dividir` e `int`, y suma los que se puedan leer.
+   `text.split` e `int`, y suma los que se puedan leer.
 
-El programa de este capítulo está en `ejemplos/07_texto.scar`.
+El programa de este capítulo está en `tutorial/07_text.scar`.

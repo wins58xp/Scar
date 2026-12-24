@@ -4,22 +4,22 @@
 #   use "web"
 #
 #   # URLs (como urllib.parse)
-#   let u = web.analizar("https://ana@ejemplo.cl:8443/a/b?x=1&y=2#fin")?
-#   print(u.esquema, web.host(u), web.puerto(u), u.ruta)   # https ejemplo.cl 8443 /a/b
-#   print(web.armar(u))
-#   print(web.unir("http://a.cl/x/y.html", "../z"))        # http://a.cl/z
-#   let q = web.consulta_leer("a=1&b=hola+mundo", true)    # una lista de pares
-#   print(web.nombre_en(q, 1), web.valor_en(q, 1))         # b hola mundo
-#   print(web.consulta_armar(q))                           # a=1&b=hola+mundo
+#   let u = web.parse("https://ana@ejemplo.cl:8443/a/b?x=1&y=2#fin")?
+#   print(u.scheme, web.host(u), web.port(u), u.path)   # https ejemplo.cl 8443 /a/b
+#   print(web.build(u))
+#   print(web.urljoin("http://a.cl/x/y.html", "../z"))        # http://a.cl/z
+#   let q = web.query_parse("a=1&b=hola+mundo", true)    # una lista de pares
+#   print(web.name_at(q, 1), web.value_at(q, 1))         # b hola mundo
+#   print(web.query_build(q))                           # a=1&b=hola+mundo
 #
 #   # cliente HTTP (http://, por sockets)
-#   let r = web.obtener("http://127.0.0.1:8000/api")?
-#   print(r.codigo, web.cuerpo_texto(r)?)
-#   let o = web.opciones()
-#   web.cabecera(o, "Authorization", "Bearer ...")
-#   o.reintentos = 3
-#   let r2 = web.enviar_json("http://127.0.0.1:8000/api", doc, o)?
-#   let datos = web.json_de(r2)?
+#   let r = web.get("http://127.0.0.1:8000/api")?
+#   print(r.status, web.body_text(r)?)
+#   let o = web.options()
+#   web.header(o, "Authorization", "Bearer ...")
+#   o.retries = 3
+#   let r2 = web.post_json("http://127.0.0.1:8000/api", doc, o)?
+#   let datos = web.json_of(r2)?
 #
 # URLs: igual que urllib.parse.urlsplit / urlunsplit / urljoin / parse_qsl / urlencode (con
 # quote_plus), comprobado contra Python. Cosas que NO hace:
@@ -35,38 +35,38 @@
 # para eso está native/scarhttp.c (libcurl). Sin compresión (pide
 # Accept-Encoding: identity) ni cookies ni proxy.
 
-use "texto"
-use "codigos"
+use "text"
+use "encoding"
 use "json"
 
 # ---------- URLs ----------
 
-struct Par {
-    nombre: str
-    valor: str
+struct Pair {
+    name: str
+    value: str
 }
 
 # Las cinco partes de urlsplit. `autoridad` es el netloc tal cual: usuario:clave@host:puerto.
 struct Url {
-    esquema: str
-    autoridad: str
-    ruta: str
-    consulta: str
-    fragmento: str
+    scheme: str
+    authority: str
+    path: str
+    query: str
+    fragment: str
 }
 
 # Una lista de textos y una de pares van dentro de un struct: así se prestan a las funciones
 # (un Vec suelto se movería al pasarlo).
-struct Lista {
+struct StrList {
     v: Vec<str>
 }
 
-struct Pares {
-    v: Vec<Par>
+struct Params {
+    v: Vec<Pair>
 }
 
 # El elemento i de una lista de textos ("" si no existe).
-fn _en(l: Lista, i: i32) -> str {
+fn _en(l: StrList, i: i32) -> str {
     let mut r = ""
     let mut o = l.v.get(i)
     while let Some(e) = o {
@@ -76,11 +76,11 @@ fn _en(l: Lista, i: i32) -> str {
     return r
 }
 
-fn _par_en(p: Pares, i: i32) -> Par {
-    let mut r = Par { nombre: "", valor: "" }
+fn _par_en(p: Params, i: i32) -> Pair {
+    let mut r = Pair { name: "", value: "" }
     let mut o = p.v.get(i)
     while let Some(e) = o {
-        r = Par { nombre: e.nombre + "", valor: e.valor + "" }
+        r = Pair { name: e.name + "", value: e.value + "" }
         o = None
     }
     return r
@@ -155,7 +155,7 @@ fn _todo_digitos(t: str) -> bool {
 }
 
 fn _ipv4_ok(t: str) -> bool {
-    let o = Lista { v: texto.dividir(t, ".") }
+    let o = StrList { v: text.split(t, ".") }
     if o.v.len() != 4 {
         return false
     }
@@ -194,20 +194,20 @@ fn _hextet_ok(t: str) -> bool {
 # final y una zona %algo)?
 fn _ipv6_ok(s: str) -> bool {
     let mut a = s + ""
-    let z = texto.buscar(s, "%")
+    let z = text.find(s, "%")
     if z >= 0 {
-        let zona = texto.subtexto(s, z + 1, len(s))
+        let zona = text.substr(s, z + 1, len(s))
         if len(zona) == 0 or zona.contains("%") {
             return false
         }
-        a = texto.subtexto(s, 0, z)
+        a = text.substr(s, 0, z)
     }
-    let crudas = Lista { v: texto.dividir(a, ":") }
+    let crudas = StrList { v: text.split(a, ":") }
     let mut n = crudas.v.len()
     if n < 3 {
         return false
     }
-    let partes = Lista { v: vec_new() }
+    let partes = StrList { v: vec_new() }
     for i in 0..n {
         partes.v.push(_en(crudas, i))
     }
@@ -274,33 +274,33 @@ fn _ipv6_ok(s: str) -> bool {
 # Lo que urlsplit comprueba cuando la autoridad trae [ y ] (_check_bracketed_netloc).
 fn _autoridad_ok(a: str) -> bool {
     let hp = _despues_de_arroba(a)
-    let ab = texto.buscar(hp, "[")
+    let ab = text.find(hp, "[")
     let mut nombre = ""
     if ab >= 0 {
         if ab > 0 {
             return false
         }
-        let c = texto.buscar(hp, "]")
+        let c = text.find(hp, "]")
         let mut resto = ""
         if c >= 0 {
-            nombre = texto.subtexto(hp, 1, c)
-            resto = texto.subtexto(hp, c + 1, len(hp))
+            nombre = text.substr(hp, 1, c)
+            resto = text.substr(hp, c + 1, len(hp))
         } else {
-            nombre = texto.subtexto(hp, 1, len(hp))
+            nombre = text.substr(hp, 1, len(hp))
         }
         if len(resto) > 0 and resto[0] != ":" {
             return false
         }
     } else {
-        let c = texto.buscar(hp, ":")
+        let c = text.find(hp, ":")
         if c >= 0 {
-            nombre = texto.subtexto(hp, 0, c)
+            nombre = text.substr(hp, 0, c)
         } else {
             nombre = hp + ""
         }
     }
     if len(nombre) > 0 and (nombre[0] == "v" or nombre[0] == "V") {
-        let p = texto.buscar(nombre, ".")
+        let p = text.find(nombre, ".")
         if p < 2 or p + 1 >= len(nombre) {
             return false
         }
@@ -317,7 +317,7 @@ fn _autoridad_ok(a: str) -> bool {
 fn _primero_de(s: str, desde: i32, marcas: str) -> i32 {
     let mut fin = len(s)
     for m in 0..len(marcas) {
-        let p = texto.buscar_desde(s, marcas[m], desde)
+        let p = text.find_from(s, marcas[m], desde)
         if p >= 0 and p < fin {
             fin = p
         }
@@ -327,19 +327,19 @@ fn _primero_de(s: str, desde: i32, marcas: str) -> i32 {
 
 # Parte una URL en esquema, autoridad, ruta, consulta y fragmento (urlsplit). Err si hay un
 # [ sin ] o al revés en la autoridad.
-fn analizar(s: str) -> Result<Url> {
+fn parse(s: str) -> Result<Url> {
     let mut resto = _limpiar(s)
     let mut esquema = ""
-    let i = texto.buscar(resto, ":")
+    let i = text.find(resto, ":")
     if _esquema_valido(resto, i) {
-        esquema = _bajar(texto.subtexto(resto, 0, i))
-        resto = texto.subtexto(resto, i + 1, len(resto))
+        esquema = _bajar(text.substr(resto, 0, i))
+        resto = text.substr(resto, i + 1, len(resto))
     }
     let mut autoridad = ""
-    if texto.empieza(resto, "//") {
+    if text.starts_with(resto, "//") {
         let fin = _primero_de(resto, 2, "/?#")
-        autoridad = texto.subtexto(resto, 2, fin)
-        resto = texto.subtexto(resto, fin, len(resto))
+        autoridad = text.substr(resto, 2, fin)
+        resto = text.substr(resto, fin, len(resto))
         let ab = autoridad.contains("[")
         let ce = autoridad.contains("]")
         if ab != ce or (ab and not _autoridad_ok(autoridad)) {
@@ -347,18 +347,18 @@ fn analizar(s: str) -> Result<Url> {
         }
     }
     let mut fragmento = ""
-    let h = texto.buscar(resto, "#")
+    let h = text.find(resto, "#")
     if h >= 0 {
-        fragmento = texto.subtexto(resto, h + 1, len(resto))
-        resto = texto.subtexto(resto, 0, h)
+        fragmento = text.substr(resto, h + 1, len(resto))
+        resto = text.substr(resto, 0, h)
     }
     let mut consulta = ""
-    let q = texto.buscar(resto, "?")
+    let q = text.find(resto, "?")
     if q >= 0 {
-        consulta = texto.subtexto(resto, q + 1, len(resto))
-        resto = texto.subtexto(resto, 0, q)
+        consulta = text.substr(resto, q + 1, len(resto))
+        resto = text.substr(resto, 0, q)
     }
-    return Ok(Url { esquema: esquema, autoridad: autoridad, ruta: resto, consulta: consulta, fragmento: fragmento })
+    return Ok(Url { scheme: esquema, authority: autoridad, path: resto, query: consulta, fragment: fragmento })
 }
 
 fn _usa_autoridad(e: str) -> bool {
@@ -372,27 +372,27 @@ fn _es_relativo(e: str) -> bool {
 }
 
 # Junta las partes en una URL (urlunsplit): se pierde un ? o un # sin nada detrás.
-fn armar(u: Url) -> str {
-    let mut ruta = u.ruta
-    if len(u.autoridad) > 0 {
-        if len(ruta) > 0 and not texto.empieza(ruta, "/") {
+fn build(u: Url) -> str {
+    let mut ruta = u.path
+    if len(u.authority) > 0 {
+        if len(ruta) > 0 and not text.starts_with(ruta, "/") {
             ruta = "/" + ruta
         }
-        ruta = "//" + u.autoridad + ruta
-    } else if texto.empieza(ruta, "//") {
+        ruta = "//" + u.authority + ruta
+    } else if text.starts_with(ruta, "//") {
         ruta = "//" + ruta
-    } else if len(u.esquema) > 0 and _usa_autoridad(u.esquema) and (len(ruta) == 0 or texto.empieza(ruta, "/")) {
+    } else if len(u.scheme) > 0 and _usa_autoridad(u.scheme) and (len(ruta) == 0 or text.starts_with(ruta, "/")) {
         ruta = "//" + ruta
     }
     let mut r = ruta
-    if len(u.esquema) > 0 {
-        r = u.esquema + ":" + r
+    if len(u.scheme) > 0 {
+        r = u.scheme + ":" + r
     }
-    if len(u.consulta) > 0 {
-        r = r + "?" + u.consulta
+    if len(u.query) > 0 {
+        r = r + "?" + u.query
     }
-    if len(u.fragmento) > 0 {
-        r = r + "#" + u.fragmento
+    if len(u.fragment) > 0 {
+        r = r + "#" + u.fragment
     }
     return r
 }
@@ -408,7 +408,7 @@ fn _despues_de_arroba(a: str) -> str {
     if p < 0 {
         return a
     }
-    return texto.subtexto(a, p + 1, len(a))
+    return text.substr(a, p + 1, len(a))
 }
 
 fn _antes_de_arroba(a: str) -> str {
@@ -421,7 +421,7 @@ fn _antes_de_arroba(a: str) -> str {
     if p < 0 {
         return ""
     }
-    return texto.subtexto(a, 0, p)
+    return text.substr(a, 0, p)
 }
 
 # La posición del ":" que separa el puerto en host:puerto, o -1 (no cuenta el de una IPv6).
@@ -445,33 +445,33 @@ fn _dos_puntos_puerto(h: str) -> i32 {
 # El nombre del servidor, en minúsculas y sin los [ ] de una IPv6 (u.hostname de Python).
 # "" si no hay.
 fn host(u: Url) -> str {
-    let h = _despues_de_arroba(u.autoridad)
+    let h = _despues_de_arroba(u.authority)
     let p = _dos_puntos_puerto(h)
     let mut nombre = h + ""
     if p >= 0 {
-        nombre = texto.subtexto(h, 0, p)
+        nombre = text.substr(h, 0, p)
     }
-    if texto.empieza(nombre, "[") {
-        let c = texto.buscar(nombre, "]")
+    if text.starts_with(nombre, "[") {
+        let c = text.find(nombre, "]")
         if c > 0 {
-            nombre = texto.subtexto(nombre, 1, c)
+            nombre = text.substr(nombre, 1, c)
         }
     }
-    let z = texto.buscar(nombre, "%")
+    let z = text.find(nombre, "%")
     if z >= 0 {
-        return _bajar(texto.subtexto(nombre, 0, z)) + texto.subtexto(nombre, z, len(nombre))
+        return _bajar(text.substr(nombre, 0, z)) + text.substr(nombre, z, len(nombre))
     }
     return _bajar(nombre)
 }
 
 # El puerto: -1 si no hay, -2 si está mal escrito o pasa de 65535 (u.port de Python).
-fn puerto(u: Url) -> i32 {
-    let h = _despues_de_arroba(u.autoridad)
+fn port(u: Url) -> i32 {
+    let h = _despues_de_arroba(u.authority)
     let p = _dos_puntos_puerto(h)
     if p < 0 {
         return -1
     }
-    let t = texto.subtexto(h, p + 1, len(h))
+    let t = text.substr(h, p + 1, len(h))
     if len(t) == 0 {
         return -1
     }
@@ -489,35 +489,35 @@ fn puerto(u: Url) -> i32 {
     return n
 }
 
-fn usuario(u: Url) -> str {
-    let a = _antes_de_arroba(u.autoridad)
-    let p = texto.buscar(a, ":")
+fn user(u: Url) -> str {
+    let a = _antes_de_arroba(u.authority)
+    let p = text.find(a, ":")
     if p < 0 {
         return a
     }
-    return texto.subtexto(a, 0, p)
+    return text.substr(a, 0, p)
 }
 
-fn clave(u: Url) -> str {
-    let a = _antes_de_arroba(u.autoridad)
-    let p = texto.buscar(a, ":")
+fn password(u: Url) -> str {
+    let a = _antes_de_arroba(u.authority)
+    let p = text.find(a, ":")
     if p < 0 {
         return ""
     }
-    return texto.subtexto(a, p + 1, len(a))
+    return text.substr(a, p + 1, len(a))
 }
 
 # Resuelve `ref` contra `base` (urljoin): "../z" contra "http://a.cl/x/y.html" da
 # "http://a.cl/z". No separa los ;parámetros de la ruta.
-fn unir(base: str, ref: str) -> str {
+fn urljoin(base: str, ref: str) -> str {
     if len(base) == 0 {
         return ref
     }
     if len(ref) == 0 {
         return base
     }
-    let mut b = Url { esquema: "", autoridad: "", ruta: "", consulta: "", fragmento: "" }
-    match analizar(base) {
+    let mut b = Url { scheme: "", authority: "", path: "", query: "", fragment: "" }
+    match parse(base) {
         Ok(x) => {
             b = x
         }
@@ -525,8 +525,8 @@ fn unir(base: str, ref: str) -> str {
             return ref
         }
     }
-    let mut r = Url { esquema: "", autoridad: "", ruta: "", consulta: "", fragmento: "" }
-    match analizar(ref) {
+    let mut r = Url { scheme: "", authority: "", path: "", query: "", fragment: "" }
+    match parse(ref) {
         Ok(x) => {
             r = x
         }
@@ -534,35 +534,35 @@ fn unir(base: str, ref: str) -> str {
             return ref
         }
     }
-    if len(r.esquema) == 0 {
-        r.esquema = b.esquema
+    if len(r.scheme) == 0 {
+        r.scheme = b.scheme
     }
-    if r.esquema != b.esquema or not _es_relativo(r.esquema) {
+    if r.scheme != b.scheme or not _es_relativo(r.scheme) {
         return ref
     }
-    if _usa_autoridad(r.esquema) {
-        if len(r.autoridad) > 0 {
-            return armar(r)
+    if _usa_autoridad(r.scheme) {
+        if len(r.authority) > 0 {
+            return build(r)
         }
-        r.autoridad = b.autoridad
+        r.authority = b.authority
     }
-    if len(r.ruta) == 0 {
-        r.ruta = b.ruta
-        if len(r.consulta) == 0 {
-            r.consulta = b.consulta
+    if len(r.path) == 0 {
+        r.path = b.path
+        if len(r.query) == 0 {
+            r.query = b.query
         }
-        return armar(r)
+        return build(r)
     }
-    let base_partes = Lista { v: texto.dividir(b.ruta, "/") }
+    let base_partes = StrList { v: text.split(b.path, "/") }
     if _en(base_partes, base_partes.v.len() - 1) != "" {
         base_partes.v.pop()
     }
-    let segmentos = Lista { v: vec_new() }
-    if texto.empieza(r.ruta, "/") {
-        segmentos.v = texto.dividir(r.ruta, "/")
+    let segmentos = StrList { v: vec_new() }
+    if text.starts_with(r.path, "/") {
+        segmentos.v = text.split(r.path, "/")
     } else {
-        let todos = Lista { v: texto.dividir(r.ruta, "/") }
-        let juntos = Lista { v: vec_new() }
+        let todos = StrList { v: text.split(r.path, "/") }
+        let juntos = StrList { v: vec_new() }
         for i in 0..base_partes.v.len() {
             juntos.v.push(_en(base_partes, i))
         }
@@ -578,7 +578,7 @@ fn unir(base: str, ref: str) -> str {
             }
         }
     }
-    let resuelto = Lista { v: vec_new() }
+    let resuelto = StrList { v: vec_new() }
     for i in 0..segmentos.v.len() {
         let s = _en(segmentos, i)
         if s == ".." {
@@ -592,12 +592,12 @@ fn unir(base: str, ref: str) -> str {
     if ultimo == "." or ultimo == ".." {
         resuelto.v.push("")
     }
-    let mut ruta = texto.unir(resuelto.v, "/")
+    let mut ruta = text.join(resuelto.v, "/")
     if len(ruta) == 0 {
         ruta = "/"
     }
-    r.ruta = ruta
-    return armar(r)
+    r.path = ruta
+    return build(r)
 }
 
 # ---------- consulta (?a=1&b=2) ----------
@@ -618,7 +618,7 @@ fn _valor_hex(k: i32) -> i32 {
 # Como unquote_plus de Python: + es espacio y un % sin dos cifras hexadecimales se deja
 # tal cual. Si el resultado no es UTF-8 válido se devuelve el texto sin tocar.
 fn _desescapar(s: str) -> str {
-    let d = codigos.vacio()
+    let d = encoding.empty()
     let n = len(s)
     let mut i = 0
     while i < n {
@@ -630,7 +630,7 @@ fn _desescapar(s: str) -> str {
             d.v.push(32)
             i = i + 1
         } else {
-            let k = codigos.de_texto(c)
+            let k = encoding.encode(c)
             let mut j = 0
             while j < k.v.len() {
                 let mut o = k.v.get(j)
@@ -643,7 +643,7 @@ fn _desescapar(s: str) -> str {
             i = i + 1
         }
     }
-    match codigos.a_cadena(d) {
+    match encoding.decode(d) {
         Ok(t) => {
             return t
         }
@@ -654,46 +654,46 @@ fn _desescapar(s: str) -> str {
     return s + ""
 }
 
-fn pares() -> Pares {
-    return Pares { v: vec_new() }
+fn params() -> Params {
+    return Params { v: vec_new() }
 }
 
-fn poner(p: Pares, nombre: str, valor: str) {
-    p.v.push(Par { nombre: nombre, valor: valor })
+fn set(p: Params, nombre: str, valor: str) {
+    p.v.push(Pair { name: nombre, value: valor })
 }
 
-fn cantidad(p: Pares) -> i32 {
+fn count(p: Params) -> i32 {
     return p.v.len()
 }
 
-fn nombre_en(p: Pares, i: i32) -> str {
-    return _par_en(p, i).nombre
+fn name_at(p: Params, i: i32) -> str {
+    return _par_en(p, i).name
 }
 
-fn valor_en(p: Pares, i: i32) -> str {
-    return _par_en(p, i).valor
+fn value_at(p: Params, i: i32) -> str {
+    return _par_en(p, i).value
 }
 
 # Los pares nombre=valor de una consulta (parse_qsl). Con `conservar_vacios`, "a=" y "a" dan
 # un par con valor "" (sin eso se saltan).
-fn consulta_leer(qs: str, conservar_vacios: bool) -> Pares {
-    let r = pares()
+fn query_parse(qs: str, conservar_vacios: bool) -> Params {
+    let r = params()
     if len(qs) == 0 {
         return r
     }
-    let trozos = Lista { v: texto.dividir(qs, "&") }
+    let trozos = StrList { v: text.split(qs, "&") }
     for i in 0..trozos.v.len() {
         let t = _en(trozos, i)
         if len(t) > 0 {
-            let e = texto.buscar(t, "=")
+            let e = text.find(t, "=")
             let mut nombre = t + ""
             let mut valor = ""
             if e >= 0 {
-                nombre = texto.subtexto(t, 0, e)
-                valor = texto.subtexto(t, e + 1, len(t))
+                nombre = text.substr(t, 0, e)
+                valor = text.substr(t, e + 1, len(t))
             }
             if len(valor) > 0 or conservar_vacios {
-                poner(r, _desescapar(nombre), _desescapar(valor))
+                set(r, _desescapar(nombre), _desescapar(valor))
             }
         }
     }
@@ -701,70 +701,70 @@ fn consulta_leer(qs: str, conservar_vacios: bool) -> Pares {
 }
 
 # nombre=valor&nombre=valor con el escape de formularios (urlencode: espacio como +).
-fn consulta_armar(p: Pares) -> str {
-    let partes = Lista { v: vec_new() }
+fn query_build(p: Params) -> str {
+    let partes = StrList { v: vec_new() }
     for i in 0..p.v.len() {
         let x = _par_en(p, i)
-        partes.v.push(codigos.url_codificar(x.nombre, true) + "=" + codigos.url_codificar(x.valor, true))
+        partes.v.push(encoding.url_encode(x.name, true) + "=" + encoding.url_encode(x.value, true))
     }
-    return texto.unir(partes.v, "&")
+    return text.join(partes.v, "&")
 }
 
 # El primer valor de `nombre` en una consulta, o `defecto`.
-fn consulta_valor(qs: str, nombre: str, defecto: str) -> str {
-    let l = consulta_leer(qs, true)
+fn query_value(qs: str, nombre: str, defecto: str) -> str {
+    let l = query_parse(qs, true)
     for i in 0..l.v.len() {
         let x = _par_en(l, i)
-        if x.nombre == nombre {
-            return x.valor
+        if x.name == nombre {
+            return x.value
         }
     }
     return defecto + ""
 }
 
-# Agrega pares a la consulta de una URL: con_consulta("http://a.cl/x?y=1", p) da
+# Agrega pares a la consulta de una URL: with_query("http://a.cl/x?y=1", p) da
 # "http://a.cl/x?y=1&z=2" si p tiene z=2.
-fn con_consulta(url: str, p: Pares) -> Result<str> {
-    let mut u = analizar(url)?
-    let extra = consulta_armar(p)
+fn with_query(url: str, p: Params) -> Result<str> {
+    let mut u = parse(url)?
+    let extra = query_build(p)
     if len(extra) > 0 {
-        if len(u.consulta) > 0 {
-            u.consulta = u.consulta + "&" + extra
+        if len(u.query) > 0 {
+            u.query = u.query + "&" + extra
         } else {
-            u.consulta = extra
+            u.query = extra
         }
     }
-    return Ok(armar(u))
+    return Ok(build(u))
 }
 
 # ---------- cliente HTTP ----------
 
-struct Respuesta {
-    codigo: i32
-    motivo: str
-    cabeceras: Pares
-    cuerpo: codigos.Datos
+struct Response {
+    status: i32
+    reason: str
+    headers: Params
+    body: encoding.Bytes
     url: str
 }
 
 # Las opciones de un pedido: cabeceras que se agregan, cuántas veces se reintenta (con una
 # espera de `pausa` segundos que se duplica cada vez) y cuántas redirecciones se siguen.
-struct Opciones {
-    cabeceras: Pares
-    reintentos: i32
-    pausa: f64
-    redirecciones: i32
+struct Options {
+    headers: Params
+    retries: i32
+    backoff: f64
+    max_redirects: i32
 }
 
-fn opciones() -> Opciones {
-    return Opciones { cabeceras: pares(), reintentos: 0, pausa: 0.2, redirecciones: 5 }
+fn options() -> Options {
+    return Options { headers: params(), retries: 0, backoff: 0.2, max_redirects: 5 }
 }
 
-fn cabecera(o: Opciones, nombre: str, valor: str) {
-    o.cabeceras.v.push(Par { nombre: nombre, valor: valor })
+fn header(o: Options, nombre: str, valor: str) {
+    o.headers.v.push(Pair { name: nombre, value: valor })
 }
 
-fn _byte(d: codigos.Datos, i: i32) -> i32 {
+fn _byte(d: encoding.Bytes, i: i32) -> i32 {
     let mut r = -1
     let mut o = d.v.get(i)
     while let Some(x) = o {
@@ -774,8 +774,8 @@ fn _byte(d: codigos.Datos, i: i32) -> i32 {
     return r
 }
 
-fn _rebanada(d: codigos.Datos, a: i32, b: i32) -> codigos.Datos {
-    let r = codigos.vacio()
+fn _rebanada(d: encoding.Bytes, a: i32, b: i32) -> encoding.Bytes {
+    let r = encoding.empty()
     let mut i = a
     while i < b {
         r.v.push(_byte(d, i))
@@ -785,8 +785,8 @@ fn _rebanada(d: codigos.Datos, a: i32, b: i32) -> codigos.Datos {
 }
 
 # Los bytes como texto: UTF-8 si lo es y, si no, un carácter por byte (solo ASCII).
-fn _texto_de(d: codigos.Datos) -> str {
-    match codigos.a_cadena(d) {
+fn _texto_de(d: encoding.Bytes) -> str {
+    match encoding.decode(d) {
         Ok(t) => {
             return t
         }
@@ -807,29 +807,29 @@ fn _texto_de(d: codigos.Datos) -> str {
 }
 
 # El valor de la primera cabecera con ese nombre (sin distinguir mayúsculas), o "".
-fn _valor_de(p: Pares, nombre: str) -> str {
+fn _valor_de(p: Params, nombre: str) -> str {
     let n = _bajar(nombre)
     for i in 0..p.v.len() {
         let x = _par_en(p, i)
-        if _bajar(x.nombre) == n {
-            return x.valor
+        if _bajar(x.name) == n {
+            return x.value
         }
     }
     return ""
 }
 
-fn _tiene(p: Pares, nombre: str) -> bool {
+fn _tiene(p: Params, nombre: str) -> bool {
     let n = _bajar(nombre)
     for i in 0..p.v.len() {
-        if _bajar(_par_en(p, i).nombre) == n {
+        if _bajar(_par_en(p, i).name) == n {
             return true
         }
     }
     return false
 }
 
-fn cabecera_de(r: Respuesta, nombre: str) -> str {
-    return _valor_de(r.cabeceras, nombre)
+fn header_of(r: Response, nombre: str) -> str {
+    return _valor_de(r.headers, nombre)
 }
 
 fn _entero(t: str) -> i32 {
@@ -843,17 +843,17 @@ fn _entero(t: str) -> i32 {
     return v
 }
 
-struct Cabecera {
-    codigo: i32
-    motivo: str
-    pares: Pares
+struct StatusLine {
+    status: i32
+    reason: str
+    pairs: Params
 }
 
-fn _leer_cabecera(d: codigos.Datos, fin: i32) -> Result<Cabecera> {
-    let lineas = Lista { v: texto.lineas(_texto_de(_rebanada(d, 0, fin))) }
+fn _leer_cabecera(d: encoding.Bytes, fin: i32) -> Result<StatusLine> {
+    let lineas = StrList { v: text.lines(_texto_de(_rebanada(d, 0, fin))) }
     let estado = _en(lineas, 0)
-    let partes = Lista { v: texto.dividir(estado, " ") }
-    if partes.v.len() < 2 or not texto.empieza(_en(partes, 0), "HTTP/") {
+    let partes = StrList { v: text.split(estado, " ") }
+    if partes.v.len() < 2 or not text.starts_with(_en(partes, 0), "HTTP/") {
         return Err("web: respuesta que no es HTTP: " + estado)
     }
     let codigo = _entero(_en(partes, 1))
@@ -861,20 +861,20 @@ fn _leer_cabecera(d: codigos.Datos, fin: i32) -> Result<Cabecera> {
         return Err("web: código de respuesta inválido: " + estado)
     }
     let mut motivo = ""
-    let p1 = texto.buscar(estado, " ")
-    let p2 = texto.buscar_desde(estado, " ", p1 + 1)
+    let p1 = text.find(estado, " ")
+    let p2 = text.find_from(estado, " ", p1 + 1)
     if p2 >= 0 {
-        motivo = texto.subtexto(estado, p2 + 1, len(estado))
+        motivo = text.substr(estado, p2 + 1, len(estado))
     }
-    let ps = pares()
+    let ps = params()
     for i in 1..lineas.v.len() {
         let l = _en(lineas, i)
-        let c = texto.buscar(l, ":")
+        let c = text.find(l, ":")
         if c > 0 {
-            poner(ps, texto.subtexto(l, 0, c), texto.recortar(texto.subtexto(l, c + 1, len(l))))
+            set(ps, text.substr(l, 0, c), text.trim(text.substr(l, c + 1, len(l))))
         }
     }
-    return Ok(Cabecera { codigo: codigo, motivo: motivo, pares: ps })
+    return Ok(StatusLine { status: codigo, reason: motivo, pairs: ps })
 }
 
 # Lee un byte del socket. Err("EOF") si el servidor cerró.
@@ -891,7 +891,7 @@ fn _leer_byte(s: Socket) -> Result<i32> {
 
 # Lee exactamente n bytes y los agrega a d. read_bytes espera los n completos (si el otro
 # lado cierra antes da Err("EOF") y se pierde lo parcial), por eso se pide en bloques.
-fn _leer_exacto(s: Socket, n: i32, d: codigos.Datos) -> Result<i32> {
+fn _leer_exacto(s: Socket, n: i32, d: encoding.Bytes) -> Result<i32> {
     let mut falta = n
     while falta > 0 {
         let mut pedir = falta
@@ -915,7 +915,7 @@ fn _leer_exacto(s: Socket, n: i32, d: codigos.Datos) -> Result<i32> {
 
 # Una línea (hasta el \n, sin el \r), o Err("EOF") si se cierra antes.
 fn _leer_linea(s: Socket) -> Result<str> {
-    let d = codigos.vacio()
+    let d = encoding.empty()
     let mut c = _leer_byte(s)?
     while c != 10 {
         if c != 13 {
@@ -930,8 +930,8 @@ fn _leer_linea(s: Socket) -> Result<str> {
 }
 
 # La cabecera de la respuesta: bytes hasta la línea vacía (\r\n\r\n o \n\n).
-fn _leer_cabecera_bytes(s: Socket) -> Result<codigos.Datos> {
-    let d = codigos.vacio()
+fn _leer_cabecera_bytes(s: Socket) -> Result<encoding.Bytes> {
+    let d = encoding.empty()
     let mut seguir = true
     while seguir {
         d.v.push(_leer_byte(s)?)
@@ -951,16 +951,16 @@ fn _leer_cabecera_bytes(s: Socket) -> Result<codigos.Datos> {
 
 # El cuerpo por trozos: tamaño en hexadecimal (con extensión opcional), datos, salto; el
 # último trozo es 0 y detrás pueden venir cabeceras finales hasta una línea vacía.
-fn _leer_trozos(s: Socket, d: codigos.Datos) -> Result<i32> {
+fn _leer_trozos(s: Socket, d: encoding.Bytes) -> Result<i32> {
     let mut hecho = false
     while not hecho {
         let l = _leer_linea(s)?
         let mut t = l + ""
-        let pc = texto.buscar(l, ";")
+        let pc = text.find(l, ";")
         if pc >= 0 {
-            t = texto.subtexto(l, 0, pc)
+            t = text.substr(l, 0, pc)
         }
-        t = texto.recortar(t)
+        t = text.trim(t)
         if len(t) == 0 or len(t) > 7 {
             return Err("web: tamaño de trozo inválido")
         }
@@ -1000,31 +1000,31 @@ fn _limpio(t: str) -> bool {
 
 # Un pedido, sin reintentos ni redirecciones. Un Err que empieza con "conexión:" es que no
 # se pudo ni conectar (se puede repetir sin miedo, aunque sea un POST).
-fn _un_pedido(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Result<Respuesta> {
-    let u = analizar(url)?
-    if u.esquema == "https" {
+fn _un_pedido(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
+    let u = parse(url)?
+    if u.scheme == "https" {
         return Err("web: https no está disponible (SCAR no trae TLS; native/scarhttp.c, con libcurl, sí lo hace): " + url)
     }
-    if u.esquema != "http" {
-        return Err("web: esquema no soportado '" + u.esquema + "' en " + url)
+    if u.scheme != "http" {
+        return Err("web: esquema no soportado '" + u.scheme + "' en " + url)
     }
     let h = host(u)
     if len(h) == 0 {
         return Err("web: la URL no tiene servidor: " + url)
     }
-    let mut pto = puerto(u)
+    let mut pto = port(u)
     if pto == -2 {
         return Err("web: puerto inválido en " + url)
     }
     if pto == -1 {
         pto = 80
     }
-    let mut destino = u.ruta + ""
+    let mut destino = u.path + ""
     if len(destino) == 0 {
         destino = "/"
     }
-    if len(u.consulta) > 0 {
-        destino = destino + "?" + u.consulta
+    if len(u.query) > 0 {
+        destino = destino + "?" + u.query
     }
     if destino.contains(" ") {
         return Err("web: la URL tiene un espacio (hay que escaparlo): " + url)
@@ -1033,28 +1033,28 @@ fn _un_pedido(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Resu
         return Err("web: método inválido")
     }
     let mut cabtxt = ""
-    for i in 0..o.cabeceras.v.len() {
-        let x = _par_en(o.cabeceras, i)
-        if not _limpio(x.nombre) or not _limpio(x.valor) or len(x.nombre) == 0 or x.nombre.contains(":") {
-            return Err("web: cabecera inválida: " + x.nombre)
+    for i in 0..o.headers.v.len() {
+        let x = _par_en(o.headers, i)
+        if not _limpio(x.name) or not _limpio(x.value) or len(x.name) == 0 or x.name.contains(":") {
+            return Err("web: cabecera inválida: " + x.name)
         }
-        cabtxt = cabtxt + x.nombre + ": " + x.valor + "\r\n"
+        cabtxt = cabtxt + x.name + ": " + x.value + "\r\n"
     }
-    if not _tiene(o.cabeceras, "User-Agent") {
+    if not _tiene(o.headers, "User-Agent") {
         cabtxt = cabtxt + "User-Agent: scar-web/1.0\r\n"
     }
-    if not _tiene(o.cabeceras, "Accept") {
+    if not _tiene(o.headers, "Accept") {
         cabtxt = cabtxt + "Accept: */*\r\n"
     }
     if cuerpo.v.len() > 0 or _con_cuerpo(metodo) {
-        cabtxt = cabtxt + "Content-Length: " + a_texto(cuerpo.v.len()) + "\r\n"
+        cabtxt = cabtxt + "Content-Length: " + to_str(cuerpo.v.len()) + "\r\n"
     }
-    let pedido = metodo + " " + destino + " HTTP/1.1\r\nHost: " + _despues_de_arroba(u.autoridad) + "\r\n" + cabtxt + "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    let pedido = metodo + " " + destino + " HTTP/1.1\r\nHost: " + _despues_de_arroba(u.authority) + "\r\n" + cabtxt + "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
     # sin conexión se reintenta (el servidor puede estar arrancando), con la espera de `o`
     let mut rs = tcp_connect(h, pto)
     let mut intento = 0
-    while rs.is_err() and intento < o.reintentos {
-        sleep(o.pausa * to_f64(1 << min(intento, 5)))
+    while rs.is_err() and intento < o.retries {
+        sleep(o.backoff * to_f64(1 << min(intento, 5)))
         rs = tcp_connect(h, pto)
         intento = intento + 1
     }
@@ -1064,7 +1064,7 @@ fn _un_pedido(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Resu
     let s = rs?
     s.write(pedido)?
     if cuerpo.v.len() > 0 {
-        let copia = codigos.copia(cuerpo)
+        let copia = encoding.copy(cuerpo)
         s.write_bytes(copia.v)?
     }
     let rc = _leer_cabecera_bytes(s)
@@ -1077,17 +1077,17 @@ fn _un_pedido(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Resu
     }
     let bytes_cab = rc?
     let cab_r = _leer_cabecera(bytes_cab, bytes_cab.v.len())?
-    let c = cab_r.codigo
-    let cuerpo_r = codigos.vacio()
+    let c = cab_r.status
+    let cuerpo_r = encoding.empty()
     let mut fallo = ""
     if not (metodo == "HEAD" or c < 200 or c == 204 or c == 304) {
-        if _bajar(_valor_de(cab_r.pares, "Transfer-Encoding")).contains("chunked") {
+        if _bajar(_valor_de(cab_r.pairs, "Transfer-Encoding")).contains("chunked") {
             let rt = _leer_trozos(s, cuerpo_r)
             if rt.is_err() {
                 fallo = rt.err()
             }
-        } else if _tiene(cab_r.pares, "Content-Length") {
-            let largo = _entero(texto.recortar(_valor_de(cab_r.pares, "Content-Length")))
+        } else if _tiene(cab_r.pairs, "Content-Length") {
+            let largo = _entero(text.trim(_valor_de(cab_r.pairs, "Content-Length")))
             if largo < 0 {
                 s.close()
                 return Err("web: Content-Length inválido")
@@ -1121,23 +1121,23 @@ fn _un_pedido(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Resu
         if fallo == "EOF" {
             return Err("web: respuesta incompleta (el servidor cerró antes de terminar el cuerpo)")
         }
-        if texto.empieza(fallo, "web:") {
+        if text.starts_with(fallo, "web:") {
             return Err(fallo)
         }
         return Err("web: error al leer: " + fallo)
     }
-    return Ok(Respuesta { codigo: cab_r.codigo, motivo: cab_r.motivo, cabeceras: cab_r.pares, cuerpo: cuerpo_r, url: url + "" })
+    return Ok(Response { status: cab_r.status, reason: cab_r.reason, headers: cab_r.pairs, body: cuerpo_r, url: url + "" })
 }
 
 fn _repetible(metodo: str) -> bool {
     return metodo == "GET" or metodo == "HEAD" or metodo == "PUT" or metodo == "DELETE" or metodo == "OPTIONS"
 }
 
-fn _con_reintentos(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Result<Respuesta> {
+fn _con_reintentos(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
     let mut k = 0
     let mut x = _un_pedido(metodo, url, o, cuerpo)?
-    while (x.codigo == 502 or x.codigo == 503 or x.codigo == 504) and _repetible(metodo) and k < o.reintentos {
-        sleep(o.pausa * to_f64(1 << min(k, 5)))
+    while (x.status == 502 or x.status == 503 or x.status == 504) and _repetible(metodo) and k < o.retries {
+        sleep(o.backoff * to_f64(1 << min(k, 5)))
         k = k + 1
         x = _un_pedido(metodo, url, o, cuerpo)?
     }
@@ -1146,52 +1146,52 @@ fn _con_reintentos(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) ->
 
 # Copia las opciones; con `sin_secretos` quita Authorization y Cookie (un cambio de servidor) y
 # con `sin_tipo` quita Content-Type y Content-Length (un pedido que pasa a ser GET).
-fn _copiar(o: Opciones, sin_secretos: bool, sin_tipo: bool) -> Opciones {
-    let r = opciones()
-    r.reintentos = o.reintentos
-    r.pausa = o.pausa
-    r.redirecciones = o.redirecciones
-    for i in 0..o.cabeceras.v.len() {
-        let x = _par_en(o.cabeceras, i)
-        let n = _bajar(x.nombre)
+fn _copiar(o: Options, sin_secretos: bool, sin_tipo: bool) -> Options {
+    let r = options()
+    r.retries = o.retries
+    r.backoff = o.backoff
+    r.max_redirects = o.max_redirects
+    for i in 0..o.headers.v.len() {
+        let x = _par_en(o.headers, i)
+        let n = _bajar(x.name)
         let secreto = sin_secretos and (n == "authorization" or n == "cookie")
         let tipo = sin_tipo and (n == "content-type" or n == "content-length")
         if not secreto and not tipo {
-            poner(r.cabeceras, x.nombre, x.valor)
+            set(r.headers, x.name, x.value)
         }
     }
     return r
 }
 
-fn _seguir(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Result<Respuesta> {
+fn _seguir(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
     let mut m = metodo + ""
     let mut u = url + ""
     let mut oo = _copiar(o, false, false)
-    let mut cu = codigos.copia(cuerpo)
+    let mut cu = encoding.copy(cuerpo)
     let mut vuelta = 0
     let mut r = _con_reintentos(m, u, oo, cu)?
     let mut seguir = true
     while seguir {
-        let c = r.codigo
+        let c = r.status
         let sitio = c == 301 or c == 302 or c == 303 or c == 307 or c == 308
-        let destino = _valor_de(r.cabeceras, "Location")
-        if not sitio or len(destino) == 0 or o.redirecciones <= 0 {
+        let destino = _valor_de(r.headers, "Location")
+        if not sitio or len(destino) == 0 or o.max_redirects <= 0 {
             seguir = false
         } else {
-            if vuelta >= o.redirecciones {
-                return Err("web: demasiadas redirecciones (" + a_texto(o.redirecciones) + ") desde " + url)
+            if vuelta >= o.max_redirects {
+                return Err("web: demasiadas redirecciones (" + to_str(o.max_redirects) + ") desde " + url)
             }
-            let nueva = unir(u, destino)
-            let a = analizar(u)?
-            let b = analizar(nueva)?
-            let cambia = host(a) != host(b) or puerto(a) != puerto(b) or a.esquema != b.esquema
+            let nueva = urljoin(u, destino)
+            let a = parse(u)?
+            let b = parse(nueva)?
+            let cambia = host(a) != host(b) or port(a) != port(b) or a.scheme != b.scheme
             if c == 307 or c == 308 {
                 let o2 = _copiar(oo, cambia, false)
                 oo = o2
             } else {
                 let o2 = _copiar(oo, cambia, true)
                 oo = o2
-                cu = codigos.vacio()
+                cu = encoding.empty()
                 if m != "HEAD" {
                     m = "GET"
                 }
@@ -1207,48 +1207,48 @@ fn _seguir(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Result<
 # Un pedido con el método, la URL, las opciones y un cuerpo (bytes; vacío si no hay).
 # Sigue redirecciones y reintenta según `o`. Err solo si no hubo respuesta: un 404 o un 500
 # llegan como Ok con su código.
-fn enviar(metodo: str, url: str, o: Opciones, cuerpo: codigos.Datos) -> Result<Respuesta> {
+fn request(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
     return _seguir(metodo, url, o, cuerpo)
 }
 
-fn obtener_con(url: str, o: Opciones) -> Result<Respuesta> {
-    return enviar("GET", url, o, codigos.vacio())
+fn get_with(url: str, o: Options) -> Result<Response> {
+    return request("GET", url, o, encoding.empty())
 }
 
-fn obtener(url: str) -> Result<Respuesta> {
-    return enviar("GET", url, opciones(), codigos.vacio())
+fn get(url: str) -> Result<Response> {
+    return request("GET", url, options(), encoding.empty())
 }
 
 # POST de un texto con el Content-Type dado.
-fn enviar_texto(url: str, tipo: str, cuerpo: str, o: Opciones) -> Result<Respuesta> {
+fn post_text(url: str, tipo: str, cuerpo: str, o: Options) -> Result<Response> {
     let o2 = _copiar(o, false, false)
-    if not _tiene(o2.cabeceras, "Content-Type") {
-        cabecera(o2, "Content-Type", tipo)
+    if not _tiene(o2.headers, "Content-Type") {
+        header(o2, "Content-Type", tipo)
     }
-    return enviar("POST", url, o2, codigos.de_texto(cuerpo))
+    return request("POST", url, o2, encoding.encode(cuerpo))
 }
 
 # POST de un documento de lib/json (Content-Type: application/json).
-fn enviar_json(url: str, doc: json.Doc, o: Opciones) -> Result<Respuesta> {
-    return enviar_texto(url, "application/json", json.escribir(doc), o)
+fn post_json(url: str, doc: json.Doc, o: Options) -> Result<Response> {
+    return post_text(url, "application/json", json.write(doc), o)
 }
 
 # POST de un formulario (application/x-www-form-urlencoded).
-fn enviar_formulario(url: str, p: Pares, o: Opciones) -> Result<Respuesta> {
-    return enviar_texto(url, "application/x-www-form-urlencoded", consulta_armar(p), o)
+fn post_form(url: str, p: Params, o: Options) -> Result<Response> {
+    return post_text(url, "application/x-www-form-urlencoded", query_build(p), o)
 }
 
 # El cuerpo como texto (Err si no es UTF-8).
-fn cuerpo_texto(r: Respuesta) -> Result<str> {
-    return codigos.a_cadena(r.cuerpo)
+fn body_text(r: Response) -> Result<str> {
+    return encoding.decode(r.body)
 }
 
 # El cuerpo leído como JSON.
-fn json_de(r: Respuesta) -> Result<json.Doc> {
-    return json.analizar_texto(cuerpo_texto(r)?)
+fn json_of(r: Response) -> Result<json.Doc> {
+    return json.parse(body_text(r)?)
 }
 
 # ¿Salió bien (código 200 a 299)?
-fn exito(r: Respuesta) -> bool {
-    return r.codigo >= 200 and r.codigo < 300
+fn is_success(r: Response) -> bool {
+    return r.status >= 200 and r.status < 300
 }

@@ -1,18 +1,18 @@
 # lib/json.scar: JSON completo (use "json"): leer a un árbol, buscar por ruta, armar y escribir.
 #
-#   let d = json.analizar_texto("{\"sismos\": [{\"lugar\": \"Calama\", \"mag\": 2.9}]}")?
-#   json.texto(d, "sismos.0.lugar")      # Calama
-#   json.numero(d, "sismos.0.mag")       # 2.9
-#   json.largo(d, "sismos")              # 1
+#   let d = json.parse("{\"sismos\": [{\"lugar\": \"Calama\", \"mag\": 2.9}]}")?
+#   json.get_str(d, "sismos.0.lugar")      # Calama
+#   json.get_number(d, "sismos.0.mag")       # 2.9
+#   json.length(d, "sismos")              # 1
 #
-#   let o = json.nuevo_objeto()
-#   json.poner_texto(o, 0, "lugar", "Calama")
-#   let lista = json.poner_arreglo(o, 0, "mags")
-#   json.agregar_numero(o, lista, 2.9)
-#   json.escribir(o)                     # {"lugar":"Calama","mags":[2.9]}
+#   let o = json.new_object()
+#   json.set_str(o, 0, "lugar", "Calama")
+#   let lista = json.set_array(o, 0, "mags")
+#   json.push_number(o, lista, 2.9)
+#   json.write(o)                     # {"lugar":"Calama","mags":[2.9]}
 #
 # Las rutas separan con "." y un número elige un elemento de un arreglo; para
-# una clave que lleva un punto, json.hijo(d, nodo, clave). json_leer da una
+# una clave que lleva un punto, json.child(d, nodo, clave). json_leer da una
 # lista plana de hojas con su ruta, armada desde el árbol.
 # Probada contra el módulo json de Python.
 
@@ -30,8 +30,8 @@
 struct Json {
     b: Vec<i32>
     pos: i32
-    rutas: Vec<str>
-    valores: Vec<str>
+    paths: Vec<str>
+    values: Vec<str>
     error: str
 }
 
@@ -45,21 +45,21 @@ fn json_byte(j: Json, i: i32) -> i32 {
     return x
 }
 
-fn json_actual(j: Json) -> i32 {
+fn json_current(j: Json) -> i32 {
     return json_byte(j, j.pos)
 }
 
-fn json_espacios(j: Json) {
-    let mut c = json_actual(j)
+fn json_skip_ws(j: Json) {
+    let mut c = json_current(j)
     while c == 32 or c == 9 or c == 10 or c == 13 {
         j.pos = j.pos + 1
-        c = json_actual(j)
+        c = json_current(j)
     }
 }
 
-fn json_falla(j: Json, que: str) -> bool {
+fn json_fail(j: Json, que: str) -> bool {
     if j.error.len() == 0 {
-        j.error = "JSON: " + que + " en el byte " + a_texto(j.pos)
+        j.error = "JSON: " + que + " en el byte " + to_str(j.pos)
     }
     return false
 }
@@ -92,13 +92,13 @@ fn json_u16(j: Json) -> i32 {
 }
 
 # Un str JSON (j.pos en la comilla de apertura). En `j.error` si está mal.
-fn json_cadena(j: Json) -> str {
+fn json_string(j: Json) -> str {
     let mut t = ""
     j.pos = j.pos + 1
     while true {
-        let c = json_actual(j)
+        let c = json_current(j)
         if c < 0 {
-            json_falla(j, "str sin cerrar")
+            json_fail(j, "str sin cerrar")
             return t
         }
         if c == 34 {
@@ -106,7 +106,7 @@ fn json_cadena(j: Json) -> str {
             return t
         }
         if c < 32 {
-            json_falla(j, "carácter de control sin escapar en un str")
+            json_fail(j, "carácter de control sin escapar en un str")
             return t
         }
         if c == 92 {
@@ -132,7 +132,7 @@ fn json_cadena(j: Json) -> str {
                                 } else {
                                     if e == 117 {
                                         let mut u = json_u16(j)
-                                        if u >= 55296 and u <= 56319 and json_actual(j) == 92 and json_byte(j, j.pos + 1) == 117 {
+                                        if u >= 55296 and u <= 56319 and json_current(j) == 92 and json_byte(j, j.pos + 1) == 117 {
                                             # par sustituto UTF-16
                                             j.pos = j.pos + 2
                                             let baja = json_u16(j)
@@ -143,12 +143,12 @@ fn json_cadena(j: Json) -> str {
                                             }
                                         }
                                         if u <= 0 or (u >= 55296 and u <= 57343) {
-                                            json_falla(j, "escape \\u inválido")
+                                            json_fail(j, "escape \\u inválido")
                                             return t
                                         }
                                         t = t + chr(u)
                                     } else {
-                                        json_falla(j, "escape inválido")
+                                        json_fail(j, "escape inválido")
                                         return t
                                     }
                                 }
@@ -176,19 +176,19 @@ fn json_cadena(j: Json) -> str {
                 }
             }
             if c >= 128 and extra == 0 {
-                json_falla(j, "UTF-8 inválido")
+                json_fail(j, "UTF-8 inválido")
                 return t
             }
             for k in 1..extra + 1 {
                 let s = json_byte(j, j.pos + k)
                 if s < 128 or s >= 192 {
-                    json_falla(j, "UTF-8 inválido")
+                    json_fail(j, "UTF-8 inválido")
                     return t
                 }
                 cp = (cp << 6) | (s & 63)
             }
             if cp < 1 or cp > 1114111 or (cp >= 55296 and cp <= 57343) {
-                json_falla(j, "UTF-8 inválido")
+                json_fail(j, "UTF-8 inválido")
                 return t
             }
             t = t + chr(cp)
@@ -198,19 +198,19 @@ fn json_cadena(j: Json) -> str {
     return t
 }
 
-fn json_hoja(j: Json, ruta: str, valor: str) {
-    j.rutas.push(ruta)
-    j.valores.push(valor)
+fn json_leaf(j: Json, ruta: str, valor: str) {
+    j.paths.push(ruta)
+    j.values.push(valor)
 }
 
-fn json_hijo(ruta: str, nombre: str) -> str {
+fn json_child(ruta: str, nombre: str) -> str {
     if ruta.len() == 0 {
         return nombre
     }
     return ruta + "." + nombre
 }
 
-fn json_es_numero(t: str) -> bool {
+fn json_is_number(t: str) -> bool {
     let n = t.len()
     let mut i = 0
     if i < n and t[i] == "-" {
@@ -256,44 +256,44 @@ fn json_es_numero(t: str) -> bool {
 }
 
 # Lee el JSON de `bytes` (cada uno 0..255) como una lista plana de hojas, con
-# su ruta. Err con la posición si está mal. (Desde el árbol de analizar().)
-fn json_leer(bytes: Vec<i32>) -> Result<Json> {
-    let d = analizar(bytes)?
+# su ruta. Err con la posición si está mal. (Desde el árbol de parse_bytes().)
+fn json_read(bytes: Vec<i32>) -> Result<Json> {
+    let d = parse_bytes(bytes)?
     let rutas: Vec<str> = vec_new()
     let valores: Vec<str> = vec_new()
     let vacio: Vec<i32> = vec_new()
-    let j = Json { b: vacio, pos: 0, rutas: rutas, valores: valores, error: "" }
-    json_hojas(d, 0, "", j)
+    let j = Json { b: vacio, pos: 0, paths: rutas, values: valores, error: "" }
+    json_leaves(d, 0, "", j)
     return Ok(j)
 }
 
-fn json_hojas(d: Doc, nodo: i32, ruta: str, j: Json) {
-    let t = doc_tipo(d, nodo)
+fn json_leaves(d: Doc, nodo: i32, ruta: str, j: Json) {
+    let t = doc_kind(d, nodo)
     if t == 4 or t == 5 {
-        let mut h = doc_campo(d, 0, nodo)
+        let mut h = doc_field(d, 0, nodo)
         let mut k = 0
         while h >= 0 {
-            let mut nombre = a_texto(k)
+            let mut nombre = to_str(k)
             if t == 5 {
-                nombre = doc_nombre(d, h)
+                nombre = doc_name(d, h)
             }
-            json_hojas(d, h, json_hijo(ruta, nombre), j)
-            h = doc_campo(d, 2, h)
+            json_leaves(d, h, json_child(ruta, nombre), j)
+            h = doc_field(d, 2, h)
             k = k + 1
         }
     } else {
-        json_hoja(j, ruta, doc_valor(d, nodo))
+        json_leaf(j, ruta, doc_value(d, nodo))
     }
 }
 
-fn json_cantidad(j: Json) -> i32 {
-    return j.rutas.len()
+fn json_count(j: Json) -> i32 {
+    return j.paths.len()
 }
 
 # Ruta y valor de la hoja k ("" fuera de rango).
-fn json_ruta(j: Json, k: i32) -> str {
+fn json_path(j: Json, k: i32) -> str {
     let mut s = ""
-    let mut o = j.rutas.get(k)
+    let mut o = j.paths.get(k)
     while let Some(e) = o {
         s = e + ""
         o = None
@@ -301,9 +301,9 @@ fn json_ruta(j: Json, k: i32) -> str {
     return s
 }
 
-fn json_texto(j: Json, k: i32) -> str {
+fn json_text(j: Json, k: i32) -> str {
     let mut s = ""
-    let mut o = j.valores.get(k)
+    let mut o = j.values.get(k)
     while let Some(e) = o {
         s = e + ""
         o = None
@@ -312,18 +312,18 @@ fn json_texto(j: Json, k: i32) -> str {
 }
 
 # El valor de la primera hoja con esa ruta exacta ("" si no está).
-fn json_buscar(j: Json, ruta: str) -> str {
-    for k in 0..j.rutas.len() {
-        if json_ruta(j, k) == ruta {
-            return json_texto(j, k)
+fn json_find(j: Json, ruta: str) -> str {
+    for k in 0..j.paths.len() {
+        if json_path(j, k) == ruta {
+            return json_text(j, k)
         }
     }
     return ""
 }
 
 # Un número JSON como f64 (0.0 si no es un número).
-fn json_numero(t: str) -> f64 {
-    if json_es_numero(t) == false {
+fn json_number(t: str) -> f64 {
+    if json_is_number(t) == false {
         return 0.0
     }
     let n = t.len()
@@ -383,13 +383,13 @@ fn json_numero(t: str) -> f64 {
 # el número tal como vino (así 1.50 o 1E5 se escriben igual que se leyeron).
 
 struct Doc {
-    tipo: Vec<i32>
-    nombre: Vec<str>
-    valor: Vec<str>
-    primero: Vec<i32>
-    ultimo: Vec<i32>
-    siguiente: Vec<i32>
-    cuenta: Vec<i32>
+    kinds: Vec<i32>
+    names: Vec<str>
+    values: Vec<str>
+    first: Vec<i32>
+    last: Vec<i32>
+    next: Vec<i32>
+    count: Vec<i32>
 }
 
 fn doc_i32(v: Vec<i32>, i: i32) -> i32 {
@@ -406,25 +406,25 @@ fn doc_str(v: Vec<str>, i: i32) -> str {
     return s
 }
 
-fn doc_campo(d: Doc, campo: i32, i: i32) -> i32 {
+fn doc_field(d: Doc, campo: i32, i: i32) -> i32 {
     if campo == 0 {
-        return d.primero.get(i).unwrap_or(0 - 1)
+        return d.first.get(i).unwrap_or(0 - 1)
     }
     if campo == 1 {
-        return d.ultimo.get(i).unwrap_or(0 - 1)
+        return d.last.get(i).unwrap_or(0 - 1)
     }
     if campo == 2 {
-        return d.siguiente.get(i).unwrap_or(0 - 1)
+        return d.next.get(i).unwrap_or(0 - 1)
     }
     if campo == 3 {
-        return d.cuenta.get(i).unwrap_or(0 - 1)
+        return d.count.get(i).unwrap_or(0 - 1)
     }
-    return d.tipo.get(i).unwrap_or(0 - 1)
+    return d.kinds.get(i).unwrap_or(0 - 1)
 }
 
-fn doc_nombre(d: Doc, i: i32) -> str {
+fn doc_name(d: Doc, i: i32) -> str {
     let mut s = ""
-    let mut o = d.nombre.get(i)
+    let mut o = d.names.get(i)
     while let Some(e) = o {
         s = e + ""
         o = None
@@ -432,9 +432,9 @@ fn doc_nombre(d: Doc, i: i32) -> str {
     return s
 }
 
-fn doc_valor(d: Doc, i: i32) -> str {
+fn doc_value(d: Doc, i: i32) -> str {
     let mut s = ""
-    let mut o = d.valor.get(i)
+    let mut o = d.values.get(i)
     while let Some(e) = o {
         s = e + ""
         o = None
@@ -442,11 +442,11 @@ fn doc_valor(d: Doc, i: i32) -> str {
     return s
 }
 
-fn doc_tipo(d: Doc, nodo: i32) -> i32 {
-    return d.tipo.get(nodo).unwrap_or(0 - 1)
+fn doc_kind(d: Doc, nodo: i32) -> i32 {
+    return d.kinds.get(nodo).unwrap_or(0 - 1)
 }
 
-fn doc_vacio() -> Doc {
+fn doc_empty() -> Doc {
     let t: Vec<i32> = vec_new()
     let n: Vec<str> = vec_new()
     let v: Vec<str> = vec_new()
@@ -454,128 +454,128 @@ fn doc_vacio() -> Doc {
     let u: Vec<i32> = vec_new()
     let s: Vec<i32> = vec_new()
     let c: Vec<i32> = vec_new()
-    return Doc { tipo: t, nombre: n, valor: v, primero: p, ultimo: u, siguiente: s, cuenta: c }
+    return Doc { kinds: t, names: n, values: v, first: p, last: u, next: s, count: c }
 }
 
 # Un nodo nuevo, suelto (todavía no cuelga de nadie). Devuelve su número.
-fn doc_nodo(d: Doc, tipo: i32, nombre: str, valor: str) -> i32 {
-    let k = d.tipo.len()
-    d.tipo.push(tipo)
-    d.nombre.push(nombre)
-    d.valor.push(valor)
-    d.primero.push(0 - 1)
-    d.ultimo.push(0 - 1)
-    d.siguiente.push(0 - 1)
-    d.cuenta.push(0)
+fn doc_node(d: Doc, tipo: i32, nombre: str, valor: str) -> i32 {
+    let k = d.kinds.len()
+    d.kinds.push(tipo)
+    d.names.push(nombre)
+    d.values.push(valor)
+    d.first.push(0 - 1)
+    d.last.push(0 - 1)
+    d.next.push(0 - 1)
+    d.count.push(0)
     return k
 }
 
 # `hijo` pasa a ser el último hijo de `padre`.
-fn doc_enganchar(d: Doc, padre: i32, hijo: i32) {
-    if doc_campo(d, 3, padre) == 0 {
-        d.primero.set(padre, hijo)
+fn doc_attach(d: Doc, padre: i32, hijo: i32) {
+    if doc_field(d, 3, padre) == 0 {
+        d.first.set(padre, hijo)
     } else {
-        d.siguiente.set(doc_campo(d, 1, padre), hijo)
+        d.next.set(doc_field(d, 1, padre), hijo)
     }
-    d.ultimo.set(padre, hijo)
-    d.cuenta.set(padre, doc_campo(d, 3, padre) + 1)
+    d.last.set(padre, hijo)
+    d.count.set(padre, doc_field(d, 3, padre) + 1)
 }
 
 # ---------- leer ----------
 
 # Un valor cualquiera en j.pos, colgado de `padre` (-1: es la raíz) con ese nombre.
-fn arbol_valor(j: Json, d: Doc, padre: i32, nombre: str, profundidad: i32) -> bool {
+fn tree_value(j: Json, d: Doc, padre: i32, nombre: str, profundidad: i32) -> bool {
     if profundidad > 64 {
-        return json_falla(j, "demasiado anidado")
+        return json_fail(j, "demasiado anidado")
     }
-    json_espacios(j)
-    let c = json_actual(j)
+    json_skip_ws(j)
+    let c = json_current(j)
     if c == 123 {
-        let nodo = doc_nodo(d, 5, nombre, "")
+        let nodo = doc_node(d, 5, nombre, "")
         if padre >= 0 {
-            doc_enganchar(d, padre, nodo)
+            doc_attach(d, padre, nodo)
         }
         j.pos = j.pos + 1
-        json_espacios(j)
-        if json_actual(j) == 125 {
+        json_skip_ws(j)
+        if json_current(j) == 125 {
             j.pos = j.pos + 1
             return true
         }
         while true {
-            json_espacios(j)
-            if json_actual(j) != 34 {
-                return json_falla(j, "se esperaba el nombre de un campo")
+            json_skip_ws(j)
+            if json_current(j) != 34 {
+                return json_fail(j, "se esperaba el nombre de un campo")
             }
-            let clave = json_cadena(j)
+            let clave = json_string(j)
             if j.error.len() > 0 {
                 return false
             }
-            json_espacios(j)
-            if json_actual(j) != 58 {
-                return json_falla(j, "se esperaba ':'")
+            json_skip_ws(j)
+            if json_current(j) != 58 {
+                return json_fail(j, "se esperaba ':'")
             }
             j.pos = j.pos + 1
-            if arbol_valor(j, d, nodo, clave, profundidad + 1) == false {
+            if tree_value(j, d, nodo, clave, profundidad + 1) == false {
                 return false
             }
-            json_espacios(j)
-            let sep = json_actual(j)
+            json_skip_ws(j)
+            let sep = json_current(j)
             j.pos = j.pos + 1
             if sep == 125 {
                 return true
             }
             if sep != 44 {
-                return json_falla(j, "se esperaba ',' o '}'")
+                return json_fail(j, "se esperaba ',' o '}'")
             }
         }
     }
     if c == 91 {
-        let nodo = doc_nodo(d, 4, nombre, "")
+        let nodo = doc_node(d, 4, nombre, "")
         if padre >= 0 {
-            doc_enganchar(d, padre, nodo)
+            doc_attach(d, padre, nodo)
         }
         j.pos = j.pos + 1
-        json_espacios(j)
-        if json_actual(j) == 93 {
+        json_skip_ws(j)
+        if json_current(j) == 93 {
             j.pos = j.pos + 1
             return true
         }
         while true {
-            if arbol_valor(j, d, nodo, "", profundidad + 1) == false {
+            if tree_value(j, d, nodo, "", profundidad + 1) == false {
                 return false
             }
-            json_espacios(j)
-            let sep = json_actual(j)
+            json_skip_ws(j)
+            let sep = json_current(j)
             j.pos = j.pos + 1
             if sep == 93 {
                 return true
             }
             if sep != 44 {
-                return json_falla(j, "se esperaba ',' o ']'")
+                return json_fail(j, "se esperaba ',' o ']'")
             }
         }
     }
     if c == 34 {
-        let s = json_cadena(j)
+        let s = json_string(j)
         if j.error.len() > 0 {
             return false
         }
-        let nodo = doc_nodo(d, 3, nombre, s)
+        let nodo = doc_node(d, 3, nombre, s)
         if padre >= 0 {
-            doc_enganchar(d, padre, nodo)
+            doc_attach(d, padre, nodo)
         }
         return true
     }
     # número, true, false o null: el texto tal cual hasta el próximo separador
     let mut t = ""
-    let mut x = json_actual(j)
+    let mut x = json_current(j)
     while x == 45 or x == 43 or x == 46 or (x >= 48 and x <= 57) or (x >= 97 and x <= 122) or x == 69 {
         t = t + chr(x)
         j.pos = j.pos + 1
-        x = json_actual(j)
+        x = json_current(j)
     }
     if t.len() == 0 {
-        return json_falla(j, "valor inesperado")
+        return json_fail(j, "valor inesperado")
     }
     let mut tipo = 2
     if t == "true" or t == "false" {
@@ -584,37 +584,37 @@ fn arbol_valor(j: Json, d: Doc, padre: i32, nombre: str, profundidad: i32) -> bo
         if t == "null" {
             tipo = 0
         } else {
-            if json_es_numero(t) == false {
-                return json_falla(j, "valor inválido '" + t + "'")
+            if json_is_number(t) == false {
+                return json_fail(j, "valor inválido '" + t + "'")
             }
         }
     }
-    let nodo = doc_nodo(d, tipo, nombre, t)
+    let nodo = doc_node(d, tipo, nombre, t)
     if padre >= 0 {
-        doc_enganchar(d, padre, nodo)
+        doc_attach(d, padre, nodo)
     }
     return true
 }
 
 # Lee el JSON de `bytes` (cada uno 0..255) a un árbol. Err con la posición si está mal.
-fn analizar(bytes: Vec<i32>) -> Result<Doc> {
+fn parse_bytes(bytes: Vec<i32>) -> Result<Doc> {
     let rutas: Vec<str> = vec_new()
     let valores: Vec<str> = vec_new()
-    let j = Json { b: bytes, pos: 0, rutas: rutas, valores: valores, error: "" }
-    let d = doc_vacio()
-    if arbol_valor(j, d, 0 - 1, "", 0) == false {
+    let j = Json { b: bytes, pos: 0, paths: rutas, values: valores, error: "" }
+    let d = doc_empty()
+    if tree_value(j, d, 0 - 1, "", 0) == false {
         return Err(j.error)
     }
-    json_espacios(j)
+    json_skip_ws(j)
     if j.pos < j.b.len() {
-        return Err("JSON: sobra texto en el byte " + a_texto(j.pos))
+        return Err("JSON: sobra texto en el byte " + to_str(j.pos))
     }
     return Ok(d)
 }
 
 # Los bytes UTF-8 de un str. (s[i] recorre el texto desde el principio: para
 # un documento grande conviene leer los bytes de un archivo o de la red.)
-fn bytes_de(s: str) -> Vec<i32> {
+fn to_bytes(s: str) -> Vec<i32> {
     let v: Vec<i32> = vec_new()
     for i in 0..s.len() {
         let c = ord(s[i])
@@ -641,21 +641,21 @@ fn bytes_de(s: str) -> Vec<i32> {
     return v
 }
 
-fn analizar_texto(s: str) -> Result<Doc> {
-    return analizar(bytes_de(s))
+fn parse(s: str) -> Result<Doc> {
+    return parse_bytes(to_bytes(s))
 }
 
 # ---------- buscar por ruta ----------
 
 # El elemento número `i` de un arreglo, o el hijo número `i` de un objeto (-1 si no hay).
-fn elemento(d: Doc, nodo: i32, i: i32) -> i32 {
-    if i < 0 or i >= doc_campo(d, 3, nodo) {
+fn element(d: Doc, nodo: i32, i: i32) -> i32 {
+    if i < 0 or i >= doc_field(d, 3, nodo) {
         return 0 - 1
     }
-    let mut h = doc_campo(d, 0, nodo)
+    let mut h = doc_field(d, 0, nodo)
     let mut k = 0
     while k < i and h >= 0 {
-        h = doc_campo(d, 2, h)
+        h = doc_field(d, 2, h)
         k = k + 1
     }
     return h
@@ -663,17 +663,17 @@ fn elemento(d: Doc, nodo: i32, i: i32) -> i32 {
 
 # El hijo de un objeto con esa clave (-1 si no hay). Si la clave se repite, el último,
 # como el diccionario de Python.
-fn hijo(d: Doc, nodo: i32, clave: str) -> i32 {
-    if doc_tipo(d, nodo) != 5 {
+fn child(d: Doc, nodo: i32, clave: str) -> i32 {
+    if doc_kind(d, nodo) != 5 {
         return 0 - 1
     }
     let mut r = 0 - 1
-    let mut h = doc_campo(d, 0, nodo)
+    let mut h = doc_field(d, 0, nodo)
     while h >= 0 {
-        if doc_nombre(d, h) == clave {
+        if doc_name(d, h) == clave {
             r = h
         }
-        h = doc_campo(d, 2, h)
+        h = doc_field(d, 2, h)
     }
     return r
 }
@@ -700,20 +700,20 @@ fn _posicion(s: str) -> i32 {
 
 # Un paso de la ruta desde `nodo`: la clave de un objeto o la posición en un arreglo.
 fn _paso(d: Doc, nodo: i32, segmento: str) -> i32 {
-    let t = doc_tipo(d, nodo)
+    let t = doc_kind(d, nodo)
     if t == 5 {
-        return hijo(d, nodo, segmento)
+        return child(d, nodo, segmento)
     }
     if t == 4 {
-        return elemento(d, nodo, _posicion(segmento))
+        return element(d, nodo, _posicion(segmento))
     }
     return 0 - 1
 }
 
 # El nodo de una ruta como "sismos.0.lugar" (-1 si no existe). "" es la raíz.
-fn nodo(d: Doc, ruta: str) -> i32 {
+fn node(d: Doc, ruta: str) -> i32 {
     let mut actual = 0
-    if doc_tipo(d, 0) < 0 {
+    if doc_kind(d, 0) < 0 {
         return 0 - 1
     }
     let n = ruta.len()
@@ -736,13 +736,13 @@ fn nodo(d: Doc, ruta: str) -> i32 {
     return _paso(d, actual, seg)
 }
 
-fn existe(d: Doc, ruta: str) -> bool {
-    return nodo(d, ruta) >= 0
+fn has(d: Doc, ruta: str) -> bool {
+    return node(d, ruta) >= 0
 }
 
 # "nulo", "booleano", "numero", "texto", "arreglo" u "objeto" ("" si la ruta no existe).
-fn tipo(d: Doc, ruta: str) -> str {
-    let t = doc_tipo(d, nodo(d, ruta))
+fn kind(d: Doc, ruta: str) -> str {
+    let t = doc_kind(d, node(d, ruta))
     if t == 0 {
         return "nulo"
     }
@@ -766,47 +766,47 @@ fn tipo(d: Doc, ruta: str) -> str {
 
 # El valor de un texto, de un número (tal como vino) o de un booleano; "" si no existe,
 # es nulo o es un arreglo o un objeto.
-fn texto(d: Doc, ruta: str) -> str {
-    let k = nodo(d, ruta)
-    let t = doc_tipo(d, k)
+fn get_str(d: Doc, ruta: str) -> str {
+    let k = node(d, ruta)
+    let t = doc_kind(d, k)
     if t == 1 or t == 2 or t == 3 {
-        return doc_valor(d, k)
+        return doc_value(d, k)
     }
     return ""
 }
 
-fn texto_o(d: Doc, ruta: str, defecto: str) -> str {
-    let t = doc_tipo(d, nodo(d, ruta))
+fn get_str_or(d: Doc, ruta: str, defecto: str) -> str {
+    let t = doc_kind(d, node(d, ruta))
     if t == 1 or t == 2 or t == 3 {
-        return texto(d, ruta)
+        return get_str(d, ruta)
     }
     return defecto
 }
 
 # Un número como f64 (0.0 si no existe o no es un número).
-fn numero(d: Doc, ruta: str) -> f64 {
-    let k = nodo(d, ruta)
-    if doc_tipo(d, k) != 2 {
+fn get_number(d: Doc, ruta: str) -> f64 {
+    let k = node(d, ruta)
+    if doc_kind(d, k) != 2 {
         return 0.0
     }
-    return json_numero(doc_valor(d, k))
+    return json_number(doc_value(d, k))
 }
 
-fn numero_o(d: Doc, ruta: str, defecto: f64) -> f64 {
-    if doc_tipo(d, nodo(d, ruta)) != 2 {
+fn get_number_or(d: Doc, ruta: str, defecto: f64) -> f64 {
+    if doc_kind(d, node(d, ruta)) != 2 {
         return defecto
     }
-    return numero(d, ruta)
+    return get_number(d, ruta)
 }
 
 # Un número entero como i64 (0 si no existe o no es un número). Con fracción o
 # exponente, se trunca hacia cero; más allá de ±9.2e18 queda en el extremo.
-fn entero(d: Doc, ruta: str) -> i64 {
-    let k = nodo(d, ruta)
-    if doc_tipo(d, k) != 2 {
+fn get_int(d: Doc, ruta: str) -> i64 {
+    let k = node(d, ruta)
+    if doc_kind(d, k) != 2 {
         return 0
     }
-    let t = doc_valor(d, k)
+    let t = doc_value(d, k)
     let n = t.len()
     let mut solo_cifras = true
     for i in 0..n {
@@ -830,7 +830,7 @@ fn entero(d: Doc, ruta: str) -> i64 {
         }
         return v
     }
-    let x = json_numero(t)
+    let x = json_number(t)
     if x >= 9.2e18 {
         return 9223372036854775807
     }
@@ -841,78 +841,78 @@ fn entero(d: Doc, ruta: str) -> i64 {
 }
 
 # true solo si es el booleano true.
-fn booleano(d: Doc, ruta: str) -> bool {
-    let k = nodo(d, ruta)
-    return doc_tipo(d, k) == 1 and doc_valor(d, k) == "true"
+fn get_bool(d: Doc, ruta: str) -> bool {
+    let k = node(d, ruta)
+    return doc_kind(d, k) == 1 and doc_value(d, k) == "true"
 }
 
 # Cuántos elementos tiene un arreglo o cuántas claves un objeto (0 en lo demás).
-fn largo(d: Doc, ruta: str) -> i32 {
-    let k = nodo(d, ruta)
-    let t = doc_tipo(d, k)
+fn length(d: Doc, ruta: str) -> i32 {
+    let k = node(d, ruta)
+    let t = doc_kind(d, k)
     if t == 4 or t == 5 {
-        return doc_campo(d, 3, k)
+        return doc_field(d, 3, k)
     }
     return 0
 }
 
 # La clave número `i` de un objeto ("" si no hay).
-fn clave(d: Doc, ruta: str, i: i32) -> str {
-    let k = nodo(d, ruta)
-    if doc_tipo(d, k) != 5 {
+fn key(d: Doc, ruta: str, i: i32) -> str {
+    let k = node(d, ruta)
+    if doc_kind(d, k) != 5 {
         return ""
     }
-    return doc_nombre(d, elemento(d, k, i))
+    return doc_name(d, element(d, k, i))
 }
 
 # ---------- armar ----------
 
-fn nuevo_objeto() -> Doc {
-    let d = doc_vacio()
-    doc_nodo(d, 5, "", "")
+fn new_object() -> Doc {
+    let d = doc_empty()
+    doc_node(d, 5, "", "")
     return d
 }
 
-fn nuevo_arreglo() -> Doc {
-    let d = doc_vacio()
-    doc_nodo(d, 4, "", "")
+fn new_array() -> Doc {
+    let d = doc_empty()
+    doc_node(d, 4, "", "")
     return d
 }
 
 # Cuelga `nuevo` de `padre` en el lugar de la clave `clave` (si el objeto ya la tiene,
 # la reemplaza en el mismo lugar, como un diccionario) o al final (arreglo o clave nueva).
 fn _colgar(d: Doc, padre: i32, clave: str, nuevo: i32) {
-    if doc_tipo(d, padre) == 5 {
+    if doc_kind(d, padre) == 5 {
         let mut anterior = 0 - 1
-        let mut h = doc_campo(d, 0, padre)
+        let mut h = doc_field(d, 0, padre)
         let mut viejo = 0 - 1
         let mut antes_del_viejo = 0 - 1
         while h >= 0 {
-            if doc_nombre(d, h) == clave {
+            if doc_name(d, h) == clave {
                 viejo = h
                 antes_del_viejo = anterior
             }
             anterior = h
-            h = doc_campo(d, 2, h)
+            h = doc_field(d, 2, h)
         }
         if viejo >= 0 {
-            d.siguiente.set(nuevo, doc_campo(d, 2, viejo))
+            d.next.set(nuevo, doc_field(d, 2, viejo))
             if antes_del_viejo >= 0 {
-                d.siguiente.set(antes_del_viejo, nuevo)
+                d.next.set(antes_del_viejo, nuevo)
             } else {
-                d.primero.set(padre, nuevo)
+                d.first.set(padre, nuevo)
             }
-            if doc_campo(d, 1, padre) == viejo {
-                d.ultimo.set(padre, nuevo)
+            if doc_field(d, 1, padre) == viejo {
+                d.last.set(padre, nuevo)
             }
             return
         }
     }
-    doc_enganchar(d, padre, nuevo)
+    doc_attach(d, padre, nuevo)
 }
 
 fn _poner(d: Doc, padre: i32, clave: str, tipo: i32, valor: str) -> i32 {
-    let t = doc_tipo(d, padre)
+    let t = doc_kind(d, padre)
     if t != 4 and t != 5 {
         return 0 - 1
     }
@@ -920,14 +920,14 @@ fn _poner(d: Doc, padre: i32, clave: str, tipo: i32, valor: str) -> i32 {
     if t == 5 {
         nombre = clave
     }
-    let k = doc_nodo(d, tipo, nombre, valor)
+    let k = doc_node(d, tipo, nombre, valor)
     _colgar(d, padre, nombre, k)
     return k
 }
 
 # poner_*: en un objeto, con su clave. Devuelven el número del nodo nuevo (-1 si
 # `padre` no es un objeto ni un arreglo).
-fn poner_texto(d: Doc, padre: i32, clave: str, valor: str) -> i32 {
+fn set_str(d: Doc, padre: i32, clave: str, valor: str) -> i32 {
     return _poner(d, padre, clave, 3, valor)
 }
 
@@ -936,10 +936,10 @@ fn _texto_numero(x: f64) -> str {
     if x != x or x > 1.0e308 * 10.0 or x < 0.0 - 1.0e308 * 10.0 {
         return ""
     }
-    return a_texto(x)
+    return to_str(x)
 }
 
-fn poner_numero(d: Doc, padre: i32, clave: str, valor: f64) -> i32 {
+fn set_number(d: Doc, padre: i32, clave: str, valor: f64) -> i32 {
     let s = _texto_numero(valor)
     if s.len() == 0 {
         return _poner(d, padre, clave, 0, "null")
@@ -947,76 +947,76 @@ fn poner_numero(d: Doc, padre: i32, clave: str, valor: f64) -> i32 {
     return _poner(d, padre, clave, 2, s)
 }
 
-fn poner_entero(d: Doc, padre: i32, clave: str, valor: i64) -> i32 {
-    return _poner(d, padre, clave, 2, a_texto(valor))
+fn set_int(d: Doc, padre: i32, clave: str, valor: i64) -> i32 {
+    return _poner(d, padre, clave, 2, to_str(valor))
 }
 
 # Un número ya escrito (por ejemplo 1.50 o 1E5); si no es un número JSON, queda
 # como nulo.
-fn poner_numero_texto(d: Doc, padre: i32, clave: str, valor: str) -> i32 {
-    if json_es_numero(valor) == false {
+fn set_number_str(d: Doc, padre: i32, clave: str, valor: str) -> i32 {
+    if json_is_number(valor) == false {
         return _poner(d, padre, clave, 0, "null")
     }
     return _poner(d, padre, clave, 2, valor)
 }
 
-fn poner_bool(d: Doc, padre: i32, clave: str, valor: bool) -> i32 {
+fn set_bool(d: Doc, padre: i32, clave: str, valor: bool) -> i32 {
     if valor {
         return _poner(d, padre, clave, 1, "true")
     }
     return _poner(d, padre, clave, 1, "false")
 }
 
-fn poner_nulo(d: Doc, padre: i32, clave: str) -> i32 {
+fn set_null(d: Doc, padre: i32, clave: str) -> i32 {
     return _poner(d, padre, clave, 0, "null")
 }
 
-fn poner_objeto(d: Doc, padre: i32, clave: str) -> i32 {
+fn set_object(d: Doc, padre: i32, clave: str) -> i32 {
     return _poner(d, padre, clave, 5, "")
 }
 
-fn poner_arreglo(d: Doc, padre: i32, clave: str) -> i32 {
+fn set_array(d: Doc, padre: i32, clave: str) -> i32 {
     return _poner(d, padre, clave, 4, "")
 }
 
 # agregar_*: al final de un arreglo.
-fn agregar_texto(d: Doc, padre: i32, valor: str) -> i32 {
+fn push_str(d: Doc, padre: i32, valor: str) -> i32 {
     return _poner(d, padre, "", 3, valor)
 }
 
-fn agregar_numero(d: Doc, padre: i32, valor: f64) -> i32 {
-    return poner_numero(d, padre, "", valor)
+fn push_number(d: Doc, padre: i32, valor: f64) -> i32 {
+    return set_number(d, padre, "", valor)
 }
 
-fn agregar_entero(d: Doc, padre: i32, valor: i64) -> i32 {
-    return _poner(d, padre, "", 2, a_texto(valor))
+fn push_int(d: Doc, padre: i32, valor: i64) -> i32 {
+    return _poner(d, padre, "", 2, to_str(valor))
 }
 
-fn agregar_numero_texto(d: Doc, padre: i32, valor: str) -> i32 {
-    return poner_numero_texto(d, padre, "", valor)
+fn push_number_str(d: Doc, padre: i32, valor: str) -> i32 {
+    return set_number_str(d, padre, "", valor)
 }
 
-fn agregar_bool(d: Doc, padre: i32, valor: bool) -> i32 {
-    return poner_bool(d, padre, "", valor)
+fn push_bool(d: Doc, padre: i32, valor: bool) -> i32 {
+    return set_bool(d, padre, "", valor)
 }
 
-fn agregar_nulo(d: Doc, padre: i32) -> i32 {
+fn push_null(d: Doc, padre: i32) -> i32 {
     return _poner(d, padre, "", 0, "null")
 }
 
-fn agregar_objeto(d: Doc, padre: i32) -> i32 {
+fn push_object(d: Doc, padre: i32) -> i32 {
     return _poner(d, padre, "", 5, "")
 }
 
-fn agregar_arreglo(d: Doc, padre: i32) -> i32 {
+fn push_array(d: Doc, padre: i32) -> i32 {
     return _poner(d, padre, "", 4, "")
 }
 
 # ---------- escribir ----------
 
 # Las partes del texto que se va armando (se juntan al final de a pares).
-struct Salida {
-    partes: Vec<str>
+struct Output {
+    parts: Vec<str>
     ascii: bool
 }
 
@@ -1027,11 +1027,11 @@ fn _hex4(n: i32) -> str {
 
 # Un str entre comillas, con los escapes de JSON. Con `ascii`, todo lo que no es ASCII
 # sale como \uXXXX (los de más de 16 bits, como par sustituto).
-fn entrecomillar(s: str) -> str {
+fn quote(s: str) -> str {
     return _comillas(s, false)
 }
 
-fn entrecomillar_ascii(s: str) -> str {
+fn quote_ascii(s: str) -> str {
     return _comillas(s, true)
 }
 
@@ -1140,8 +1140,8 @@ fn _sangrar(nivel: i32, sangria: i32) -> str {
 
 # Escribe el nodo. sangria 0: todo en una línea y sin espacios; sangria n: n espacios por
 # nivel, un elemento por línea y ": " tras la clave (como json.dumps(indent=n)).
-fn _escribir_nodo(d: Doc, nodo: i32, o: Salida, sangria: i32, nivel: i32) {
-    let t = doc_tipo(d, nodo)
+fn _escribir_nodo(d: Doc, nodo: i32, o: Output, sangria: i32, nivel: i32) {
+    let t = doc_kind(d, nodo)
     if t == 4 or t == 5 {
         let mut abre = "["
         let mut cierra = "]"
@@ -1149,79 +1149,79 @@ fn _escribir_nodo(d: Doc, nodo: i32, o: Salida, sangria: i32, nivel: i32) {
             abre = "{"
             cierra = "}"
         }
-        if doc_campo(d, 3, nodo) == 0 {
-            o.partes.push(abre + cierra)
+        if doc_field(d, 3, nodo) == 0 {
+            o.parts.push(abre + cierra)
             return
         }
-        o.partes.push(abre)
-        let mut h = doc_campo(d, 0, nodo)
+        o.parts.push(abre)
+        let mut h = doc_field(d, 0, nodo)
         let mut primero = true
         while h >= 0 {
             if primero == false {
-                o.partes.push(",")
+                o.parts.push(",")
             }
             primero = false
             if sangria > 0 {
-                o.partes.push(_sangrar(nivel + 1, sangria))
+                o.parts.push(_sangrar(nivel + 1, sangria))
             }
             if t == 5 {
-                o.partes.push(_comillas(doc_nombre(d, h), o.ascii))
+                o.parts.push(_comillas(doc_name(d, h), o.ascii))
                 if sangria > 0 {
-                    o.partes.push(": ")
+                    o.parts.push(": ")
                 } else {
-                    o.partes.push(":")
+                    o.parts.push(":")
                 }
             }
-            let sig = doc_campo(d, 2, h)
+            let sig = doc_field(d, 2, h)
             _escribir_nodo(d, h, o, sangria, nivel + 1)
             h = sig
         }
         if sangria > 0 {
-            o.partes.push(_sangrar(nivel, sangria))
+            o.parts.push(_sangrar(nivel, sangria))
         }
-        o.partes.push(cierra)
+        o.parts.push(cierra)
         return
     }
     if t == 3 {
-        o.partes.push(_comillas(doc_valor(d, nodo), o.ascii))
+        o.parts.push(_comillas(doc_value(d, nodo), o.ascii))
         return
     }
-    o.partes.push(doc_valor(d, nodo))
+    o.parts.push(doc_value(d, nodo))
 }
 
 fn _escribir(d: Doc, nodo: i32, sangria: i32, ascii: bool) -> str {
-    if doc_tipo(d, nodo) < 0 {
+    if doc_kind(d, nodo) < 0 {
         return ""
     }
     let partes: Vec<str> = vec_new()
-    let o = Salida { partes: partes, ascii: ascii }
+    let o = Output { parts: partes, ascii: ascii }
     _escribir_nodo(d, nodo, o, sangria, 0)
-    return _juntar_partes(o.partes)
+    return _juntar_partes(o.parts)
 }
 
 # El documento en una línea, sin espacios: {"a":[1,2]}. Los str salen en UTF-8.
-fn escribir(d: Doc) -> str {
+fn write(d: Doc) -> str {
     return _escribir(d, 0, 0, false)
 }
 
 # Lo mismo con todo lo que no es ASCII como \uXXXX (json.dumps por omisión).
-fn escribir_ascii(d: Doc) -> str {
+fn write_ascii(d: Doc) -> str {
     return _escribir(d, 0, 0, true)
 }
 
 # Con sangría de `espacios` por nivel (json.dumps(doc, indent=espacios, ensure_ascii=False)).
-fn escribir_bonito(d: Doc, espacios: i32) -> str {
+fn write_pretty(d: Doc, espacios: i32) -> str {
     return _escribir(d, 0, max(espacios, 1), false)
 }
 
 # Solo el nodo de esa ruta ("" si no existe).
-fn escribir_nodo(d: Doc, ruta: str) -> str {
-    return _escribir(d, nodo(d, ruta), 0, false)
+fn write_node(d: Doc, ruta: str) -> str {
+    return _escribir(d, node(d, ruta), 0, false)
 }
 
 # ---------- archivos ----------
 
-fn bytes_de_archivo(ruta: str) -> Result<Vec<i32>> {
+fn file_bytes(ruta: str) -> Result<Vec<i32>> {
     let f = file_open(ruta, "r")?
     let todo: Vec<i32> = vec_new(4096)
     let mut seguir = true
@@ -1245,6 +1245,6 @@ fn bytes_de_archivo(ruta: str) -> Result<Vec<i32>> {
 }
 
 # Lee un archivo JSON a un árbol.
-fn leer_archivo(ruta: str) -> Result<Doc> {
-    return analizar(bytes_de_archivo(ruta)?)
+fn read_file(ruta: str) -> Result<Doc> {
+    return parse_bytes(file_bytes(ruta)?)
 }

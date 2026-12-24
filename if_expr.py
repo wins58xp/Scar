@@ -23,290 +23,346 @@ baja a `if a { if .. } else { false }` (el if de la derecha solo corre si
 hace falta), y `a or (if ..)` igual.
 """
 
+from i18n import tr
 import copy
 
-from parser import (
-    ArrayLit, AssignStmt, OkExpr, BinOp, Block, BoolLit, Call, ExprStmt, FieldAccess, FnDecl,
-    ForStmt, Ident, IfExpr, IfStmt, IndexExpr, LetStmt, MethodCall, Node, NoneExpr, NumLit,
-    PrintExpr, ReturnStmt, StrLit, StructDecl, StructLit, WhileLetStmt, WhileStmt,
-    es_panic, hijos,
+from parser import (is_variant,
+    ArrayLit, AssignStmt, BinOp, Block, BoolLit, BreakStmt, Call, EnumDecl, EnumPayload, EnumTag,
+    EnumNew, ExprStmt, FieldAccess, FnDecl,
+    ForStmt, Ident, IfExpr, IfStmt, IndexExpr, LetStmt, MethodCall, Node, NumLit,
+    PrintExpr, ReturnStmt, StrLit, StructDecl, StructLit, TryExpr, UnaryOp, WhileStmt,
+    is_panic_stmt, child_nodes,
 )
-from types_ import ENTEROS, FLOTANTES  # familias de tipos (types_.py)
+import prelude
+from enum_match import default_value
 from types_ import TypeAnn, T_BOOL, T_VOID
 
-_POSICION = ("line", "col", "archivo")
+_POSITION = ("line", "col", "source_file")
 
 
-class ErrorIf:
+class IfExprError:
     def __init__(self, msg, node):
         self.msg = msg
         self.line = getattr(node, "line", None)
         self.col = getattr(node, "col", None)
-        self.archivo = getattr(node, "archivo", None)
+        self.source_file = getattr(node, "source_file", None)
 
 
 def _pos(node, src):
-    for k in _POSICION:
+    for k in _POSITION:
         v = getattr(src, k, None)
         if v is not None:
             setattr(node, k, v)
     return node
 
 
-def tiene_if(n):
-    """True si en `n` (un nodo, una lista, un bloque) hay algún IfExpr."""
-    pila = [n]
-    while pila:
-        x = pila.pop()
-        if isinstance(x, IfExpr):
+def has_if(n):
+    """True si en `n` (un nodo, una lista, un bloque) hay algún IfExpr o algún
+    `?` (TryExpr, Paso 6d.2): los dos se sacan de la expresión a sentencias
+    antes de ella, con las mismas reglas de orden."""
+    stack = [n]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, (IfExpr, TryExpr)):
             return True
         if isinstance(x, (Node, list, tuple, dict)):
-            pila.extend(h for h in hijos(x) if isinstance(h, (Node, list, tuple, dict)))
+            stack.extend(h for h in child_nodes(x) if isinstance(h, (Node, list, tuple, dict)))
     return False
 
 
-def _trivial(e):
+def _is_trivial(e):
     """Un literal o un lugar: evaluarlo antes o después da lo mismo, y
     sacarlo a un temporal movería un valor que no es Copy."""
-    if isinstance(e, (NumLit, StrLit, BoolLit, NoneExpr, Ident)):
+    if (isinstance(e, (NumLit, StrLit, BoolLit, Ident)) or is_variant(e, "None")):
         return True
     while isinstance(e, FieldAccess):
         e = e.obj
     return isinstance(e, Ident)
 
 
-def _mismo_lugar(a, b):
+def _same_place(a, b):
     if isinstance(a, Ident) and isinstance(b, Ident):
         return a.name == b.name
     if isinstance(a, FieldAccess) and isinstance(b, FieldAccess):
-        return a.field == b.field and _mismo_lugar(a.obj, b.obj)
+        return a.field == b.field and _same_place(a.obj, b.obj)
     return False
 
 
-class _Bajador:
+class _IfLowering:
     def __init__(self, program):
         self.structs = {it.name: it for it in program.items if isinstance(it, StructDecl)}
-        self.usados = set()
-        self._juntar_nombres(program)
+        enum_decls = [it for it in program.items if isinstance(it, EnumDecl)]
+        self.enums = {it.name: [(v.name, list(v.types)) for v in it.variants] for it in enum_decls}
+        self.enum_type_params = {it.name: list(it.type_params) for it in enum_decls}
+        self.used = set()
+        self._collect_names(program)
         self.n = 0
-        self.errores = []
+        self.error_list = []
 
-    def _juntar_nombres(self, program):
-        pila = [program]
-        while pila:
-            x = pila.pop()
+    def _collect_names(self, program):
+        stack = [program]
+        while stack:
+            x = stack.pop()
             if isinstance(x, Node):
                 for k in ("name", "pattern", "var"):
                     v = getattr(x, k, None)
                     if isinstance(v, str):
-                        self.usados.add(v)
+                        self.used.add(v)
             if isinstance(x, (Node, list, tuple, dict)):
-                pila.extend(h for h in hijos(x) if isinstance(h, (Node, list, tuple, dict)))
+                stack.extend(h for h in child_nodes(x) if isinstance(h, (Node, list, tuple, dict)))
         # parámetros
         for it in program.items:
             for p in getattr(it, "params", None) or []:
-                self.usados.add(p.name)
+                self.used.add(p.name)
 
-    def _nuevo(self):
+    def _fresh_name(self):
         while True:
             self.n += 1
-            nombre = f"si_{self.n}"
-            if nombre not in self.usados:
-                self.usados.add(nombre)
-                return nombre
+            name = f"si_{self.n}"
+            if name not in self.used:
+                self.used.add(name)
+                return name
 
-    def _defecto(self, t, src, prof=0):
+    def _default_value(self, t, src):
         """Un valor cualquiera de tipo t, para declarar el temporal (se pisa en
-        la rama que corre). None si t no tiene uno que se pueda escribir."""
-        if prof > 8 or t is None:
+        la rama que corre). None si t no tiene uno que se pueda escribir. Es la
+        misma función que usa enum_match (también para un enum)."""
+        if t is None:
             return None
-        n = t.name
-        if n in ENTEROS:
-            return _pos(NumLit(0), src)  # en un lugar i64, el checker lo amplía
-        if n in FLOTANTES:
-            return _pos(NumLit(0.0), src)  # en un lugar f32, el checker lo marca f32
-        if n == "bool":
-            return _pos(BoolLit(False), src)
-        if n == "str":
-            return _pos(StrLit(""), src)
-        if n == "Option":
-            return _pos(NoneExpr(), src)
-        if n == "Result" and t.args:
-            d = self._defecto(t.args[0], src, prof + 1)
-            return None if d is None else _pos(OkExpr(d), src)
-        if n == "Vec":
-            return _pos(Call(_pos(Ident("vec_new"), src), []), src)
-        if n == "Map":
-            return _pos(Call(_pos(Ident("map_new"), src), []), src)
-        if n in self.structs and not t.args and not getattr(self.structs[n], "type_params", None):
-            campos = {}
-            for fname, ftype in self.structs[n].fields:
-                d = self._defecto(ftype, src, prof + 1)
-                if d is None:
-                    return None
-                campos[fname] = d
-            return _pos(StructLit(n, campos), src)
-        return None
+        return default_value(t, src, self.structs, self.enums, self.enum_type_params)
 
     # ---------- sentencias ----------
-    def correr(self, program):
+    def run_pass(self, program):
         for it in program.items:
             body = getattr(it, "body", None)
             if isinstance(it, FnDecl) and isinstance(body, Block):
-                self._bloque(body)
+                self._slice_block(body)
 
-    def _bloque(self, block):
-        if not tiene_if(block):
+    def _slice_block(self, block):
+        if not has_if(block):
             return
-        nuevas = []
+        new = []
         for st in block.stmts:
-            nuevas.extend(self._sentencia(st))
-        block.stmts = nuevas
+            new.extend(self._statement(st))
+        block.stmts = new
 
-    def _sentencia(self, st):
+    def _statement(self, st):
         if isinstance(st, LetStmt):
             if isinstance(st.expr, IfExpr):
-                tmp = self._temporal(st.expr)
+                tmp = self._temp(st.expr)
                 if tmp is None:
                     return [st]
-                decl, nombre = tmp
-                cadena = self._cadena(st.expr, ("asignar", _pos(Ident(nombre), st)))
-                st.expr = _pos(Ident(nombre), st.expr)
-                return [decl] + cadena + [st]
-            antes = []
-            st.expr = self._sacar(st.expr, antes)
-            return antes + [st]
+                decl, name = tmp
+                chain = self._chain(st.expr, ("asignar", _pos(Ident(name), st)))
+                st.expr = _pos(Ident(name), st.expr)
+                return [decl] + chain + [st]
+            before = []
+            st.expr = self._drop(st.expr, before)
+            return before + [st]
         if isinstance(st, AssignStmt):
             if isinstance(st.expr, IfExpr):
-                return self._cadena(st.expr, ("asignar", st.target))
-            antes = []
-            st.expr = self._sacar(st.expr, antes)
-            return antes + [st]
+                return self._chain(st.expr, ("asignar", st.target))
+            before = []
+            st.expr = self._drop(st.expr, before)
+            return before + [st]
         if isinstance(st, ReturnStmt):
             if isinstance(st.expr, IfExpr):
-                return self._cadena(st.expr, ("return",))
+                return self._chain(st.expr, ("return",))
             if st.expr is None:
                 return [st]
-            antes = []
-            st.expr = self._sacar(st.expr, antes)
-            return antes + [st]
+            before = []
+            st.expr = self._drop(st.expr, before)
+            return before + [st]
         if isinstance(st, ExprStmt):
-            antes = []
-            st.expr = self._sacar(st.expr, antes)
-            return antes + [st]
+            before = []
+            st.expr = self._drop(st.expr, before)
+            return before + [st]
         if isinstance(st, IfStmt):
-            # el checker ya rechazó un if que da valor en la condición
-            self._bloque(st.then_block)
+            # An if that gives a value in the condition goes to a temporary just
+            # before this if. In an `else if`, the else block holds that if, so
+            # its temporary goes inside the else block (it runs only if needed).
+            before = []
+            st.cond = self._drop(st.cond, before)
+            self._slice_block(st.then_block)
             if st.else_block is not None:
-                self._bloque(st.else_block)
+                self._slice_block(st.else_block)
+            return before + [st]
+        if isinstance(st, WhileStmt) and has_if(st.cond):
+            # `while c { body }` with an if that gives a value in c becomes
+            #     while true { <what c needs first>  if not c' { break }  body }
+            # so c is worked out again on every turn, also after a `continue`
+            # (continue_stmt already turned it into ifs inside the body).
+            before = []
+            cond = self._drop(st.cond, before)
+            leave = _pos(IfStmt(_pos(UnaryOp("not", cond), st.cond),
+                                _pos(Block([_pos(BreakStmt(), st.cond)]), st.cond), None), st.cond)
+            self._slice_block(st.body)
+            st.body.stmts = before + [leave] + list(st.body.stmts)
+            st.cond = _pos(BoolLit(True), st.cond)
             return [st]
-        if isinstance(st, (WhileStmt, WhileLetStmt, ForStmt)):
-            self._bloque(st.body)
+        if isinstance(st, ForStmt) and (has_if(st.start) or has_if(st.end)):
+            # the range is worked out once, before the loop: what its `?` needs
+            # goes just before the for (Paso 6d.2)
+            before = []
+            st.start = self._drop(st.start, before)
+            st.end = self._drop(st.end, before)
+            self._slice_block(st.body)
+            return before + [st]
+        if isinstance(st, (WhileStmt, ForStmt)):
+            self._slice_block(st.body)
             return [st]
         return [st]
 
-    def _temporal(self, e):
+    def _temp(self, e):
         """`let mut si_N: T = <defecto>` para el valor de `e`."""
-        tipo = getattr(e, "tipo_if", None)
-        d = self._defecto(tipo, e)
+        kind = getattr(e, "if_type", None)
+        d = self._default_value(kind, e)
         if d is None:
-            self.errores.append(ErrorIf(
-                f"un if que da un {tipo!r} todavía no se puede usar como valor: escribe "
-                f"un if normal que haga lo suyo en cada rama", e))
+            self.error_list.append(IfExprError(
+                tr(f"an if that gives a {kind!r} cannot be used as a value yet: write "
+                f"a normal if that does its work in each branch",
+                    f"un if que da un {kind!r} todavía no se puede usar como valor: escribe "
+                f"un if normal que haga lo suyo en cada rama"), e))
             return None
-        nombre = self._nuevo()
-        decl = _pos(LetStmt(nombre, d, True, copy.deepcopy(tipo)), e)
-        decl.oculta = True
-        return decl, nombre
+        name = self._fresh_name()
+        decl = _pos(LetStmt(name, d, True, copy.deepcopy(kind)), e)
+        decl.hidden = True
+        return decl, name
 
-    def _cadena(self, e, forma):
+    def _chain(self, e, shape):
         """El IfStmt (y lo que va antes, si la condición tiene algo que sacar)
         que hace en cada rama lo que dice `forma`: ("asignar", lugar) o
         ("return",)."""
-        antes = []
-        cond = self._sacar(e.cond, antes)
-        then_b = _pos(Block(self._rama(e.then_block, forma)), e.then_block)
-        else_b = _pos(Block(self._rama(e.else_block, forma)), e.else_block)
-        return antes + [_pos(IfStmt(cond, then_b, else_b), e)]
+        before = []
+        cond = self._drop(e.cond, before)
+        then_b = _pos(Block(self._branch(e.then_block, shape)), e.then_block)
+        else_b = _pos(Block(self._branch(e.else_block, shape)), e.else_block)
+        return before + [_pos(IfStmt(cond, then_b, else_b), e)]
 
-    def _rama(self, block, forma):
-        cuerpo = _pos(Block(list(block.stmts[:-1])), block)
-        self._bloque(cuerpo)
-        ultima = block.stmts[-1]
-        if es_panic(ultima):
-            final = [ultima]
-        elif isinstance(ultima.expr, IfExpr):
-            final = self._cadena(ultima.expr, forma)
+    def _branch(self, block, shape):
+        body = _pos(Block(list(block.stmts[:-1])), block)
+        self._slice_block(body)
+        last = block.stmts[-1]
+        if is_panic_stmt(last):
+            final = [last]
+        elif isinstance(last.expr, IfExpr):
+            final = self._chain(last.expr, shape)
         else:
-            antes = []
-            valor = self._sacar(ultima.expr, antes)
-            if forma[0] == "return":
-                final = antes + [_pos(ReturnStmt(valor), ultima)]
-            elif _mismo_lugar(forma[1], valor):
-                final = antes  # `x = if c { x } else { 0 }`: esa rama no cambia nada
+            before = []
+            value = self._drop(last.expr, before)
+            if shape[0] == "return":
+                final = before + [_pos(ReturnStmt(value), last)]
+            elif _same_place(shape[1], value):
+                final = before  # `x = if c { x } else { 0 }`: esa rama no cambia nada
             else:
-                final = antes + [_pos(AssignStmt(copy.deepcopy(forma[1]), valor), ultima)]
-        return cuerpo.stmts + final
+                final = before + [_pos(AssignStmt(copy.deepcopy(shape[1]), value), last)]
+        return body.stmts + final
 
     # ---------- expresiones ----------
-    def _sacar(self, e, antes):
+    def _drop(self, e, before):
         """Devuelve `e` sin IfExpr, agregando a `antes` lo que tiene que correr
         primero (en el orden en que corría adentro de la expresión)."""
+        if isinstance(e, TryExpr):
+            return self._drop_try(e, before)
         if isinstance(e, IfExpr):
-            tmp = self._temporal(e)
+            tmp = self._temp(e)
             if tmp is None:
                 return e
-            decl, nombre = tmp
-            antes.append(decl)
-            antes.extend(self._cadena(e, ("asignar", _pos(Ident(nombre), e))))
-            return _pos(Ident(nombre), e)
-        if not tiene_if(e):
+            decl, name = tmp
+            before.append(decl)
+            before.extend(self._chain(e, ("asignar", _pos(Ident(name), e))))
+            return _pos(Ident(name), e)
+        if not has_if(e):
             return e
-        if isinstance(e, BinOp) and e.op in ("and", "or") and tiene_if(e.right):
+        if isinstance(e, BinOp) and e.op in ("and", "or") and has_if(e.right):
             si = _pos(ExprStmt(e.right), e.right)
-            corto = _pos(ExprStmt(_pos(BoolLit(e.op == "or"), e)), e)
+            short = _pos(ExprStmt(_pos(BoolLit(e.op == "or"), e)), e)
             if e.op == "and":
-                nuevo = IfExpr(e.left, _pos(Block([si]), e.right), _pos(Block([corto]), e))
+                fresh = IfExpr(e.left, _pos(Block([si]), e.right), _pos(Block([short]), e))
             else:
-                nuevo = IfExpr(e.left, _pos(Block([corto]), e), _pos(Block([si]), e.right))
-            _pos(nuevo, e)
-            nuevo.tipo_if = T_BOOL
-            return self._sacar(nuevo, antes)
-        pendientes = []
-        for get, put in self._lugares(e):
+                fresh = IfExpr(e.left, _pos(Block([short]), e), _pos(Block([si]), e.right))
+            _pos(fresh, e)
+            fresh.if_type = T_BOOL
+            return self._drop(fresh, before)
+        pending = []
+        for get, put in self._places(e):
             v = get()
             if v is None:
                 continue
-            if tiene_if(v):
-                for g2, p2 in pendientes:
+            if has_if(v):
+                for g2, p2 in pending:
                     w = g2()
-                    if not _trivial(w):
-                        nombre = self._nuevo()
-                        tipo = getattr(w, "tipo_visto", None)
-                        if tipo is not None and tipo == T_VOID:
-                            tipo = None
-                        decl = _pos(LetStmt(nombre, w, False,
-                                            copy.deepcopy(tipo) if tipo is not None else None), w)
-                        decl.oculta = True
-                        antes.append(decl)
-                        p2(_pos(Ident(nombre), w))
-                pendientes = []
-                put(self._sacar(v, antes))
+                    if not _is_trivial(w):
+                        name = self._fresh_name()
+                        kind = getattr(w, "seen_type", None)
+                        if kind is not None and kind == T_VOID:
+                            kind = None
+                        decl = _pos(LetStmt(name, w, False,
+                                            copy.deepcopy(kind) if kind is not None else None), w)
+                        decl.hidden = True
+                        before.append(decl)
+                        p2(_pos(Ident(name), w))
+                pending = []
+                put(self._drop(v, before))
             else:
-                pendientes.append((get, put))
+                pending.append((get, put))
         return e
 
+    def _drop_try(self, e, before):
+        """`e?` (Paso 6d.2) is the match of the enum, written out:
+
+            let t = e
+            if t is Err { return Err(its message) }      (an Option: return None)
+            <the data of t, bound as an arm binds it>
+
+        What `e` needs runs first (its own `?` or ifs), in order. The data is a
+        view of t that can be taken out (`let x = f()?` takes it), as
+        in an arm of a match; a number or a str is read or copied."""
+        inner = self._drop(e.expr, before)
+        whole = getattr(e.expr, "seen_type", None)
+        enum = "Option" if whole is not None and whole.name == "Option" else "Result"
+        variants = prelude.PRELUDE_ENUMS[enum].variants
+        bad_idx = 0                       # None / Err: the first variant
+        good = variants[1]                # Some / Ok
+        name = self._fresh_name()
+        decl = _pos(LetStmt(name, inner, False, copy.deepcopy(whole) if whole is not None else None), e)
+        decl.hidden = True
+        before.append(decl)
+        tag = _pos(BinOp("==", _pos(EnumTag(_pos(Ident(name), e), enum), e), _pos(NumLit(bad_idx), e)), e)
+        if enum == "Option":
+            back = _pos(EnumNew("Option", "None", bad_idx, []), e)
+        else:
+            msg = _pos(EnumPayload(_pos(Ident(name), e), "Result", variants[0].name, bad_idx, 0), e)
+            msg.payload_copy = False
+            msg.payload_view = False
+            msg.payload_type = variants[0].types[0]
+            msg.enum_params = list(prelude.PRELUDE_ENUMS["Result"].type_params)
+            back = _pos(EnumNew("Result", "Err", bad_idx, [msg]), e)
+        before.append(_pos(IfStmt(tag, _pos(Block([_pos(ReturnStmt(back), e)]), e), None), e))
+        value_ty = whole.args[0] if whole is not None and whole.args else None
+        data = _pos(EnumPayload(_pos(Ident(name), e), enum, good.name, 1, 0), e)
+        data.payload_copy = False
+        data.payload_view = value_ty is not None and value_ty.name != "str" and not value_ty.is_copy()
+        data.payload_type = good.types[0]
+        data.enum_params = list(prelude.PRELUDE_ENUMS[enum].type_params)
+        bound = self._fresh_name()
+        let = _pos(LetStmt(bound, data), e)
+        let.hidden = True
+        let.match_payload = True
+        before.append(let)
+        return _pos(Ident(bound), e)
+
     @staticmethod
-    def _lugares(e):
+    def _places(e):
         """Los hijos expresión de `e`, en el orden en que se evalúan, como
         pares (leer, escribir)."""
-        def attr(nombre):
-            return (lambda: getattr(e, nombre), lambda v: setattr(e, nombre, v))
+        def attr(name):
+            return (lambda: getattr(e, name), lambda v: setattr(e, name, v))
 
-        def item(lista, i):
-            return (lambda: lista[i], lambda v: lista.__setitem__(i, v))
+        def item(items, i):
+            return (lambda: items[i], lambda v: items.__setitem__(i, v))
 
-        def campo(d, k):
+        def field_c(d, k):
             return (lambda: d[k], lambda v: d.__setitem__(k, v))
 
         if isinstance(e, Call):
@@ -316,7 +372,7 @@ class _Bajador:
             return [attr("obj")] + [item(e.args, i) for i in range(len(e.args))]
         if isinstance(e, StructLit):
             if isinstance(e.fields, dict):
-                return [campo(e.fields, k) for k in list(e.fields)]
+                return [field_c(e.fields, k) for k in list(e.fields)]
             return []
         if isinstance(e, (ArrayLit,)):
             return [item(e.elems, i) for i in range(len(e.elems))]
@@ -328,7 +384,7 @@ class _Bajador:
             return [attr("obj"), attr("index")]
         out = []
         for k, v in list(vars(e).items()):
-            if k in _POSICION:
+            if k in _POSITION:
                 continue
             if isinstance(v, Node) and not isinstance(v, (Block, TypeAnn)):
                 out.append(attr(k))
@@ -337,13 +393,13 @@ class _Bajador:
         return out
 
 
-def hay_if_expr(program):
-    return tiene_if(program)
+def any_if_expr(program):
+    return has_if(program)
 
 
-def bajar(program):
+def lower_continue(program):
     """Baja todos los IfExpr del programa (en el lugar). Devuelve la lista de
     errores (un if cuyo tipo no tiene un valor por defecto que escribir)."""
-    b = _Bajador(program)
-    b.correr(program)
-    return b.errores
+    b = _IfLowering(program)
+    b.run_pass(program)
+    return b.error_list

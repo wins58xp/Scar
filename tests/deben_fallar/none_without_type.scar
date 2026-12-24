@@ -1,0 +1,8 @@
+# espera: no se sabe qué es 'T' en 'None'
+# The T of a None comes from where it goes, like that of the data-less variant
+# of any generic enum (None is a variant of the prelude): with no annotation it
+# cannot be known and has to be written (`let x: Option<i32> = None`).
+fn main() {
+    let x = None
+    print(x)
+}

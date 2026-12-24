@@ -1,0 +1,68 @@
+# lib/image contra Pillow: lo corre tests/test_image_pillow.py, que antes
+# deja en la carpeta arg(0) unos BMP hechos con Pillow (y otros armados a mano:
+# de arriba hacia abajo, con máscaras, con paleta, cortados). Este programa lee
+# cada uno y escribe sus píxeles, y después dibuja una escena con lienzo y la
+# guarda en 24 y 32 bits para que Python la abra con Pillow.
+
+use "canvas"
+use "image"
+
+fn hex(p: i32) -> str {
+    let d = "0123456789abcdef"
+    let mut r = ""
+    for k in 0..8 {
+        r = r + d[(p >> (28 - 4 * k)) & 15]
+    }
+    return r
+}
+
+fn volcar(l: canvas.Canvas) -> str {
+    let mut todo = ""
+    for y in 0..canvas.height(l) {
+        for x in 0..canvas.width(l) {
+            todo = todo + hex(canvas.get(l, x, y))
+        }
+    }
+    return todo
+}
+
+fn main() -> i32 {
+    let mut dir = ""
+    match arg(0) {
+        Some(a) => { dir = a + "" }
+        None => {
+            print("falta la carpeta")
+            return 2
+        }
+    }
+    let nombres = ["rgb_1x1.bmp", "rgb_3x2.bmp", "rgb_5x7.bmp", "rgb_17x9.bmp", "rgba_6x4.bmp",
+                   "abajo_arriba_7x3.bmp", "mascaras_alfa_5x5.bmp", "mascaras_565_4x4.bmp",
+                   "v5_alfa_3x3.bmp", "paleta_4x4.bmp", "cortado.bmp", "texto.bmp", "rle_4x4.bmp"]
+    for i in 0..nombres.len() {
+        let mut nombre = ""
+        match nombres.get(i) {
+            Some(x) => { nombre = x + "" }
+            None => {}
+        }
+        match image.load_bmp(dir + "/" + nombre) {
+            Ok(l) => { print("LEE", nombre, canvas.width(l), canvas.height(l), volcar(l)) }
+            Err(e) => { print("ERR", nombre, e) }
+        }
+    }
+
+    let l = canvas.new(23, 13, canvas.color_alpha(0, 0, 0, 0))
+    canvas.fill_rect(l, 1, 1, 10, 6, canvas.color(200, 30, 60))
+    canvas.fill_circle(l, 14, 7, 5, canvas.color_alpha(20, 220, 90, 140))
+    canvas.line(l, 0, 12, 22, 0, canvas.white())
+    canvas.draw_text(l, 2, 4, "Añ", canvas.color_alpha(255, 255, 0, 200))
+    match image.save_bmp(l, dir + "/scar24.bmp") {
+        Ok(n) => { print("GUARDA scar24.bmp", n) }
+        Err(e) => { print("ERR scar24.bmp", e) }
+    }
+    match image.save_bmp32(l, dir + "/scar32.bmp") {
+        Ok(n) => { print("GUARDA scar32.bmp", n) }
+        Err(e) => { print("ERR scar32.bmp", e) }
+    }
+    print("ESCENA", canvas.width(l), canvas.height(l), volcar(l))
+    return 0
+}

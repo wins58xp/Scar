@@ -1,0 +1,6 @@
+# espera: una variable no puede llamarse así
+# A variable cannot be called like a variant of Option or Result (step 7b).
+fn main() {
+    let Some = 3
+    print(Some)
+}

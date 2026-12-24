@@ -1,0 +1,85 @@
+# grafico con las paletas y mapas de lib/colors, probado con
+# lib/testing: los colores salen de lib/colors con la misma codificación que lienzo, así que
+# se pasan tal cual a plot.line, barras, etc. Dibuja un gráfico con ellos y mira un
+# píxel de cada serie.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "plot"
+use "canvas"
+use "colors"
+
+fn get(v: Vec<i32>, i: i32) -> i32 {
+    return v.get(i).unwrap_or(0)
+}
+
+fn correr(p: testing.Test) -> Result<i32> {
+    testing.section(p, "paletas")
+    let t10 = plot.palette_colors("tab10", 12)?
+    testing.check_eq_i32(p, t10.len(), 12, "12 colores pedidos")
+    testing.check_eq_i32(p, t10.get(0).unwrap_or(0), plot.palette(0), "tab10 es la paleta de siempre (0)")
+    testing.check_eq_i32(p, t10.get(7).unwrap_or(0), plot.palette(7), "tab10 es la paleta de siempre (7)")
+    testing.check_eq_i32(p, t10.get(10).unwrap_or(0), plot.palette(0), "da la vuelta")
+    let oi = plot.palette_colors("okabe_ito", 3)?
+    testing.check_eq_str(p, colors.to_hex(oi.get(1).unwrap_or(0)), "#56b4e9", "Okabe-Ito: el celeste")
+    testing.check(p, plot.palette_colors("nada", 3).is_err(), "paleta que no existe")
+    testing.check_eq_i32(p, get(plot.palette_colors("set2", 1)?, 0), colors.palette_color(colors.palette("set2")?, 0), "el primero de set2")
+
+    testing.section(p, "mapas")
+    let m = plot.colormap_colors("viridis", 5)?
+    testing.check_eq_str(p, colors.to_hex(m.get(0).unwrap_or(0)), "#440154", "viridis: el primero")
+    testing.check_eq_str(p, colors.to_hex(m.get(4).unwrap_or(0)), "#fde724", "viridis: el último")
+    testing.check_eq_str(p, colors.to_hex(m.get(2).unwrap_or(0)), "#20908c", "viridis: el del medio")
+    testing.check_eq_str(p, colors.to_hex(get(plot.colormap_colors("viridis", 1)?, 0)), "#20908c", "con uno solo, el del medio")
+    testing.check(p, plot.colormap_colors("jet", 3).is_err(), "mapa que no existe")
+
+    testing.section(p, "color suelto")
+    testing.check_eq_i32(p, plot.color_hex("#1f77b4")?, plot.palette(0), "color_hex")
+    testing.check_eq_i32(p, plot.color_named("Tomato")?, canvas.color(255, 99, 71), "color_nombre")
+    testing.check(p, plot.color_hex("rojo").is_err(), "hex mal escrito")
+
+    testing.section(p, "dibujo")
+    let g = plot.new(320, 200, "colores")
+    let cs = plot.colormap_colors("magma", 3)?
+    let mut serie = 0
+    for s in 0..3 {
+        let xs: Vec<f64> = [1.0, 2.0, 3.0, 4.0]
+        let ys: Vec<f64> = [to_f64(s), to_f64(s) + 1.0, to_f64(s) + 2.0, to_f64(s) + 3.0]
+        plot.line(g, "s" + to_str(s), xs, ys, cs.get(s).unwrap_or(0))
+        serie = serie + 1
+    }
+    let lz = plot.draw(g)
+    testing.check_eq_i32(p, serie, 3, "tres series")
+    let mut hallados = 0
+    for s in 0..3 {
+        let mut visto = false
+        for y in 0..200 {
+            for x in 0..320 {
+                if canvas.get(lz, x, y) == cs.get(s).unwrap_or(0) {
+                    visto = true
+                }
+            }
+        }
+        if visto {
+            hallados = hallados + 1
+        }
+    }
+    testing.check_eq_i32(p, hallados, 3, "el color de cada serie aparece en el dibujo")
+
+    return Ok(testing.finish(p))
+}
+
+fn main() -> i32 {
+    let p = testing.new("grafico + colores")
+    let r = correr(p)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR:", e)
+            return 1
+        }
+    }
+    return 1
+}

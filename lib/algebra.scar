@@ -2,14 +2,14 @@
 #
 #   use "algebra"
 #
-#   let a = algebra.desde_texto("2 1; 1 3")?           # filas separadas por ';'
-#   let b = algebra.desde_texto("3; 5")?
-#   let x = algebra.resolver(a, b)?                    # a * x = b
-#   print(algebra.a_texto_mat(x, 4))                   # "0.8000; 1.4000"
-#   print(algebra.determinante(a))                     # 5
+#   let a = algebra.from_str("2 1; 1 3")?           # filas separadas por ';'
+#   let b = algebra.from_str("3; 5")?
+#   let x = algebra.solve(a, b)?                    # a * x = b
+#   print(algebra.format_matrix(x, 4))                   # "0.8000; 1.4000"
+#   print(algebra.det(a))                     # 5
 #
 # Qué hay:
-# - Matriz: filas x columnas de f64, guardadas por filas. Se arma con matriz (ceros), identidad,
+# - Matrix: filas x columnas de f64, guardadas por filas. Se arma con matriz (ceros), identidad,
 #   desde_texto ("1 2; 3 4") o de a un número con poner. Un vector es una matriz de una columna.
 # - Cuentas: suma, resta, escala, producto, transpuesta, traza, norma (de Frobenius), copia e
 #   iguales_casi (comparar con tolerancia); a_texto_mat y decimales para mostrarlas. Si las
@@ -19,73 +19,73 @@
 #   columna, así no se divide por números chicos). Una matriz singular (o casi: un pivote menor que
 #   10 * n * 2^-52 por la mayor suma de valores absolutos de una fila) da Err en resolver e inversa,
 #   determinante 0, y no suma en rango.
-# - minimos_cuadrados(a, b): el x que hace más chico |a * x - b| cuando hay más ecuaciones que
+# - lstsq(a, b): el x que hace más chico |a * x - b| cuando hay más ecuaciones que
 #   incógnitas (para ajustar rectas o curvas a datos), con QR de Householder, que no eleva al cuadrado
 #   el número de condición como las ecuaciones normales (a^T a) x = a^T b.
-# - propios(a): valores y vectores propios de una matriz simétrica (método de Jacobi), los valores
+# - eig(a): valores y vectores propios de una matriz simétrica (método de Jacobi), los valores
 #   de menor a mayor y cada vector como columna, de largo 1.
 
-struct Matriz {
-    filas: i32
+struct Matrix {
+    rows: i32
     cols: i32
     v: Vec<f64>
 }
 
-fn matriz(filas: i32, columnas: i32) -> Matriz {
+fn matrix(filas: i32, columnas: i32) -> Matrix {
     if filas < 0 or columnas < 0 {
-        panic("algebra.matriz: dimensiones negativas")
+        panic("algebra.matrix: dimensiones negativas")
     }
     let v: Vec<f64> = vec_new()
     for k in 0..filas * columnas {
         v.push(0.0)
     }
-    return Matriz { filas: filas, cols: columnas, v: v }
+    return Matrix { rows: filas, cols: columnas, v: v }
 }
 
-fn identidad(n: i32) -> Matriz {
-    let m = matriz(n, n)
+fn identity(n: i32) -> Matrix {
+    let m = matrix(n, n)
     for i in 0..n {
         m.v.set(i * n + i, 1.0)
     }
     return m
 }
 
-fn filas(m: Matriz) -> i32 {
-    return m.filas
+fn rows(m: Matrix) -> i32 {
+    return m.rows
 }
 
-fn columnas(m: Matriz) -> i32 {
+fn cols(m: Matrix) -> i32 {
     return m.cols
 }
 
-fn _dentro(m: Matriz, i: i32, j: i32, quien: str) {
-    if i < 0 or j < 0 or i >= m.filas or j >= m.cols {
-        panic("algebra." + quien + ": (" + a_texto(i) + ", " + a_texto(j) + ") fuera de una matriz de " + a_texto(m.filas) + " x " + a_texto(m.cols))
+fn _dentro(m: Matrix, i: i32, j: i32, quien: str) {
+    if i < 0 or j < 0 or i >= m.rows or j >= m.cols {
+        panic("algebra." + quien + ": (" + to_str(i) + ", " + to_str(j) + ") fuera de una matriz de " + to_str(m.rows) + " x " + to_str(m.cols))
     }
 }
 
 # get(m, i, j) -> f64: el número de la fila i y la columna j (desde 0).
-fn get(m: Matriz, i: i32, j: i32) -> f64 {
+fn get(m: Matrix, i: i32, j: i32) -> f64 {
     _dentro(m, i, j, "get")
     return m.v.get(i * m.cols + j).unwrap_or(0.0)
 }
 
-fn poner(m: Matriz, i: i32, j: i32, x: f64) {
+fn set(m: Matrix, i: i32, j: i32, x: f64) {
     _dentro(m, i, j, "poner")
     m.v.set(i * m.cols + j, x)
 }
 
-fn _g(m: Matriz, i: i32, j: i32) -> f64 {
+fn _g(m: Matrix, i: i32, j: i32) -> f64 {
     return m.v.get(i * m.cols + j).unwrap_or(0.0)
 }
 
-fn _p(m: Matriz, i: i32, j: i32, x: f64) {
+fn _p(m: Matrix, i: i32, j: i32, x: f64) {
     m.v.set(i * m.cols + j, x)
 }
 
-fn copia(m: Matriz) -> Matriz {
-    let c = matriz(m.filas, m.cols)
-    for k in 0..m.filas * m.cols {
+fn copy(m: Matrix) -> Matrix {
+    let c = matrix(m.rows, m.cols)
+    for k in 0..m.rows * m.cols {
         c.v.set(k, m.v.get(k).unwrap_or(0.0))
     }
     return c
@@ -127,7 +127,7 @@ fn _numero(p: str) -> Result<f64> {
         }
     }
     if cifras == 0 {
-        return Err("algebra.desde_texto: '" + p + "' no es un número")
+        return Err("algebra.from_str: '" + p + "' no es un número")
     }
     let mut x = ent + frac / escala
     if i < n and (p[i] == "e" or p[i] == "E") {
@@ -147,7 +147,7 @@ fn _numero(p: str) -> Result<f64> {
             i = i + 1
         }
         if ce == 0 {
-            return Err("algebra.desde_texto: '" + p + "' no es un número")
+            return Err("algebra.from_str: '" + p + "' no es un número")
         }
         for k in 0..e {
             if se > 0 {
@@ -158,15 +158,15 @@ fn _numero(p: str) -> Result<f64> {
         }
     }
     if i != n {
-        return Err("algebra.desde_texto: '" + p + "' no es un número")
+        return Err("algebra.from_str: '" + p + "' no es un número")
     }
     return Ok(signo * x)
 }
 
-# desde_texto(s) -> Result<Matriz>: "1 2 3; 4 5 6" es una matriz de 2 x 3 (los números se separan con
+# from_str(s) -> Result<Matrix>: "1 2 3; 4 5 6" es una matriz de 2 x 3 (los números se separan con
 # espacios o comas, las filas con ';' o con saltos de línea). Todas las filas tienen que tener la misma
 # cantidad de números.
-fn desde_texto(s: str) -> Result<Matriz> {
+fn from_str(s: str) -> Result<Matrix> {
     let v: Vec<f64> = vec_new()
     let n = len(s)
     let mut filas = 0
@@ -193,7 +193,7 @@ fn desde_texto(s: str) -> Result<Matriz> {
         }
         if corta_fila and en_fila > 0 {
             if cols >= 0 and en_fila != cols {
-                return Err("algebra.desde_texto: la fila " + a_texto(filas + 1) + " tiene " + a_texto(en_fila) + " números y las anteriores " + a_texto(cols))
+                return Err("algebra.from_str: la fila " + to_str(filas + 1) + " tiene " + to_str(en_fila) + " números y las anteriores " + to_str(cols))
             }
             cols = en_fila
             filas = filas + 1
@@ -202,15 +202,15 @@ fn desde_texto(s: str) -> Result<Matriz> {
         i = i + 1
     }
     if filas == 0 {
-        return Err("algebra.desde_texto: no hay números")
+        return Err("algebra.from_str: no hay números")
     }
-    return Ok(Matriz { filas: filas, cols: cols, v: v })
+    return Ok(Matrix { rows: filas, cols: cols, v: v })
 }
 
-# a_texto_mat(m, decimales) -> str: "1.00 2.00; 3.00 4.00".
-fn a_texto_mat(m: Matriz, n: i32) -> str {
+# format_matrix(m, decimales) -> str: "1.00 2.00; 3.00 4.00".
+fn format_matrix(m: Matrix, n: i32) -> str {
     let mut s = ""
-    for i in 0..m.filas {
+    for i in 0..m.rows {
         if i > 0 {
             s = s + "; "
         }
@@ -218,14 +218,14 @@ fn a_texto_mat(m: Matriz, n: i32) -> str {
             if j > 0 {
                 s = s + " "
             }
-            s = s + decimales(_g(m, i, j), n)
+            s = s + to_fixed(_g(m, i, j), n)
         }
     }
     return s
 }
 
-# decimales(x, n) -> str: x con n decimales redondeados ("3.14"), para mostrar un número suelto.
-fn decimales(x: f64, n: i32) -> str {
+# to_fixed(x, n) -> str: x con n decimales redondeados ("3.14"), para mostrar un número suelto.
+fn to_fixed(x: f64, n: i32) -> str {
     let mut escala = 1.0
     for k in 0..n {
         escala = escala * 10.0
@@ -241,57 +241,57 @@ fn decimales(x: f64, n: i32) -> str {
         signo = ""
     }
     if n <= 0 {
-        return signo + a_texto(entero)
+        return signo + to_str(entero)
     }
     let pot = to_i64(escala)
-    let mut frac = a_texto(entero % pot)
+    let mut frac = to_str(entero % pot)
     while len(frac) < n {
         frac = "0" + frac
     }
-    return signo + a_texto(entero / pot) + "." + frac
+    return signo + to_str(entero / pot) + "." + frac
 }
 
 # ---- cuentas ------------------------------------------------------------------------------
 
-fn _misma_forma(a: Matriz, b: Matriz, quien: str) {
-    if a.filas != b.filas or a.cols != b.cols {
-        panic("algebra." + quien + ": no se pueden operar una matriz de " + a_texto(a.filas) + " x " + a_texto(a.cols) + " y una de " + a_texto(b.filas) + " x " + a_texto(b.cols))
+fn _misma_forma(a: Matrix, b: Matrix, quien: str) {
+    if a.rows != b.rows or a.cols != b.cols {
+        panic("algebra." + quien + ": no se pueden operar una matriz de " + to_str(a.rows) + " x " + to_str(a.cols) + " y una de " + to_str(b.rows) + " x " + to_str(b.cols))
     }
 }
 
-fn suma(a: Matriz, b: Matriz) -> Matriz {
+fn add(a: Matrix, b: Matrix) -> Matrix {
     _misma_forma(a, b, "suma")
-    let c = matriz(a.filas, a.cols)
-    for k in 0..a.filas * a.cols {
+    let c = matrix(a.rows, a.cols)
+    for k in 0..a.rows * a.cols {
         c.v.set(k, a.v.get(k).unwrap_or(0.0) + b.v.get(k).unwrap_or(0.0))
     }
     return c
 }
 
-fn resta(a: Matriz, b: Matriz) -> Matriz {
+fn sub(a: Matrix, b: Matrix) -> Matrix {
     _misma_forma(a, b, "resta")
-    let c = matriz(a.filas, a.cols)
-    for k in 0..a.filas * a.cols {
+    let c = matrix(a.rows, a.cols)
+    for k in 0..a.rows * a.cols {
         c.v.set(k, a.v.get(k).unwrap_or(0.0) - b.v.get(k).unwrap_or(0.0))
     }
     return c
 }
 
-fn escala(a: Matriz, k: f64) -> Matriz {
-    let c = matriz(a.filas, a.cols)
-    for i in 0..a.filas * a.cols {
+fn scale(a: Matrix, k: f64) -> Matrix {
+    let c = matrix(a.rows, a.cols)
+    for i in 0..a.rows * a.cols {
         c.v.set(i, a.v.get(i).unwrap_or(0.0) * k)
     }
     return c
 }
 
-# producto(a, b): a * b (a de m x n, b de n x p).
-fn producto(a: Matriz, b: Matriz) -> Matriz {
-    if a.cols != b.filas {
-        panic("algebra.producto: una matriz de " + a_texto(a.filas) + " x " + a_texto(a.cols) + " no se multiplica por una de " + a_texto(b.filas) + " x " + a_texto(b.cols))
+# mul(a, b): a * b (a de m x n, b de n x p).
+fn mul(a: Matrix, b: Matrix) -> Matrix {
+    if a.cols != b.rows {
+        panic("algebra.mul: una matriz de " + to_str(a.rows) + " x " + to_str(a.cols) + " no se multiplica por una de " + to_str(b.rows) + " x " + to_str(b.cols))
     }
-    let c = matriz(a.filas, b.cols)
-    for i in 0..a.filas {
+    let c = matrix(a.rows, b.cols)
+    for i in 0..a.rows {
         for j in 0..b.cols {
             let mut s = 0.0
             for k in 0..a.cols {
@@ -303,9 +303,9 @@ fn producto(a: Matriz, b: Matriz) -> Matriz {
     return c
 }
 
-fn transpuesta(a: Matriz) -> Matriz {
-    let c = matriz(a.cols, a.filas)
-    for i in 0..a.filas {
+fn transpose(a: Matrix) -> Matrix {
+    let c = matrix(a.cols, a.rows)
+    for i in 0..a.rows {
         for j in 0..a.cols {
             _p(c, j, i, _g(a, i, j))
         }
@@ -313,38 +313,38 @@ fn transpuesta(a: Matriz) -> Matriz {
     return c
 }
 
-fn traza(a: Matriz) -> f64 {
+fn trace(a: Matrix) -> f64 {
     let mut s = 0.0
-    for i in 0..min(a.filas, a.cols) {
+    for i in 0..min(a.rows, a.cols) {
         s = s + _g(a, i, i)
     }
     return s
 }
 
 # norma de Frobenius: raíz de la suma de los cuadrados (para un vector, su largo)
-fn norma(a: Matriz) -> f64 {
+fn norm(a: Matrix) -> f64 {
     let mut s = 0.0
-    for k in 0..a.filas * a.cols {
+    for k in 0..a.rows * a.cols {
         let x = a.v.get(k).unwrap_or(0.0)
         s = s + x * x
     }
     return sqrt(s)
 }
 
-fn _maximo_abs(a: Matriz) -> f64 {
+fn _maximo_abs(a: Matrix) -> f64 {
     let mut m = 0.0
-    for k in 0..a.filas * a.cols {
+    for k in 0..a.rows * a.cols {
         m = max(m, abs(a.v.get(k).unwrap_or(0.0)))
     }
     return m
 }
 
-# iguales_casi(a, b, tol) -> bool: misma forma y cada número a menos de tol del otro.
-fn iguales_casi(a: Matriz, b: Matriz, tol: f64) -> bool {
-    if a.filas != b.filas or a.cols != b.cols {
+# allclose(a, b, tol) -> bool: misma forma y cada número a menos de tol del otro.
+fn allclose(a: Matrix, b: Matrix, tol: f64) -> bool {
+    if a.rows != b.rows or a.cols != b.cols {
         return false
     }
-    for k in 0..a.filas * a.cols {
+    for k in 0..a.rows * a.cols {
         if abs(a.v.get(k).unwrap_or(0.0) - b.v.get(k).unwrap_or(0.0)) > tol {
             return false
         }
@@ -354,28 +354,28 @@ fn iguales_casi(a: Matriz, b: Matriz, tol: f64) -> bool {
 
 # ---- eliminación gaussiana ----------------------------------------------------------------
 
-fn _cuadrada(a: Matriz, quien: str) {
-    if a.filas != a.cols {
-        panic("algebra." + quien + ": la matriz tiene que ser cuadrada y es de " + a_texto(a.filas) + " x " + a_texto(a.cols))
+fn _cuadrada(a: Matrix, quien: str) {
+    if a.rows != a.cols {
+        panic("algebra." + quien + ": la matriz tiene que ser cuadrada y es de " + to_str(a.rows) + " x " + to_str(a.cols))
     }
 }
 
 # el umbral bajo el cual un pivote se toma como cero: 10 * n * 2^-52 * (la mayor suma de valores absolutos
 # de una fila). El redondeo de la eliminación crece con n y con el tamaño de las filas; con un umbral
 # más chico, una matriz singular puede dejar un pivote de "ruido" (1e-13) que pasa por bueno.
-fn _umbral(a: Matriz) -> f64 {
+fn _umbral(a: Matrix) -> f64 {
     let mut fila_max = 0.0
-    for i in 0..a.filas {
+    for i in 0..a.rows {
         let mut s = 0.0
         for j in 0..a.cols {
             s = s + abs(_g(a, i, j))
         }
         fila_max = max(fila_max, s)
     }
-    return 10.0 * to_f64(max(a.filas, a.cols)) * 2.220446049250313e-16 * fila_max
+    return 10.0 * to_f64(max(a.rows, a.cols)) * 2.220446049250313e-16 * fila_max
 }
 
-fn _cambiar_filas(m: Matriz, i: i32, k: i32) {
+fn _cambiar_filas(m: Matrix, i: i32, k: i32) {
     if i == k {
         return
     }
@@ -387,9 +387,9 @@ fn _cambiar_filas(m: Matriz, i: i32, k: i32) {
 }
 
 # la fila (desde `desde`) con el mayor valor absoluto en la columna j
-fn _pivote(m: Matriz, desde: i32, j: i32) -> i32 {
+fn _pivote(m: Matrix, desde: i32, j: i32) -> i32 {
     let mut p = desde
-    for i in desde + 1..m.filas {
+    for i in desde + 1..m.rows {
         if abs(_g(m, i, j)) > abs(_g(m, p, j)) {
             p = i
         }
@@ -397,11 +397,11 @@ fn _pivote(m: Matriz, desde: i32, j: i32) -> i32 {
     return p
 }
 
-# determinante(a) -> f64 (0 si la matriz es singular según el umbral). Panic si no es cuadrada.
-fn determinante(a: Matriz) -> f64 {
+# det(a) -> f64 (0 si la matriz es singular según el umbral). Panic si no es cuadrada.
+fn det(a: Matrix) -> f64 {
     _cuadrada(a, "determinante")
-    let n = a.filas
-    let m = copia(a)
+    let n = a.rows
+    let m = copy(a)
     let tol = _umbral(a)
     let mut det = 1.0
     for j in 0..n {
@@ -427,22 +427,22 @@ fn determinante(a: Matriz) -> f64 {
     return det
 }
 
-# resolver(a, b) -> Result<Matriz>: el x con a * x = b (a cuadrada de n x n, b de n x k). Err si a es
+# solve(a, b) -> Result<Matrix>: el x con a * x = b (a cuadrada de n x n, b de n x k). Err si a es
 # singular.
-fn resolver(a: Matriz, b: Matriz) -> Result<Matriz> {
+fn solve(a: Matrix, b: Matrix) -> Result<Matrix> {
     _cuadrada(a, "resolver")
-    if b.filas != a.filas {
-        panic("algebra.resolver: a tiene " + a_texto(a.filas) + " filas y b " + a_texto(b.filas))
+    if b.rows != a.rows {
+        panic("algebra.solve: a tiene " + to_str(a.rows) + " filas y b " + to_str(b.rows))
     }
-    let n = a.filas
+    let n = a.rows
     let k = b.cols
-    let m = copia(a)
-    let x = copia(b)
+    let m = copy(a)
+    let x = copy(b)
     let tol = _umbral(a)
     for j in 0..n {
         let p = _pivote(m, j, j)
         if abs(_g(m, p, j)) <= tol {
-            return Err("algebra.resolver: la matriz es singular (o casi)")
+            return Err("algebra.solve: la matriz es singular (o casi)")
         }
         _cambiar_filas(m, p, j)
         _cambiar_filas(x, p, j)
@@ -474,25 +474,25 @@ fn resolver(a: Matriz, b: Matriz) -> Result<Matriz> {
     return Ok(x)
 }
 
-# inversa(a) -> Result<Matriz>. Err si a es singular.
-fn inversa(a: Matriz) -> Result<Matriz> {
+# inv(a) -> Result<Matrix>. Err si a es singular.
+fn inv(a: Matrix) -> Result<Matrix> {
     _cuadrada(a, "inversa")
-    let r = resolver(a, identidad(a.filas))?
+    let r = solve(a, identity(a.rows))?
     return Ok(r)
 }
 
-# rango(a) -> i32: cuántas filas (o columnas) independientes tiene.
-fn rango(a: Matriz) -> i32 {
-    let m = copia(a)
+# rank(a) -> i32: cuántas filas (o columnas) independientes tiene.
+fn rank(a: Matrix) -> i32 {
+    let m = copy(a)
     let tol = _umbral(a)
     let mut r = 0
     let mut j = 0
-    while j < m.cols and r < m.filas {
+    while j < m.cols and r < m.rows {
         let p = _pivote(m, r, j)
         if abs(_g(m, p, j)) > tol {
             _cambiar_filas(m, p, r)
             let piv = _g(m, r, j)
-            for i in r + 1..m.filas {
+            for i in r + 1..m.rows {
                 let f = _g(m, i, j) / piv
                 for c in j..m.cols {
                     _p(m, i, c, _g(m, i, c) - f * _g(m, r, c))
@@ -507,19 +507,19 @@ fn rango(a: Matriz) -> i32 {
 
 # ---- mínimos cuadrados (QR de Householder) ---------------------------------------------------
 
-# minimos_cuadrados(a, b) -> Result<Matriz>: el x (n x k) que minimiza |a x - b| con a de m x n, m >= n.
+# lstsq(a, b) -> Result<Matrix>: el x (n x k) que minimiza |a x - b| con a de m x n, m >= n.
 # Err si hay menos ecuaciones que incógnitas o si las columnas de a no son independientes.
-fn minimos_cuadrados(a: Matriz, b: Matriz) -> Result<Matriz> {
-    let m = a.filas
+fn lstsq(a: Matrix, b: Matrix) -> Result<Matrix> {
+    let m = a.rows
     let n = a.cols
-    if b.filas != m {
-        panic("algebra.minimos_cuadrados: a tiene " + a_texto(m) + " filas y b " + a_texto(b.filas))
+    if b.rows != m {
+        panic("algebra.lstsq: a tiene " + to_str(m) + " filas y b " + to_str(b.rows))
     }
     if m < n {
-        return Err("algebra.minimos_cuadrados: hay menos ecuaciones (" + a_texto(m) + ") que incógnitas (" + a_texto(n) + ")")
+        return Err("algebra.lstsq: hay menos ecuaciones (" + to_str(m) + ") que incógnitas (" + to_str(n) + ")")
     }
-    let r = copia(a)
-    let y = copia(b)
+    let r = copy(a)
+    let y = copy(b)
     let tol = _umbral(a)
     let v: Vec<f64> = vec_new()
     for i in 0..m {
@@ -533,7 +533,7 @@ fn minimos_cuadrados(a: Matriz, b: Matriz) -> Result<Matriz> {
         }
         let nrm = sqrt(s)
         if nrm <= tol {
-            return Err("algebra.minimos_cuadrados: las columnas de la matriz no son independientes")
+            return Err("algebra.lstsq: las columnas de la matriz no son independientes")
         }
         let alfa = if _g(r, j, j) > 0.0 { 0.0 - nrm } else { nrm }
         let mut vv = 0.0
@@ -564,11 +564,11 @@ fn minimos_cuadrados(a: Matriz, b: Matriz) -> Result<Matriz> {
             }
         }
         if abs(_g(r, j, j)) <= tol {
-            return Err("algebra.minimos_cuadrados: las columnas de la matriz no son independientes")
+            return Err("algebra.lstsq: las columnas de la matriz no son independientes")
         }
     }
     # r x = (Q^T b) en las primeras n filas
-    let x = matriz(n, b.cols)
+    let x = matrix(n, b.cols)
     for c in 0..b.cols {
         let mut i = n - 1
         while i >= 0 {
@@ -585,27 +585,27 @@ fn minimos_cuadrados(a: Matriz, b: Matriz) -> Result<Matriz> {
 
 # ---- valores y vectores propios (Jacobi, matrices simétricas) --------------------------------
 
-struct Propios {
-    valores: Matriz
-    vectores: Matriz
+struct Eigen {
+    values: Matrix
+    vectors: Matrix
 }
 
-# propios(a) -> Result<Propios>: los valores propios de menor a mayor (una columna de n) y los vectores
+# eig(a) -> Result<Eigen>: los valores propios de menor a mayor (una columna de n) y los vectores
 # propios como columnas de una matriz de n x n, cada uno de largo 1 y con su número de mayor valor
 # absoluto positivo (así el resultado no depende de un signo arbitrario). Err si a no es simétrica.
-fn propios(a: Matriz) -> Result<Propios> {
+fn eig(a: Matrix) -> Result<Eigen> {
     _cuadrada(a, "propios")
-    let n = a.filas
+    let n = a.rows
     let escala_a = _maximo_abs(a)
     for i in 0..n {
         for j in i + 1..n {
             if abs(_g(a, i, j) - _g(a, j, i)) > 1.0e-12 * max(1.0, escala_a) {
-                return Err("algebra.propios: la matriz no es simétrica")
+                return Err("algebra.eig: la matriz no es simétrica")
             }
         }
     }
-    let m = copia(a)
-    let q = identidad(n)
+    let m = copy(a)
+    let q = identity(n)
     let mut vuelta = 0
     let mut sigue = n > 1
     while sigue and vuelta < 100 {
@@ -655,8 +655,8 @@ fn propios(a: Matriz) -> Result<Propios> {
         }
     }
     # ordenar de menor a mayor (selección) y normalizar el signo de cada vector
-    let valores = matriz(n, 1)
-    let vectores = matriz(n, n)
+    let valores = matrix(n, 1)
+    let vectores = matrix(n, n)
     let usado: Vec<i32> = vec_new()
     for i in 0..n {
         usado.push(0)
@@ -681,5 +681,5 @@ fn propios(a: Matriz) -> Result<Propios> {
             _p(vectores, k, col, sg * _g(q, k, b))
         }
     }
-    return Ok(Propios { valores: valores, vectores: vectores })
+    return Ok(Eigen { values: valores, vectors: vectores })
 }

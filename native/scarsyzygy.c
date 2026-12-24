@@ -1,15 +1,15 @@
-// Tablas de finales Syzygy para SCAR, con Fathom (native/fathom, licencia MIT,
-// de Ronald de Man, basil00 y Jon Dart).
+// Syzygy endgame tables for SCAR, with Fathom (native/fathom, MIT license,
+// by Ronald de Man, basil00 and Jon Dart).
 //
-//   scar_tb_iniciar(ruta) -> i32        cuántas piezas cubren las tablas (0: ninguna)
-//   scar_tb_wdl(blancas, negras, reyes, damas, torres, alfiles, caballos, peones,
-//               al_paso, turno) -> i32  0 pierde, 1 pierde (50 jugadas), 2 tablas,
-//                                       3 gana (50 jugadas), 4 gana; -1 no se sabe
-//   scar_tb_raiz(... , medio, al_paso, turno) -> i32
-//       la mejor jugada: desde | hasta << 6 | corona << 12 | wdl << 16, o -1
+//   scar_tb_init(path) -> i32        how many pieces the tables cover (0: none)
+//   scar_tb_wdl(white, black, kings, queens, rooks, bishops, knights, pawns,
+//               en_passant, turn) -> i32  0 loses, 1 loses (50 moves), 2 draw,
+//                                       3 wins (50 moves), 4 wins; -1 unknown
+//   scar_tb_raiz(... , half_moves, en_passant, turn) -> i32
+//       the best move: from | to << 6 | promotion << 12 | wdl << 16, or -1
 //
-// Casillas: a1 = 0 ... h8 = 63 (bitboards de u64). turno: 0 blancas, 1 negras.
-// al_paso: la casilla (0 si no hay).
+// Squares: a1 = 0 ... h8 = 63 (u64 bitboards). turn: 0 white, 1 black.
+// en_passant: the square (0 if there is none).
 #include <stdint.h>
 #include <stdbool.h>
 #include "fathom/tbprobe.c"
@@ -17,11 +17,11 @@
 #include <pthread.h>
 #include <string.h>
 
-// Se puede llamar desde varias regiones a la vez: carga una sola vez por carpeta.
+// It may be called from several regions at once: it loads only once per folder.
 static pthread_mutex_t scar_tb_cerrojo = PTHREAD_MUTEX_INITIALIZER;
 static char scar_tb_ruta[4096];
 
-int scar_tb_iniciar(const char *ruta) {
+int scar_tb_init(const char *ruta) {
     pthread_mutex_lock(&scar_tb_cerrojo);
     if (strcmp(ruta, scar_tb_ruta) != 0) {
         if (!tb_init(ruta)) {
@@ -36,8 +36,8 @@ int scar_tb_iniciar(const char *ruta) {
     return n;
 }
 
-// Fathom no revisa la posición (con algo raro, aborta): un rey de cada lado,
-// no pegados, y sin peones en la primera ni la última fila.
+// Fathom does not check the position (with something odd, it aborts): one king on each side,
+// not adjacent, and no pawns on the first or last rank.
 static int scar_tb_valida(uint64_t b, uint64_t n, uint64_t k, uint64_t p) {
     if ((b & n) != 0) return 0;
     uint64_t kb = k & b, kn = k & n;

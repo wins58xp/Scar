@@ -1,0 +1,106 @@
+# lib/stats, probada con lib/testing.
+#
+# Media, mediana, moda, desviación, percentiles como numpy, correlación de
+# Pearson y de Spearman, regresión lineal y polinómica, histograma y ventanas
+# móviles, con datos chicos cuyos resultados se saben a mano. La comparación con
+# statistics y numpy, sobre 88 conjuntos de datos al azar, está en
+# tests/test_stats_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "stats"
+
+fn s_de(a: Vec<f64>) -> stats.Series {
+    return stats.series(a)
+}
+
+fn lista(s: stats.Series) -> str {
+    let mut t = ""
+    for i in 0..stats.count(s) {
+        if i > 0 {
+            t = t + " "
+        }
+        t = t + to_str(stats.get(s, i))
+    }
+    return t
+}
+
+fn correr(t: testing.Test) -> Result<i32> {
+    testing.section(t, "centro y dispersión")
+    let d = s_de([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])
+    testing.check_eq_i32(t, stats.count(d), 8, "cantidad")
+    testing.check_eq_f64(t, stats.sum(d), 40.0, "suma")
+    testing.check_eq_f64(t, stats.mean(d), 5.0, "media")
+    testing.check_eq_f64(t, stats.median(d), 4.5, "mediana de un largo par")
+    testing.check_eq_f64(t, stats.mode(d), 4.0, "moda")
+    testing.check_eq_f64(t, stats.minimum(d), 2.0, "mínimo")
+    testing.check_eq_f64(t, stats.maximum(d), 9.0, "máximo")
+    testing.check_eq_f64(t, stats.spread(d), 7.0, "rango")
+    testing.check_eq_f64(t, stats.pvariance(d), 4.0, "varianza de población")
+    testing.check_eq_f64(t, stats.pstdev(d), 2.0, "desviación de población")
+    testing.check_near(t, stats.variance(d), 32.0 / 7.0, 1e-14, "varianza de muestra (n - 1)")
+    testing.check_near(t, stats.stdev(d), sqrt(32.0 / 7.0), 1e-14, "desviación de muestra")
+    testing.check_eq_f64(t, stats.median(s_de([3.0, 1.0, 2.0])), 2.0, "mediana de un largo impar")
+    testing.check_eq_f64(t, stats.mode(s_de([5.0, 1.0, 1.0, 5.0, 2.0])), 5.0, "moda con empate: la que apareció primero")
+    testing.check(t, stats.mean(stats.new()) != stats.mean(stats.new()), "serie vacía: NaN")
+    testing.check_near(t, stats.mean(s_de([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])), 0.55, 1e-16, "suma compensada")
+    testing.check_eq_f64(t, stats.mad(s_de([1.0, 1.0, 2.0, 2.0, 4.0, 6.0, 9.0])), 1.0, "desviación mediana absoluta")
+
+    testing.section(t, "percentiles como numpy")
+    let p = s_de([15.0, 20.0, 35.0, 40.0, 50.0])
+    testing.check_eq_f64(t, stats.percentile(p, 0.0), 15.0, "percentil 0")
+    testing.check_eq_f64(t, stats.percentile(p, 100.0), 50.0, "percentil 100")
+    testing.check_eq_f64(t, stats.percentile(p, 50.0), 35.0, "percentil 50")
+    testing.check_eq_f64(t, stats.percentile(p, 40.0), 29.0, "percentil 40 interpola")
+    testing.check_near(t, stats.quantile(p, 0.9), 46.0, 1e-12, "cuantil 0.9")
+    testing.check_eq_f64(t, stats.iqr(p), 20.0, "rango intercuartil")
+    testing.check(t, stats.percentile(p, 101.0) != stats.percentile(p, 101.0), "fuera de rango: NaN")
+
+    testing.section(t, "correlación")
+    let x = s_de([1.0, 2.0, 3.0, 4.0, 5.0])
+    let y = s_de([2.0, 4.0, 5.0, 4.0, 5.0])
+    testing.check_near(t, stats.covariance(x, y), 1.5, 1e-14, "covarianza")
+    testing.check_near(t, stats.correlation(x, y), 0.7745966692414834, 1e-14, "correlación de Pearson")
+    testing.check_near(t, stats.correlation(x, s_de([10.0, 8.0, 6.0, 4.0, 2.0])), 0.0 - 1.0, 1e-14, "correlación -1")
+    testing.check_eq_str(t, lista(stats.ranks(s_de([10.0, 20.0, 20.0, 5.0]))), "2.0 3.5 3.5 1.0", "rangos con empate")
+    testing.check_near(t, stats.spearman(x, s_de([1.0, 8.0, 27.0, 64.0, 125.0])), 1.0, 1e-14, "Spearman con una relación creciente")
+
+    testing.section(t, "regresión")
+    let r = stats.linear_regression(s_de([1.0, 2.0, 3.0, 4.0]), s_de([3.0, 5.0, 7.0, 9.0]))
+    testing.check_near(t, r.slope, 2.0, 1e-13, "pendiente")
+    testing.check_near(t, r.intercept, 1.0, 1e-13, "intercepto")
+    testing.check_near(t, r.r2, 1.0, 1e-13, "r² de una recta exacta")
+    testing.check_near(t, stats.predict(r, 10.0), 21.0, 1e-12, "predecir")
+    let r2 = stats.linear_regression(x, y)
+    testing.check_near(t, r2.slope, 0.6, 1e-14, "pendiente con ruido")
+    testing.check_near(t, r2.r2, 0.6, 1e-14, "r² = correlación²")
+    let c = stats.polyfit(s_de([0.0, 1.0, 2.0, 3.0, 4.0]), s_de([1.0, 2.0, 5.0, 10.0, 17.0]), 2)
+    testing.check_near(t, stats.get(c, 0), 1.0, 1e-10, "c0 de 1 + x²")
+    testing.check_near(t, stats.get(c, 1), 0.0, 1e-10, "c1")
+    testing.check_near(t, stats.get(c, 2), 1.0, 1e-10, "c2")
+    testing.check_near(t, stats.polyval(c, 5.0), 26.0, 1e-9, "evaluar")
+
+    testing.section(t, "histograma y ventanas móviles")
+    let h = stats.histogram(s_de([1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 5.0]), 4)
+    testing.check_eq_i32(t, h.get(0).unwrap_or(0) * 1000 + h.get(1).unwrap_or(0) * 100 + h.get(2).unwrap_or(0) * 10 + h.get(3).unwrap_or(0), 1235, "cuentas 1 2 3 5, como numpy")
+    let v = s_de([1.0, 5.0, 2.0, 8.0, 3.0, 9.0])
+    testing.check_eq_str(t, lista(stats.rolling_mean(v, 3)), "2.6666666666666665 5.0 4.333333333333333 6.666666666666667", "media móvil")
+    testing.check_eq_str(t, lista(stats.rolling_median(v, 3)), "2.0 5.0 3.0 8.0", "mediana móvil")
+    testing.check_eq_i32(t, stats.count(stats.rolling_median(v, 7)), 0, "ventana más larga que los datos")
+    testing.check_eq_str(t, lista(stats.cumsum(s_de([1.0, 2.0, 3.0]))), "1.0 3.0 6.0", "suma acumulada")
+    testing.check_eq_str(t, lista(stats.normalize(s_de([2.0, 4.0, 6.0]))), "0.0 0.5 1.0", "normalizar")
+    testing.check_near(t, stats.mean(stats.zscore(d)), 0.0, 1e-15, "el zscore tiene media 0")
+    testing.check_near(t, stats.stdev(stats.zscore(d)), 1.0, 1e-14, "y desviación 1")
+
+    return Ok(testing.finish(t))
+}
+
+fn main() -> i32 {
+    let t = testing.new("lib/estadistica")
+    let r = correr(t)
+    if r.is_err() {
+        print("ERROR:", r.err())
+        return 1
+    }
+    return 0
+}

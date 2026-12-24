@@ -172,21 +172,98 @@ Dos reglas:
   ejemplo, una que devuelve el mismo struct que recibe) no se puede usar como
   valor, y el compilador lo dice.
 
-## 13.5 Lo que todavía no se puede
+## 13.5 Enums genéricos
 
-- Un `enum` genérico (`enum Opcion<T>`).
-- Un struct genérico con un `Vec` de **otro** struct genérico adentro
-  (`struct Cinta<T> { nodos: Vec<Nodo<T>> }`).
+Un enum también puede tener parámetros de tipo. Con eso se escribe una vez una
+estructura que sirve para cualquier dato, como un árbol:
+
+```scar
+enum Arbol<T> {
+    Hoja(T)
+    Rama(Arbol<T>, Arbol<T>)
+}
+
+fn hojas<T>(a: Arbol<T>) -> i32 {
+    match a {
+        Hoja(_) => { return 1 }
+        Rama(i, d) => { return hojas(i) + hojas(d) }
+    }
+}
+
+fn main() {
+    let nums = Rama(Hoja(1), Rama(Hoja(2), Hoja(3)))
+    let palabras = Rama(Hoja("sí"), Hoja("no"))
+    print(nums, hojas(nums))
+    print(palabras, hojas(palabras))
+}
+```
+
+```
+Rama(Hoja(1), Rama(Hoja(2), Hoja(3))) 3
+Rama(Hoja("sí"), Hoja("no")) 2
+```
+
+El `T` de cada valor sale de sus datos: `Hoja(1)` es un `Arbol<i32>` y
+`Hoja("sí")` un `Arbol<str>`. Una variante que no lleva ningún `T`, como `Nada`
+acá abajo, toma el tipo del lugar donde va: el `return` de una función que
+devuelve `Quizas<str>`, un `let` con el tipo escrito o el argumento de una
+función.
+
+```scar
+enum Quizas<T> {
+    Algo(T)
+    Nada
+}
+
+fn buscar(v: Vec<str>, letra: str) -> Quizas<str> {
+    for i in 0..v.len() {
+        match v.get(i) {
+            Some(p) => {
+                if p.starts_with(letra) {
+                    return Algo(p)
+                }
+            }
+            None => { }
+        }
+    }
+    return Nada
+}
+
+fn main() {
+    let mut v: Vec<str> = vec_new()
+    v.push("mar")
+    v.push("sol")
+    print(buscar(v, "s"), buscar(v, "x"))
+    let vacio: Quizas<i32> = Nada
+    print(vacio)
+}
+```
+
+```
+Algo("sol") Nada
+Nada
+```
+
+Si no hay de dónde sacarlo (`let x = Nada`, sin tipo), el compilador pide que lo
+escribas. Un struct genérico también puede ser recursivo (`struct Nodo<T> { v:
+T  hijos: Vec<Nodo<T>> }`), y un struct y un enum genéricos se pueden nombrar
+entre sí. En el binario, cada combinación que el programa usa (`Arbol<i32>`,
+`Arbol<str>`) se genera aparte, como con los structs genéricos.
+
+## 13.6 Lo que todavía no se puede
+
 - Bounds distintos de `Numeric`.
 
-## 13.6 Ejercicios
+## 13.7 Ejercicios
 
 1. Escribe `fn maximo<T: Numeric>(v: Vec<T>, si_vacio: T) -> T`.
 2. Escribe `fn filtrar(v: Vec<i32>, f: fn(i32) -> bool) -> Vec<i32>` y úsala
    para quedarte con los pares.
 3. Define `struct Rango<T: Numeric> { desde: T  hasta: T }` y una función que
    diga si un valor está adentro.
-4. Usa `colecciones.ordenar_por` (capítulo 10) para ordenar una lista de
+4. Usa `collections.sort_by` (capítulo 10) para ordenar una lista de
    structs por uno de sus campos.
+5. Escribe `enum Resultado<T> { Bien(T)  Mal(str) }` y una función
+   `fn o_bien<T>(r: Resultado<T>, si_mal: T) -> T`.
 
-El programa de este capítulo está en `ejemplos/13_genericos.scar`.
+El programa de este capítulo está en `tutorial/13_generics.scar`.

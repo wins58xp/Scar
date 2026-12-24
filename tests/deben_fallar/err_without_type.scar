@@ -1,0 +1,6 @@
+# espera: no se sabe qué es 'T' en 'Err'
+# Like that of None, the T of an Err comes from where it goes.
+fn main() {
+    let r = Err("no type")
+    print(r)
+}

@@ -1,6 +1,6 @@
 # lib/editor.scar -- un editor de texto de varias líneas para lib/gui, pensado para código.
 #
-# Letra de ancho fijo, números de línea, colores para SCAR (lib/buffer.clases), cursor y selección
+# Letra de ancho fijo, números de línea, colores para SCAR (lib/buffer.char_classes), cursor y selección
 # con el teclado y el ratón, Ctrl+C / Ctrl+X / Ctrl+V con el portapapeles del sistema, deshacer
 # (Ctrl+Z, Ctrl+Y), sangría automática, Tab y Mayús+Tab, doble clic para elegir una palabra,
 # rueda para desplazarse. El texto y las operaciones están en lib/buffer.
@@ -9,221 +9,221 @@
 #     use "editor"
 #
 #     fn main() {
-#         let ui = gui.ventana("Editor", 800, 600)
-#         let e = editor.nuevo("fn main() {\n}\n")
-#         while gui.abierta(ui) {
-#             editor.dibujar(ui, e, 0, 500)          # 0: todo el ancho; 500: de alto
+#         let ui = gui.window("Editor", 800, 600)
+#         let e = editor.new("fn main() {\n}\n")
+#         while gui.is_open(ui) {
+#             editor.draw(ui, e, 0, 500)          # 0: todo el ancho; 500: de alto
 #         }
 #     }
 #
-# `e.b` es el buffer: editor.nuevo(texto), buffer.contenido(e.b), buffer.buscar(e.b, ...) etc.
+# `e.b` es el buffer: editor.new(texto), buffer.content(e.b), buffer.find(e.b, ...) etc.
 # Usa la fuente de ancho fijo de libscarsdl (native/scarsdl.c).
 
 use "gui"
 use "buffer"
-use "texto"
+use "text"
 
 extern "C" fn scar_sdl_mods() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_portapapeles() -> str from "scarsdl"
-extern "C" fn scar_sdl_copiar(t: str) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_texto_mono(x: i32, y: i32, s: str, tam: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_texto_mono_ancho(s: str, tam: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_texto_mono_alto(tam: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_copy(t: str) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text_mono(x: i32, y: i32, s: str, tam: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text_mono_width(s: str, tam: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text_mono_height(tam: i32) -> i32 from "scarsdl"
 
 struct Editor {
     b: buffer.Buffer
     # la primera línea que se ve, y cuántos píxeles está corrido hacia la izquierda
-    desde: i32
-    izq: i32
+    top: i32
+    scroll_x: i32
     # tamaño de la letra (13, 16 o 20)
-    tam: i32
+    size: i32
     # el número de la pieza en el cuadro (para el foco) y si hay que pedirlo
     id: i32
-    pedir_foco: bool
+    want_focus: bool
     # arrastrando con el ratón: el texto, o la barra de desplazamiento
-    arrastrando: bool
-    arrastrando_barra: bool
+    dragging: bool
+    dragging_bar: bool
     # el último clic (cuadro, fila, columna), para el doble clic
-    clic_cuadro: i32
-    clic_fila: i32
-    clic_col: i32
+    click_frame: i32
+    click_row: i32
+    click_col: i32
     # el último cuadro en que se tocó el teclado o el ratón (el cursor no parpadea justo después)
-    toque: i32
+    touch_frame: i32
     # una línea marcada (un error) o -1
-    marca: i32
+    mark: i32
     # al dibujar, ubicar el cursor en el medio de la vista
-    centrar: bool
+    center: bool
     # cuántas líneas entraron en la vista la última vez (para RePág y AvPág)
-    visibles: i32
+    visible: i32
     # solo se puede mirar, seleccionar y copiar (la salida del compilador)
-    solo_lectura: bool
+    read_only: bool
     # mostrar los números de línea
-    numeros: bool
+    line_numbers: bool
     # pintar el texto con los colores de SCAR (la salida del compilador no los lleva)
-    colorear: bool
+    highlight: bool
     # los colores de cada fila de la vista, guardados mientras la línea no cambie (una cifra por
     # carácter): el texto que se pintó y su clase
     cache_t: Vec<str>
     cache_c: Vec<str>
     # líneas con un error (desde 0), para marcarlas en el margen
-    errores: Vec<i32>
+    errors: Vec<i32>
     # resaltar la llave que hace pareja con la del cursor
-    parejas: bool
+    pairs: bool
 }
 
-# editor.nuevo(texto) -> Editor
-fn nuevo(t: str) -> Editor {
+# editor.new(texto) -> Editor
+fn new(t: str) -> Editor {
     let e = Editor {
-        b: buffer.nuevo(t),
-        desde: 0,
-        izq: 0,
-        tam: 16,
+        b: buffer.new(t),
+        top: 0,
+        scroll_x: 0,
+        size: 16,
         id: 0,
-        pedir_foco: false,
-        arrastrando: false,
-        arrastrando_barra: false,
-        clic_cuadro: -100,
-        clic_fila: -1,
-        clic_col: -1,
-        toque: 0,
-        marca: -1,
-        centrar: false,
-        visibles: 20,
-        solo_lectura: false,
-        numeros: true,
-        colorear: true,
+        want_focus: false,
+        dragging: false,
+        dragging_bar: false,
+        click_frame: -100,
+        click_row: -1,
+        click_col: -1,
+        touch_frame: 0,
+        mark: -1,
+        center: false,
+        visible: 20,
+        read_only: false,
+        line_numbers: true,
+        highlight: true,
         cache_t: vec_new(),
         cache_c: vec_new(),
-        errores: vec_new(),
-        parejas: true,
+        errors: vec_new(),
+        pairs: true,
     }
     return e
 }
 
-# editor.enfocar(e): el próximo cuadro, las teclas van a este editor.
-fn enfocar(e: Editor) {
-    e.pedir_foco = true
+# editor.focus(e): el próximo cuadro, las teclas van a este editor.
+fn focus(e: Editor) {
+    e.want_focus = true
 }
 
-# editor.marcar_linea(e, n): pinta la línea n (desde 1) como línea con un error; 0 la quita.
-fn marcar_linea(e: Editor, n: i32) {
-    e.marca = n - 1
+# editor.mark_line(e, n): pinta la línea n (desde 1) como línea con un error; 0 la quita.
+fn mark_line(e: Editor, n: i32) {
+    e.mark = n - 1
 }
 
-# editor.limpiar_errores(e) y editor.agregar_error(e, n): las líneas con un error (n desde 1) llevan un
+# editor.clear_errors(e) y editor.add_error(e, n): las líneas con un error (n desde 1) llevan un
 # punto rojo en el margen y una línea ondulada debajo. Para marcar lo que dice el compilador.
-fn limpiar_errores(e: Editor) {
-    while e.errores.len() > 0 {
-        let x = e.errores.pop()
+fn clear_errors(e: Editor) {
+    while e.errors.len() > 0 {
+        let x = e.errors.pop()
     }
 }
 
-fn agregar_error(e: Editor, n: i32) {
+fn add_error(e: Editor, n: i32) {
     if n >= 1 {
-        e.errores.push(n - 1)
+        e.errors.push(n - 1)
     }
 }
 
 fn _tiene_error(e: Editor, f: i32) -> bool {
-    for i in 0..e.errores.len() {
-        if e.errores.get(i).unwrap_or(0 - 1) == f {
+    for i in 0..e.errors.len() {
+        if e.errors.get(i).unwrap_or(0 - 1) == f {
             return true
         }
     }
     return false
 }
 
-# editor.cerrar_pares(e, si): cerrar solo paréntesis, corchetes, llaves y comillas (ver buffer.cerrar_pares).
-fn cerrar_pares(e: Editor, si: bool) {
-    buffer.cerrar_pares(e.b, si)
+# editor.auto_pairs(e, si): cerrar solo paréntesis, corchetes, llaves y comillas (ver buffer.auto_pairs).
+fn auto_pairs(e: Editor, si: bool) {
+    buffer.auto_pairs(e.b, si)
 }
 
-# editor.comentar(e) y editor.duplicar(e): lo mismo que Ctrl+/ y Ctrl+D (buffer.comentar, buffer.duplicar).
-fn comentar(e: Editor) {
-    if not e.solo_lectura {
-        buffer.comentar(e.b)
+# editor.toggle_comment(e) y editor.duplicate(e): lo mismo que Ctrl+/ y Ctrl+D (buffer.toggle_comment, buffer.duplicate).
+fn toggle_comment(e: Editor) {
+    if not e.read_only {
+        buffer.toggle_comment(e.b)
     }
 }
 
-fn duplicar(e: Editor) {
-    if not e.solo_lectura {
-        buffer.duplicar(e.b)
+fn duplicate(e: Editor) {
+    if not e.read_only {
+        buffer.duplicate(e.b)
     }
 }
 
-# editor.ir_a_linea(e, n): lleva el cursor a la línea n (desde 1) y la muestra en el medio.
-fn ir_a_linea(e: Editor, n: i32) {
-    buffer.ir_a_linea(e.b, n)
-    e.centrar = true
+# editor.goto_line(e, n): lleva el cursor a la línea n (desde 1) y la muestra en el medio.
+fn goto_line(e: Editor, n: i32) {
+    buffer.goto_line(e.b, n)
+    e.center = true
 }
 
-# editor.mostrar_cursor(e): la próxima vez que se dibuje, la vista incluye el cursor.
-fn mostrar_cursor(e: Editor) {
-    e.b.mover = true
+# editor.show_cursor(e): la próxima vez que se dibuje, la vista incluye el cursor.
+fn show_cursor(e: Editor) {
+    e.b.moved = true
 }
 
-# editor.solo_lectura(e, si): con true, el editor solo deja mirar, seleccionar y copiar.
-fn solo_lectura(e: Editor, si: bool) {
-    e.solo_lectura = si
+# editor.read_only(e, si): con true, el editor solo deja mirar, seleccionar y copiar.
+fn read_only(e: Editor, si: bool) {
+    e.read_only = si
 }
 
-# editor.numeros(e, si): mostrar (o no) los números de línea.
-fn numeros(e: Editor, si: bool) {
-    e.numeros = si
+# editor.line_numbers(e, si): mostrar (o no) los números de línea.
+fn line_numbers(e: Editor, si: bool) {
+    e.line_numbers = si
 }
 
-# editor.colorear(e, si): pintar (o no) el texto con los colores de SCAR.
-fn colorear(e: Editor, si: bool) {
-    e.colorear = si
+# editor.highlight(e, si): pintar (o no) el texto con los colores de SCAR.
+fn highlight(e: Editor, si: bool) {
+    e.highlight = si
 }
 
-# editor.modificadores() -> i32: las teclas modificadoras apretadas ahora, sumadas: 1 Mayús, 2 Ctrl,
+# editor.modifiers() -> i32: las teclas modificadoras apretadas ahora, sumadas: 1 Mayús, 2 Ctrl,
 # 4 Alt (para atajos como Ctrl+S).
-fn modificadores() -> i32 {
+fn modifiers() -> i32 {
     return scar_sdl_mods()
 }
 
-# editor.seleccionar_todo(e), editor.copiar(e), editor.cortar(e), editor.pegar(e), editor.deshacer(e),
-# editor.rehacer(e): lo mismo que hacen Ctrl+A, C, X, V, Z e Y adentro del editor, para llamarlas desde
+# editor.select_all(e), editor.copy(e), editor.cut(e), editor.paste(e), editor.undo(e),
+# editor.redo(e): lo mismo que hacen Ctrl+A, C, X, V, Z e Y adentro del editor, para llamarlas desde
 # un menú o un botón. Cortar, pegar, deshacer y rehacer no hacen nada si el editor es de solo lectura.
-fn seleccionar_todo(e: Editor) {
-    buffer.seleccionar_todo(e.b)
+fn select_all(e: Editor) {
+    buffer.select_all(e.b)
 }
 
-fn copiar(e: Editor) {
-    if buffer.hay_sel(e.b) {
-        scar_sdl_copiar(buffer.sel_texto(e.b))
+fn copy(e: Editor) {
+    if buffer.has_sel(e.b) {
+        scar_sdl_copy(buffer.sel_text(e.b))
     }
 }
 
-fn cortar(e: Editor) {
-    if not e.solo_lectura and buffer.hay_sel(e.b) {
-        scar_sdl_copiar(buffer.sel_texto(e.b))
-        buffer.borrar_sel(e.b)
+fn cut(e: Editor) {
+    if not e.read_only and buffer.has_sel(e.b) {
+        scar_sdl_copy(buffer.sel_text(e.b))
+        buffer.delete_sel(e.b)
     }
 }
 
-fn pegar(e: Editor) {
-    if not e.solo_lectura {
-        buffer.pegar(e.b, scar_sdl_portapapeles())
+fn paste(e: Editor) {
+    if not e.read_only {
+        buffer.paste(e.b, scar_sdl_portapapeles())
     }
 }
 
-fn deshacer(e: Editor) {
-    if not e.solo_lectura {
-        buffer.deshacer(e.b)
+fn undo(e: Editor) {
+    if not e.read_only {
+        buffer.undo(e.b)
     }
 }
 
-fn rehacer(e: Editor) {
-    if not e.solo_lectura {
-        buffer.rehacer(e.b)
+fn redo(e: Editor) {
+    if not e.read_only {
+        buffer.redo(e.b)
     }
 }
 
-# editor.tamano(e, tam): el tamaño de la letra (13, 16 o 20).
-fn tamano(e: Editor, tam: i32) {
-    e.tam = tam
+# editor.font_size(e, tam): el tamaño de la letra (13, 16 o 20).
+fn font_size(e: Editor, tam: i32) {
+    e.size = tam
 }
 
 # ---- colores ---------------------------------------------------------------------------------------
@@ -239,7 +239,7 @@ fn _mezcla(a: i32, b: i32, t: i32) -> i32 {
     return (r << 16) | (g << 8) | bl
 }
 
-# El color de una clase de buffer.clases, con paleta clara u oscura según el fondo del tema.
+# El color de una clase de buffer.char_classes, con paleta clara u oscura según el fondo del tema.
 fn _color(ui: gui.Ui, oscuro: bool, clase: i32) -> i32 {
     if oscuro {
         if clase == 1 {
@@ -280,7 +280,7 @@ fn _color(ui: gui.Ui, oscuro: bool, clase: i32) -> i32 {
             return 7888422
         }
     }
-    return ui.c_texto
+    return ui.c_text
 }
 
 # ---- teclado ----------------------------------------------------------------------------------------
@@ -290,105 +290,105 @@ fn _teclas(ui: gui.Ui, e: Editor) {
     let mayus = (m & 1) != 0
     let ctrl = (m & 2) != 0
     let mut hizo = false
-    let rw = not e.solo_lectura
+    let rw = not e.read_only
     if ctrl {
-        if gui.tecla_pulsada(ui, 4) {
-            buffer.seleccionar_todo(e.b)
+        if gui.key_raw(ui, 4) {
+            buffer.select_all(e.b)
             hizo = true
         }
-        if gui.tecla_pulsada(ui, 6) and buffer.hay_sel(e.b) {
-            scar_sdl_copiar(buffer.sel_texto(e.b))
+        if gui.key_raw(ui, 6) and buffer.has_sel(e.b) {
+            scar_sdl_copy(buffer.sel_text(e.b))
             hizo = true
         }
-        if rw and gui.tecla_pulsada(ui, 27) and buffer.hay_sel(e.b) {
-            scar_sdl_copiar(buffer.sel_texto(e.b))
-            buffer.borrar_sel(e.b)
+        if rw and gui.key_raw(ui, 27) and buffer.has_sel(e.b) {
+            scar_sdl_copy(buffer.sel_text(e.b))
+            buffer.delete_sel(e.b)
             hizo = true
         }
-        if rw and gui.tecla_pulsada(ui, 25) {
-            buffer.pegar(e.b, scar_sdl_portapapeles())
+        if rw and gui.key_raw(ui, 25) {
+            buffer.paste(e.b, scar_sdl_portapapeles())
             hizo = true
         }
-        if rw and gui.tecla_pulsada(ui, 29) {
+        if rw and gui.key_raw(ui, 29) {
             if mayus {
-                buffer.rehacer(e.b)
+                buffer.redo(e.b)
             } else {
-                buffer.deshacer(e.b)
+                buffer.undo(e.b)
             }
             hizo = true
         }
-        if rw and gui.tecla_pulsada(ui, 28) {
-            buffer.rehacer(e.b)
+        if rw and gui.key_raw(ui, 28) {
+            buffer.redo(e.b)
             hizo = true
         }
         # Ctrl+D duplica; Ctrl+/ comenta (la tecla de la / en un teclado de EE. UU.: en uno
         # latinoamericano o español es la del guion, al lado del punto)
-        if rw and gui.tecla_pulsada(ui, 7) {
-            buffer.duplicar(e.b)
+        if rw and gui.key_raw(ui, 7) {
+            buffer.duplicate(e.b)
             hizo = true
         }
-        if rw and gui.tecla_pulsada(ui, 56) {
-            buffer.comentar(e.b)
+        if rw and gui.key_raw(ui, 56) {
+            buffer.toggle_comment(e.b)
             hizo = true
         }
     }
-    if gui.tecla_pulsada(ui, 80) {
-        buffer.izquierda(e.b, mayus, ctrl)
+    if gui.key_raw(ui, 80) {
+        buffer.left(e.b, mayus, ctrl)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 79) {
-        buffer.derecha(e.b, mayus, ctrl)
+    if gui.key_raw(ui, 79) {
+        buffer.right(e.b, mayus, ctrl)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 82) {
-        buffer.arriba(e.b, mayus)
+    if gui.key_raw(ui, 82) {
+        buffer.up(e.b, mayus)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 81) {
-        buffer.abajo(e.b, mayus)
+    if gui.key_raw(ui, 81) {
+        buffer.down(e.b, mayus)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 74) {
-        buffer.inicio(e.b, mayus, ctrl)
+    if gui.key_raw(ui, 74) {
+        buffer.home(e.b, mayus, ctrl)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 77) {
-        buffer.fin(e.b, mayus, ctrl)
+    if gui.key_raw(ui, 77) {
+        buffer.end(e.b, mayus, ctrl)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 75) {
-        buffer.pagina(e.b, 0 - max(e.visibles - 1, 1), mayus)
+    if gui.key_raw(ui, 75) {
+        buffer.page(e.b, 0 - max(e.visible - 1, 1), mayus)
         hizo = true
     }
-    if gui.tecla_pulsada(ui, 78) {
-        buffer.pagina(e.b, max(e.visibles - 1, 1), mayus)
+    if gui.key_raw(ui, 78) {
+        buffer.page(e.b, max(e.visible - 1, 1), mayus)
         hizo = true
     }
-    if rw and gui.tecla_pulsada(ui, 42) {
-        buffer.borrar_atras(e.b, ctrl)
+    if rw and gui.key_raw(ui, 42) {
+        buffer.backspace(e.b, ctrl)
         hizo = true
     }
-    if rw and gui.tecla_pulsada(ui, 76) {
-        buffer.borrar_adelante(e.b, ctrl)
+    if rw and gui.key_raw(ui, 76) {
+        buffer.delete_forward(e.b, ctrl)
         hizo = true
     }
-    if rw and gui.tecla_pulsada(ui, 40) {
+    if rw and gui.key_raw(ui, 40) {
         buffer.enter(e.b)
         hizo = true
     }
-    if rw and gui.tecla_pulsada(ui, 43) {
+    if rw and gui.key_raw(ui, 43) {
         buffer.tab(e.b, mayus)
         hizo = true
     }
     if not ctrl and rw {
-        let t = gui.escrito(ui)
+        let t = gui.typed(ui)
         if len(t) > 0 {
-            buffer.escribir(e.b, t)
+            buffer.type_text(e.b, t)
             hizo = true
         }
     }
     if hizo {
-        e.toque = ui.cuadro
+        e.touch_frame = ui.frame
     }
 }
 
@@ -396,11 +396,11 @@ fn _teclas(ui: gui.Ui, e: Editor) {
 
 # buffer de ancho de una letra
 fn _cw(e: Editor) -> i32 {
-    return scar_sdl_texto_mono_ancho("0", e.tam)
+    return scar_sdl_text_mono_width("0", e.size)
 }
 
 fn _lh(e: Editor) -> i32 {
-    return scar_sdl_texto_mono_alto(e.tam) + 2
+    return scar_sdl_text_mono_height(e.size) + 2
 }
 
 fn _cifras(n: i32) -> i32 {
@@ -415,12 +415,12 @@ fn _cifras(n: i32) -> i32 {
 
 # La fila y la columna del texto que están bajo el punto (mx, my) de la ventana.
 fn _fila_en(e: Editor, y0: i32, my: i32) -> i32 {
-    return e.desde + (my - y0) / _lh(e)
+    return e.top + (my - y0) / _lh(e)
 }
 
 fn _col_en(e: Editor, x0: i32, mx: i32) -> i32 {
     let cw = _cw(e)
-    return (mx - x0 + e.izq + cw / 2) / cw
+    return (mx - x0 + e.scroll_x + cw / 2) / cw
 }
 
 # Las clases de color de la línea `s` que está en la fila `i` de la vista, como un texto de cifras (se
@@ -445,12 +445,12 @@ fn _clases_de(e: Editor, i: i32, s: str) -> str {
         }
     }
     if cacheado == false {
-        let cl = buffer.clases(s)
+        let cl = buffer.char_classes(s)
         let n = cl.len()
         for k in 0..n {
             let mut o = cl.get(k)
             while let Some(v) = o {
-                r = r + a_texto(v)
+                r = r + to_str(v)
                 o = None
             }
         }
@@ -469,95 +469,95 @@ fn _clases_de(e: Editor, i: i32, s: str) -> str {
     return r
 }
 
-# editor.dibujar(ui, e, ancho, alto) -> bool: dibuja el editor y atiende el teclado y el ratón.
+# editor.draw(ui, e, ancho, alto) -> bool: dibuja el editor y atiende el teclado y el ratón.
 # ancho 0: todo el que queda. Devuelve true si el texto cambió en este cuadro.
-fn dibujar(ui: gui.Ui, e: Editor, ancho: i32, alto: i32) -> bool {
-    let cambios0 = e.b.cambios
-    let id = gui.pieza_id(ui)
+fn draw(ui: gui.Ui, e: Editor, ancho: i32, alto: i32) -> bool {
+    let cambios0 = e.b.changes
+    let id = gui.widget_id(ui)
     e.id = id
     let mut w = ancho
     if w <= 0 {
-        w = gui.ancho_libre(ui)
+        w = gui.free_width(ui)
     }
-    let l = gui.reservar(ui, w, alto)
+    let l = gui.reserve(ui, w, alto)
     let cw = _cw(e)
     let lh = _lh(e)
-    let n = buffer.n_lineas(e.b)
+    let n = buffer.line_count(e.b)
     let mut gutter = (max(_cifras(n), 3) + 2) * cw
-    if e.numeros == false {
+    if e.line_numbers == false {
         gutter = 10
     }
     let barra = 12
     let x0 = l.x + gutter
     let ancho_texto = w - gutter - barra
     let vis = max(alto / lh, 1)
-    e.visibles = vis
+    e.visible = vis
 
     # foco: un clic adentro lo toma, un clic afuera lo suelta
-    let dentro = gui.encima(ui, l.x, l.y, w - barra, alto)
-    if gui.apretado_en(ui, l.x, l.y, w, alto) {
-        if gui.encima(ui, l.x, l.y, w - barra, alto) {
-            ui.foco = id
+    let dentro = gui.hovered(ui, l.x, l.y, w - barra, alto)
+    if gui.pressed_in(ui, l.x, l.y, w, alto) {
+        if gui.hovered(ui, l.x, l.y, w - barra, alto) {
+            ui.focus = id
         } else {
-            e.arrastrando_barra = true
+            e.dragging_bar = true
         }
     } else {
-        if gui.apretado_en(ui, 0, 0, ui.ancho, ui.alto) {
-            if ui.foco == id {
-                ui.foco = -1
+        if gui.pressed_in(ui, 0, 0, ui.width, ui.height) {
+            if ui.focus == id {
+                ui.focus = -1
             }
         }
     }
-    # el foco pedido con editor.enfocar va después de mirar los clics: el clic que lo pidió (en una
+    # el foco pedido con editor.focus va después de mirar los clics: el clic que lo pidió (en una
     # pestaña, en un problema) cae afuera del editor y si no lo soltaría en el mismo cuadro. Y en ese
     # cuadro no se atiende el teclado: la tecla que hizo pedirlo (Enter en "ir a la línea") ya se usó.
-    let recien = e.pedir_foco
-    if e.pedir_foco {
-        ui.foco = id
-        e.pedir_foco = false
+    let recien = e.want_focus
+    if e.want_focus {
+        ui.focus = id
+        e.want_focus = false
     }
-    let foco = ui.foco == id
+    let foco = ui.focus == id
 
     # el ratón
-    let mx = gui.raton_x(ui)
-    let my = gui.raton_y(ui)
-    if gui.apretado_en(ui, x0, l.y, ancho_texto, alto) {
+    let mx = gui.mouse_x(ui)
+    let my = gui.mouse_y(ui)
+    if gui.pressed_in(ui, x0, l.y, ancho_texto, alto) {
         let f = _fila_en(e, l.y, my)
         let c = _col_en(e, x0, mx)
         let mayus = (scar_sdl_mods() & 1) != 0
-        if ui.cuadro - e.clic_cuadro < 25 and f == e.clic_fila and abs(c - e.clic_col) <= 1 {
-            buffer.mover_a(e.b, f, c, false)
-            buffer.seleccionar_palabra(e.b)
-            e.arrastrando = false
-            e.clic_cuadro = -100
+        if ui.frame - e.click_frame < 25 and f == e.click_row and abs(c - e.click_col) <= 1 {
+            buffer.move_to(e.b, f, c, false)
+            buffer.select_word(e.b)
+            e.dragging = false
+            e.click_frame = -100
         } else {
-            buffer.mover_a(e.b, f, c, mayus)
-            e.arrastrando = true
-            e.clic_cuadro = ui.cuadro
-            e.clic_fila = f
-            e.clic_col = c
+            buffer.move_to(e.b, f, c, mayus)
+            e.dragging = true
+            e.click_frame = ui.frame
+            e.click_row = f
+            e.click_col = c
         }
-        e.toque = ui.cuadro
+        e.touch_frame = ui.frame
     } else {
-        if e.arrastrando and gui.raton_abajo(ui) {
-            buffer.mover_a(e.b, _fila_en(e, l.y, my), _col_en(e, x0, mx), true)
-            e.toque = ui.cuadro
+        if e.dragging and gui.mouse_down(ui) {
+            buffer.move_to(e.b, _fila_en(e, l.y, my), _col_en(e, x0, mx), true)
+            e.touch_frame = ui.frame
         }
     }
-    if gui.soltado(ui) {
-        e.arrastrando = false
-        e.arrastrando_barra = false
+    if gui.released(ui) {
+        e.dragging = false
+        e.dragging_bar = false
     }
-    if e.arrastrando_barra and gui.raton_abajo(ui) and n > vis {
+    if e.dragging_bar and gui.mouse_down(ui) and n > vis {
         let frac = max(0, min(my - l.y, alto)) * 1000 / max(alto, 1)
-        e.desde = frac * (n - vis) / 1000
+        e.top = frac * (n - vis) / 1000
     }
-    let rueda = gui.rueda(ui)
-    if rueda != 0 and gui.encima(ui, l.x, l.y, w, alto) {
+    let rueda = gui.wheel(ui)
+    if rueda != 0 and gui.hovered(ui, l.x, l.y, w, alto) {
         if (scar_sdl_mods() & 1) != 0 {
-            e.izq = max(0, e.izq - rueda * 3 * cw)
+            e.scroll_x = max(0, e.scroll_x - rueda * 3 * cw)
         } else {
-            e.desde = e.desde - rueda * 3
+            e.top = e.top - rueda * 3
         }
     }
 
@@ -567,62 +567,62 @@ fn dibujar(ui: gui.Ui, e: Editor, ancho: i32, alto: i32) -> bool {
     }
 
     # que el cursor se vea
-    if e.centrar {
-        e.desde = e.b.fila - vis / 2
-        e.centrar = false
-        e.b.mover = true
+    if e.center {
+        e.top = e.b.row - vis / 2
+        e.center = false
+        e.b.moved = true
     }
-    if e.b.mover {
-        if e.b.fila < e.desde {
-            e.desde = e.b.fila
+    if e.b.moved {
+        if e.b.row < e.top {
+            e.top = e.b.row
         }
-        if e.b.fila >= e.desde + vis {
-            e.desde = e.b.fila - vis + 1
+        if e.b.row >= e.top + vis {
+            e.top = e.b.row - vis + 1
         }
         let cx = e.b.col * cw
-        if cx < e.izq {
-            e.izq = max(0, cx - 6 * cw)
+        if cx < e.scroll_x {
+            e.scroll_x = max(0, cx - 6 * cw)
         }
-        if cx + cw > e.izq + ancho_texto - 8 {
-            e.izq = cx + cw - ancho_texto + 8 + 6 * cw
+        if cx + cw > e.scroll_x + ancho_texto - 8 {
+            e.scroll_x = cx + cw - ancho_texto + 8 + 6 * cw
         }
-        e.b.mover = false
+        e.b.moved = false
     }
-    let n2 = buffer.n_lineas(e.b)
-    e.desde = max(0, min(e.desde, n2 - 1))
-    if buffer.hay_sel(e.b) == false and e.b.col == 0 {
-        e.izq = 0
+    let n2 = buffer.line_count(e.b)
+    e.top = max(0, min(e.top, n2 - 1))
+    if buffer.has_sel(e.b) == false and e.b.col == 0 {
+        e.scroll_x = 0
     }
 
     # la llave que hace pareja con la del cursor
-    let mut par = buffer.Pareja { hay: false, f0: 0, c0: 0, f1: 0, c1: 0 }
-    if e.parejas and foco and not buffer.hay_sel(e.b) {
-        par = buffer.pareja(e.b)
+    let mut par = buffer.Pair { found: false, row0: 0, col0: 0, row1: 0, col1: 0 }
+    if e.pairs and foco and not buffer.has_sel(e.b) {
+        par = buffer.matching_pair(e.b)
     }
     # el dibujo
-    let oscuro = _luz(ui.c_fondo) < 128000
+    let oscuro = _luz(ui.c_bg) < 128000
     let c_fondo = ui.c_panel
-    let c_gutter = _mezcla(ui.c_panel, ui.c_fondo, 50)
-    let c_linea = _mezcla(ui.c_panel, ui.c_texto, 7)
-    let c_sel = _mezcla(ui.c_panel, ui.c_acento, 45)
-    gui.pintar(ui, l.x, l.y, w, alto, c_fondo)
-    gui.pintar(ui, l.x, l.y, gutter - 4, alto, c_gutter)
-    gui.recortar(ui, l.x, l.y, w - barra, alto)
-    let sf1 = buffer.sel_f1(e.b)
-    let sc1 = buffer.sel_c1(e.b)
-    let sf2 = buffer.sel_f2(e.b)
-    let sc2 = buffer.sel_c2(e.b)
-    let hay = buffer.hay_sel(e.b)
+    let c_gutter = _mezcla(ui.c_panel, ui.c_bg, 50)
+    let c_linea = _mezcla(ui.c_panel, ui.c_text, 7)
+    let c_sel = _mezcla(ui.c_panel, ui.c_accent, 45)
+    gui.fill(ui, l.x, l.y, w, alto, c_fondo)
+    gui.fill(ui, l.x, l.y, gutter - 4, alto, c_gutter)
+    gui.clip(ui, l.x, l.y, w - barra, alto)
+    let sf1 = buffer.sel_row1(e.b)
+    let sc1 = buffer.sel_col1(e.b)
+    let sf2 = buffer.sel_row2(e.b)
+    let sc2 = buffer.sel_col2(e.b)
+    let hay = buffer.has_sel(e.b)
     for i in 0..vis {
-        let f = e.desde + i
+        let f = e.top + i
         if f < n2 {
             let y = l.y + i * lh
-            let s = buffer.linea(e.b, f)
-            if f == e.b.fila and foco {
-                gui.pintar(ui, x0 - 4, y, w - gutter + 4, lh, c_linea)
+            let s = buffer.line(e.b, f)
+            if f == e.b.row and foco {
+                gui.fill(ui, x0 - 4, y, w - gutter + 4, lh, c_linea)
             }
-            if f == e.marca {
-                gui.pintar(ui, l.x, y, w, lh, _mezcla(c_fondo, ui.c_mal, 30))
+            if f == e.mark {
+                gui.fill(ui, l.x, y, w, lh, _mezcla(c_fondo, ui.c_bad, 30))
             }
             # la selección
             if hay and f >= sf1 and f <= sf2 {
@@ -638,31 +638,31 @@ fn dibujar(ui: gui.Ui, e: Editor, ancho: i32, alto: i32) -> bool {
                 if f < sf2 {
                     extra = cw / 2
                 }
-                gui.pintar(ui, x0 - e.izq + a * cw, y, (z - a) * cw + extra, lh, c_sel)
+                gui.fill(ui, x0 - e.scroll_x + a * cw, y, (z - a) * cw + extra, lh, c_sel)
             }
             # un error en esta línea: un punto en el margen y una línea ondulada debajo del texto
             if _tiene_error(e, f) {
-                gui.circulo(ui, l.x + 7, y + lh / 2, 4, ui.c_mal)
+                gui.circle(ui, l.x + 7, y + lh / 2, 4, ui.c_bad)
                 let mut zx = x0
-                let fin_x = min(x0 - e.izq + max(len(s), 1) * cw, l.x + w - barra)
+                let fin_x = min(x0 - e.scroll_x + max(len(s), 1) * cw, l.x + w - barra)
                 while zx + 3 < fin_x {
-                    gui.trazo(ui, zx, y + lh - 2, zx + 3, y + lh - 4, ui.c_mal)
-                    gui.trazo(ui, zx + 3, y + lh - 4, zx + 6, y + lh - 2, ui.c_mal)
+                    gui.line(ui, zx, y + lh - 2, zx + 3, y + lh - 4, ui.c_bad)
+                    gui.line(ui, zx + 3, y + lh - 4, zx + 6, y + lh - 2, ui.c_bad)
                     zx = zx + 6
                 }
             }
             # el número de línea
-            let num = a_texto(f + 1)
-            if e.numeros {
-                let mut c_num = ui.c_tenue
-                if f == e.b.fila {
-                    c_num = ui.c_texto
+            let num = to_str(f + 1)
+            if e.line_numbers {
+                let mut c_num = ui.c_dim
+                if f == e.b.row {
+                    c_num = ui.c_text
                 }
-                scar_sdl_texto_mono(l.x + gutter - 4 - cw - len(num) * cw, y + 1, num, e.tam, (c_num >> 16) & 255, (c_num >> 8) & 255, c_num & 255, 255)
+                scar_sdl_text_mono(l.x + gutter - 4 - cw - len(num) * cw, y + 1, num, e.size, (c_num >> 16) & 255, (c_num >> 8) & 255, c_num & 255, 255)
             }
             # el texto, de a tramos de la misma clase
             let mut cs = ""
-            if e.colorear {
+            if e.highlight {
                 cs = _clases_de(e, i, s)
             }
             let ns = len(s)
@@ -686,40 +686,40 @@ fn dibujar(ui: gui.Ui, e: Editor, ancho: i32, alto: i32) -> bool {
                         seguir = false
                     }
                 }
-                let px = x0 - e.izq + i0 * cw
+                let px = x0 - e.scroll_x + i0 * cw
                 if px < l.x + w and px + (i1 - i0) * cw > x0 {
                     let col = _color(ui, oscuro, c0)
-                    scar_sdl_texto_mono(px, y + 1, texto.subtexto(s, i0, i1), e.tam, (col >> 16) & 255, (col >> 8) & 255, col & 255, 255)
+                    scar_sdl_text_mono(px, y + 1, text.substr(s, i0, i1), e.size, (col >> 16) & 255, (col >> 8) & 255, col & 255, 255)
                 }
                 i0 = i1
             }
             # las dos llaves de la pareja, con un recuadro
-            if par.hay and f == par.f0 {
-                gui.marco(ui, x0 - e.izq + par.c0 * cw, y, cw, lh, 1, ui.c_acento)
+            if par.found and f == par.row0 {
+                gui.frame(ui, x0 - e.scroll_x + par.col0 * cw, y, cw, lh, 1, ui.c_accent)
             }
-            if par.hay and f == par.f1 {
-                gui.marco(ui, x0 - e.izq + par.c1 * cw, y, cw, lh, 1, ui.c_acento)
+            if par.found and f == par.row1 {
+                gui.frame(ui, x0 - e.scroll_x + par.col1 * cw, y, cw, lh, 1, ui.c_accent)
             }
             # el cursor
-            if f == e.b.fila and foco {
-                if ((ui.cuadro - e.toque) / 30) % 2 == 0 {
-                    gui.pintar(ui, x0 - e.izq + e.b.col * cw, y, 2, lh, ui.c_texto)
+            if f == e.b.row and foco {
+                if ((ui.frame - e.touch_frame) / 30) % 2 == 0 {
+                    gui.fill(ui, x0 - e.scroll_x + e.b.col * cw, y, 2, lh, ui.c_text)
                 }
             }
         }
     }
-    gui.sin_recortar(ui)
+    gui.unclip(ui)
     # la barra de desplazamiento
-    gui.pintar(ui, l.x + w - barra, l.y, barra, alto, c_gutter)
+    gui.fill(ui, l.x + w - barra, l.y, barra, alto, c_gutter)
     if n2 > vis {
         let alto_pulgar = max(alto * vis / n2, 24)
-        let y_pulgar = l.y + (alto - alto_pulgar) * e.desde / max(n2 - vis, 1)
-        gui.pintar(ui, l.x + w - barra + 2, y_pulgar, barra - 4, alto_pulgar, _mezcla(c_gutter, ui.c_texto, 30))
+        let y_pulgar = l.y + (alto - alto_pulgar) * e.top / max(n2 - vis, 1)
+        gui.fill(ui, l.x + w - barra + 2, y_pulgar, barra - 4, alto_pulgar, _mezcla(c_gutter, ui.c_text, 30))
     }
-    let mut c_borde = ui.c_borde
+    let mut c_borde = ui.c_border
     if foco {
-        c_borde = ui.c_acento
+        c_borde = ui.c_accent
     }
-    gui.marco(ui, l.x, l.y, w, alto, 1, c_borde)
-    return e.b.cambios != cambios0
+    gui.frame(ui, l.x, l.y, w, alto, 1, c_borde)
+    return e.b.changes != cambios0
 }

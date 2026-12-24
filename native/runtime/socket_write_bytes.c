@@ -1,16 +1,16 @@
 static Result_i32 scar_socket_write_bytes@@SUF@@(ScarSocket __scar_h, @@VEC@@ v) {
     int sock;
-    if (!scar_h_ver(__scar_h, NULL, &sock)) return Result_i32_Err(scar_aprintf("socket cerrado"));
+    if (!scar_h_get(__scar_h, NULL, &sock)) return Result_i32_Err(scar_aprintf("socket cerrado"));
     unsigned char *b = @@BYTES@@;
-    size_t enviados = 0;
-    while (enviados < (size_t)v.len) {
-        ssize_t k = SCAR_BLOQUEANDO(send(sock, b + enviados, (size_t)v.len - enviados, MSG_NOSIGNAL));
+    size_t sent_n = 0;
+    while (sent_n < (size_t)v.len) {
+        ssize_t k = SCAR_BLOCKING(send(sock, b + sent_n, (size_t)v.len - sent_n, MSG_NOSIGNAL));
         if (k < 0) {
             @@SOLTAR@@
-            char* err = scar_aprintf("error de escritura: %s", strerror(errno));
+            char* err = scar_aprintf(SCAR_TR("write error: %s", "error de escritura: %s"), strerror(errno));
             return Result_i32_Err(err);
         }
-        enviados += (size_t)k;
+        sent_n += (size_t)k;
     }
     @@SOLTAR@@
     return Result_i32_Ok(v.len);

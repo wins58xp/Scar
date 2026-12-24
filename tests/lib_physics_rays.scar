@@ -1,0 +1,35 @@
+# lib/physics: rayos y consultas. Un rayo sale de un "cañón" en (0, 0) hacia un blanco y dice a qué cuerpo
+# da, a qué distancia y con qué normal; después se le da un empujón (impulso) al cuerpo que tocó y se pregunta
+# qué hay en un punto y qué toca a qué.
+
+use "physics"
+
+fn contar(l: Vec<i32>) -> i32 {
+    return l.len()
+}
+
+fn main() -> i32 {
+    let m = physics.world(0.0, 0.0)
+    let pared = physics.box(m, 6.0, 0.0, 1.0, 6.0, 0.0)
+    let bola = physics.circle(m, 3.0, 2.0, 0.5, 1.0)
+    let cajon = physics.box(m, 3.0, 0.0 - 2.0, 1.0, 1.0, 2.0)
+    print("cuerpos " + to_str(physics.bodies(m)) + " (pared " + to_str(pared) + ", bola " + to_str(bola) + ", cajón " + to_str(cajon) + ")")
+    let r1 = physics.raycast(m, 0.0, 0.0, 1.0, 0.0, 20.0)
+    print("rayo recto: cuerpo " + to_str(r1.body) + " t " + to_str(r1.t) + " normal " + to_str(r1.nx) + " " + to_str(r1.ny))
+    let r2 = physics.raycast(m, 0.0, 0.0, 3.0, 2.0, 20.0)
+    print("rayo a la bola: cuerpo " + to_str(r2.body) + " t " + to_str(r2.t) + " punto " + to_str(r2.x) + " " + to_str(r2.y))
+    let r3 = physics.raycast(m, 0.0, 0.0, 3.0, 0.0 - 2.0, 3.0)
+    print("rayo corto al cajón (alcance 3): cuerpo " + to_str(r3.body))
+    let r4 = physics.raycast(m, 0.0, 0.0, 0.0 - 1.0, 0.0, 20.0)
+    print("rayo para atrás: cuerpo " + to_str(r4.body))
+    print("qué hay en (3, 2): " + to_str(physics.body_at(m, 3.0, 2.0)) + ", en (0, 5): " + to_str(physics.body_at(m, 0.0, 5.0)))
+    physics.impulse(m, bola, 4.0, 0.0)
+    print("la bola, con el empujón: velocidad " + to_str(physics.vx(m, bola)) + " " + to_str(physics.vy(m, bola)))
+    physics.impulse(m, pared, 4.0, 0.0)
+    print("la pared (fija) sigue quieta: " + to_str(physics.vx(m, pared)))
+    for i in 0..30 {
+        physics.step(m, 1.0 / 60.0)
+    }
+    print("la bola tocó a " + to_str(contar(physics.contacts_of(m, bola))) + " cuerpos; la pared a " + to_str(contar(physics.contacts_of(m, pared))))
+    return 0
+}

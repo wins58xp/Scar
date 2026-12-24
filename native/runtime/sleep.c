@@ -1,17 +1,17 @@
-// Una sola espera hasta el instante final, en la condvar
-// propia de la task (registrada en wait_mu/wait_cond como un recv()),
-// asi scar_cancel_notify() la corta en cuanto la cancelan. Antes dormia
-// en pasos de 100 ms (10 despertares por segundo por task dormida) solo
-// para poder ver la cancelacion. main no tiene ctx: nadie la cancela.
+// A single wait until the final instant, on the task's own
+// condvar (registered in wait_mu/wait_cond like a recv()),
+// so scar_cancel_notify() cuts it as soon as the task is cancelled. It used to sleep
+// in 100 ms steps (10 wakeups per second per sleeping task) only
+// to be able to see the cancellation. main has no ctx: nobody cancels it.
 static void scar_sleep(double seconds) {
-    scar_avance();  // dormir es avanzar: termina solo
+    scar_mark_progress();  // sleeping is progress: it ends by itself
     scar_cancel_check();
     if (!(seconds > 0)) return;
-    struct timespec hasta = scar_abs_mono(seconds);
+    struct timespec until = scar_abs_mono(seconds);
     TaskContext *ctx = __scar_ctx;
-    atomic_fetch_add(&scar_durmiendo, 1);
+    atomic_fetch_add(&scar_sleeping, 1);
     if (!ctx) {
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &hasta, NULL) == EINTR) {}
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR) {}
     } else {
         pthread_mutex_lock(&ctx->sleep_mu);
         pthread_mutex_lock(&ctx->wait_lock);
@@ -19,7 +19,7 @@ static void scar_sleep(double seconds) {
         ctx->wait_cond = &ctx->sleep_cond;
         pthread_mutex_unlock(&ctx->wait_lock);
         while (!atomic_load(&ctx->cancelled)) {
-            if (scar_cond_timedwait(&ctx->sleep_cond, &ctx->sleep_mu, &hasta) == ETIMEDOUT) break;
+            if (scar_cond_timedwait(&ctx->sleep_cond, &ctx->sleep_mu, &until) == ETIMEDOUT) break;
         }
         pthread_mutex_lock(&ctx->wait_lock);
         ctx->wait_mu = NULL;
@@ -27,7 +27,7 @@ static void scar_sleep(double seconds) {
         pthread_mutex_unlock(&ctx->wait_lock);
         pthread_mutex_unlock(&ctx->sleep_mu);
     }
-    atomic_fetch_sub(&scar_durmiendo, 1);
-    scar_avance();
+    atomic_fetch_sub(&scar_sleeping, 1);
+    scar_mark_progress();
     scar_cancel_check();
 }

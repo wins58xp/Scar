@@ -1,0 +1,8 @@
+# espera: es una variante del enum 'Option' y choca con este nombre
+# A struct cannot be called like a variant of Option or Result (step 7b).
+struct None {
+    a: i32
+}
+fn main() {
+    print(1)
+}

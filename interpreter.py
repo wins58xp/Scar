@@ -9,15 +9,16 @@ terminar la tarea) y su propio `cancel_event`. Las tareas hijas que una tarea cr
 no solo prosa de diseño.
 """
 
+from i18n import tr
 import os
 
 
-def _fds_abiertos(hasta=1024):
+def _open_fds(until=1024):
     """Los descriptores abiertos ahora mismo, sin abrir ninguno para saberlo:
     listar /proc/self/fd abre el directorio, y si el fd 3 estaba cerrado el
     listado diría que el 3 está abierto (es el del propio directorio)."""
     abiertos = set()
-    for fd in range(hasta):
+    for fd in range(until):
         try:
             os.fstat(fd)
         except OSError:
@@ -32,11 +33,13 @@ def _fds_abiertos(hasta=1024):
 # (Ok('\x7fELF...')) en vez de fallar como el binario nativo. read_pipe() solo
 # acepta estos fd y los de pipe_new() (ver _fd_del_programa). Este bloque
 # tiene que quedar antes de cualquier import que pueda abrir archivos.
-_FDS_HEREDADOS = frozenset(_fds_abiertos())
+_INHERITED_FDS = frozenset(_open_fds())
 
 import ctypes  # noqa: E402
 import ctypes.util  # noqa: E402
-import librerias_nativas  # noqa: E402
+import native_libs  # noqa: E402
+import prelude  # noqa: E402
+import scar_math  # noqa: E402
 import math
 import operator
 import random
@@ -54,15 +57,15 @@ import time
 
 import ffi_worker as _ffi_worker_mod  # noqa: E402
 from ffi_worker import FfiWorkerPool, ScarFfiWorkerError
-from types_ import ENTEROS, NUMERICOS, ESCALARES_STR, se_amplia  # familias de tipos (types_.py)
-from types_ import FN_MARK, mensaje_movida, redondear_f32, fmt_f32, INT_RANGES, INT_BITS, SIN_SIGNO, envolver_ciclico
-from types_ import CON_SIGNO_CHICOS, CRELU_RESULTADO, arg_vec_leido
+from types_ import INTEGER_TYPES, NUMERIC_TYPES, SCALAR_TYPES_STR, widens_to  # familias de tipos (types_.py)
+from types_ import FN_MARK, moved_message, round_f32, fmt_f32, INT_RANGES, INT_BITS, UNSIGNED_TYPES, wrap_around
+from types_ import SMALL_SIGNED_TYPES, CRELU_RESULT, vec_arg_is_read
 
 from parser import (
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, BreakStmt, ExprStmt, IfStmt,
-    WhileStmt, WhileLetStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
+    WhileStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
     BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit,
-    TryExpr, OkExpr, ErrExpr, SomeExpr, NoneExpr, PrintExpr,
+    PrintExpr, EnumNew, EnumTag, EnumPayload,
 )
 
 
@@ -77,48 +80,150 @@ def scar_repr_str(s):
                   .replace("\t", "\\t").replace("\r", "\\r")) + '"'
 
 
+class _TextValue:
+    """Un pedazo de texto ya listo, en la pila de scar_repr."""
+    __slots__ = ("s",)
+
+    def __init__(self, s):
+        self.s = s
+
+
 def scar_repr(v):
     """Un valor adentro de otro, en la forma de SCAR (no el repr() de Python):
-    true/false, textos con comillas dobles. Lo demás (números, Vec, Map,
-    structs...) con su propio __repr__, que a su vez usa esta función."""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, str):
-        return scar_repr_str(v)
-    return repr(v)
+    true/false, textos con comillas dobles, y structs, Vec, Map, Some, Ok y Err
+    con su forma de siempre. Iterativo, con una pila de pedazos (2.7): un valor
+    recursivo (una lista de un millón de nodos) no tiene techo de profundidad.
+    Lo demás (números, canales, archivos...) con su propio __repr__."""
+    parts = []
+    stack = [v]
+    while stack:
+        x = stack.pop()
+        if type(x) is _TextValue:
+            parts.append(x.s)
+        elif isinstance(x, bool):
+            parts.append("true" if x else "false")
+        elif isinstance(x, str):
+            parts.append(scar_repr_str(x))
+        elif isinstance(x, EnumValue):
+            if not x.payload_values:
+                parts.append(x.variant)
+                continue
+            pieces_list = [_TextValue(f"{x.variant}(")]
+            for j, val in enumerate(x.payload_values):
+                if j:
+                    pieces_list.append(_TextValue(", "))
+                pieces_list.append(val)
+            pieces_list.append(_TextValue(")"))
+            stack.extend(reversed(pieces_list))
+        elif isinstance(x, StructInstance):
+            pieces_list = [_TextValue(f"{x.name}(")]
+            for j, (k, val) in enumerate(x.fields.items()):
+                pieces_list.append(_TextValue(f", {k}=" if j else f"{k}="))
+                pieces_list.append(val)
+            pieces_list.append(_TextValue(")"))
+            stack.extend(reversed(pieces_list))
+        elif isinstance(x, ScarVec):
+            pieces_list = [_TextValue("[")]
+            for j, val in enumerate(x.items):
+                if j:
+                    pieces_list.append(_TextValue(", "))
+                pieces_list.append(val)
+            pieces_list.append(_TextValue("]"))
+            stack.extend(reversed(pieces_list))
+        elif isinstance(x, ScarMap):
+            pieces_list = [_TextValue("{")]
+            for j, (k, val) in enumerate(x.items.items()):
+                if j:
+                    pieces_list.append(_TextValue(", "))
+                pieces_list.append(k)
+                pieces_list.append(_TextValue(": "))
+                pieces_list.append(val)
+            pieces_list.append(_TextValue("}"))
+            stack.extend(reversed(pieces_list))
+        else:
+            parts.append(repr(x))
+    return "".join(parts)
 
-
-class Ok:
-    def __init__(self, value): self.value = value
-    def __repr__(self): return f"Ok({scar_repr(self.value)})"
-
-class Err:
-    def __init__(self, value): self.value = value
-    def __repr__(self): return f"Err({scar_repr(self.value)})"
-
-class SomeVal:
-    def __init__(self, value): self.value = value
-    def __repr__(self): return f"Some({scar_repr(self.value)})"
-
-class NoneVal:
-    def __repr__(self): return "None"
 
 class StructInstance:
-    def __init__(self, name, fields, variantes=None):
+    def __init__(self, name, fields):
         self.name = name; self.fields = fields
-        # Un enum es un struct con tag (enum_match.py); `variantes`
-        # es [(nombre, cantidad de datos)] y el print muestra la variante.
-        self.variantes = variantes
 
     def __repr__(self):
-        if self.variantes is not None:
-            v, n = self.variantes[self.fields["tag"]]
-            if n == 0:
-                return v
-            datos = ", ".join(scar_repr(self.fields[f"{v}_{j}"]) for j in range(n))
-            return f"{v}({datos})"
-        inner = ", ".join(f"{k}={scar_repr(v)}" for k, v in self.fields.items())
-        return f"{self.name}({inner})"
+        return scar_repr(self)  # iterativo (2.7)
+
+
+class EnumValue:
+    """Un valor de un enum (2.7, un tipo propio): de qué enum es, cuál de sus
+    variantes (el nombre y su número) y los datos de esa variante, solo esos."""
+    __slots__ = ("enum", "variant", "index_pos", "payload_values")
+
+    def __init__(self, enum, variant, index, data):
+        self.enum = enum; self.variant = variant; self.index_pos = index; self.payload_values = data
+
+    def __repr__(self):
+        return scar_repr(self)
+
+    def _same_shape(self):
+        """A value like this one but with its data not filled in (the copy fills
+        it): of the same class, so a copied Some is still a SomeVal."""
+        fresh = object.__new__(type(self))
+        EnumValue.__init__(fresh, self.enum, self.variant, self.index_pos,
+                           [None] * len(self.payload_values))
+        return fresh
+
+
+# Option and Result are generic enums of the prelude (piece 5, prelude.py): `enum
+# Option<T> { None  Some(T) }` and `enum Result<T> { Err(str)  Ok(T) }`. Their
+# values are EnumValues (printed, copied and compared like those of any enum);
+# these classes only name them when they are built, and `.value` is their only
+# datum. The number of each variant comes from the prelude.
+_TAG_SOME = prelude.tag("Option", "Some")
+_TAG_NONE = prelude.tag("Option", "None")
+_TAG_OK = prelude.tag("Result", "Ok")
+_TAG_ERR = prelude.tag("Result", "Err")
+
+class _PreludeVariant(EnumValue):
+    __slots__ = ()
+
+    @property
+    def value(self):
+        return self.payload_values[0]
+
+    @value.setter
+    def value(self, v):
+        self.payload_values[0] = v
+
+
+class SomeVal(_PreludeVariant):
+    __slots__ = ()
+
+    def __init__(self, value):
+        EnumValue.__init__(self, "Option", "Some", _TAG_SOME, [value])
+
+
+class NoneVal(EnumValue):
+    __slots__ = ()
+
+    def __init__(self):
+        EnumValue.__init__(self, "Option", "None", _TAG_NONE, [])
+
+
+class Ok(_PreludeVariant):
+    __slots__ = ()
+
+    def __init__(self, value):
+        EnumValue.__init__(self, "Result", "Ok", _TAG_OK, [value])
+
+
+class Err(_PreludeVariant):
+    __slots__ = ()
+
+    def __init__(self, value):
+        EnumValue.__init__(self, "Result", "Err", _TAG_ERR, [value])
+
+
+_PRELUDE_VALUE_CLASSES = {"Some": SomeVal, "None": NoneVal, "Ok": Ok, "Err": Err}
 
 
 def scar_copy_value(v):
@@ -135,23 +240,32 @@ def scar_copy_value(v):
     str, números y bool son inmutables: se comparten sin costo. Los handles
     (canales, archivos, pipes, sockets, tareas, funciones) son referencias a
     un recurso del sistema, no datos: se comparten igual que en el nativo."""
-    if isinstance(v, StructInstance):
-        return StructInstance(v.name, {k: scar_copy_value(x) for k, x in v.fields.items()}, v.variantes)
-    if isinstance(v, ScarVec):
-        out = ScarVec()
-        out.items = [scar_copy_value(x) for x in v.items]
-        return out
-    if isinstance(v, ScarMap):
-        out = ScarMap()
-        out.items = {k: scar_copy_value(x) for k, x in v.items.items()}
-        return out
-    if isinstance(v, SomeVal):
-        return SomeVal(scar_copy_value(v.value))
-    if isinstance(v, Ok):
-        return Ok(scar_copy_value(v.value))
-    if isinstance(v, Err):
-        return Err(scar_copy_value(v.value))
-    return v
+    # Iterativo (2.7): una pila de (dónde va la copia, clave, original), así un
+    # valor recursivo (una lista de un millón de nodos) no tiene techo de
+    # profundidad. Cada contenedor nuevo se arma con sus lugares en el mismo
+    # orden que el original y se llenan después.
+    root = [None]
+    stack = [(root, 0, v)]
+    while stack:
+        target, key, x = stack.pop()
+        if isinstance(x, StructInstance):
+            fresh = StructInstance(x.name, dict.fromkeys(x.fields))
+            stack.extend((fresh.fields, k, val) for k, val in x.fields.items())
+        elif isinstance(x, EnumValue):
+            fresh = x._same_shape()
+            stack.extend((fresh.payload_values, k, val) for k, val in enumerate(x.payload_values))
+        elif isinstance(x, ScarVec):
+            fresh = ScarVec()
+            fresh.items = [None] * len(x.items)
+            stack.extend((fresh.items, j, val) for j, val in enumerate(x.items))
+        elif isinstance(x, ScarMap):
+            fresh = ScarMap()
+            fresh.items = dict.fromkeys(x.items)
+            stack.extend((fresh.items, k, val) for k, val in x.items.items())
+        else:
+            fresh = x
+        target[key] = fresh
+    return root[0]
 
 
 # ---- deadlock seguro en canales ----------------------------------------
@@ -160,51 +274,55 @@ def scar_copy_value(v):
 # tareas vivas (main incluida) y de cuántas están esperando un canal o un join(): si TODAS esperan y nada
 # avanza durante un momento, ninguna va a poder seguir nunca. Es un deadlock seguro, no "probable": una
 # tarea que duerme, lee de la red o del teclado, o corre código, no está esperando y no lo dispara.
-# Mismo mecanismo en el nativo (scar_hilos_vivos / scar_hilos_esperando).
-_HILOS = {"vivos": 1, "esperando": 0}
-_HILOS_LOCK = threading.Lock()
-_DEADLOCK_MSG = ("deadlock: todas las tareas están esperando un canal o un join() y ninguna puede "
+# Mismo mecanismo en el nativo (scar_threads_live / scar_threads_waiting).
+_THREADS = {"live": 1, "waiting": 0}
+_THREADS_LOCK = threading.Lock()
+def _deadlock_msg():
+    return (tr("deadlock: all the tasks are waiting on a channel or a join() and none can "
+                 "go on (a send() to a full channel or a recv() from an empty one that nobody will fill; "
+                 "is a ch.close() or a task that reads missing?)",
+    "deadlock: todas las tareas están esperando un canal o un join() y ninguna puede "
                  "seguir (un send() a un canal lleno o un recv() de uno vacío que nadie va a llenar; "
-                 "¿falta un ch.close() o una tarea que lea?)")
+                 "¿falta un ch.close() o una tarea que lea?)"))
 
 
-def _hilos_sumar(campo, n):
-    with _HILOS_LOCK:
-        _HILOS[campo] += n
+def _threads_add(field_c, n):
+    with _THREADS_LOCK:
+        _THREADS[field_c] += n
 
 
-class _EsperaCanal:
+class _ChanWait:
     """Una espera bloqueada (send/recv/join): cuenta como 'esperando' mientras dura y revisa si todas
     las tareas quedaron trabadas."""
 
     def __init__(self):
-        self.activa = False
-        self.visto = None
-        self.desde = 0.0
+        self.active = False
+        self.seen_at = None
+        self.from_pos = 0.0
 
-    def entrar(self):
-        if not self.activa:
-            self.activa = True
-            _hilos_sumar("esperando", 1)
+    def enter_section(self):
+        if not self.active:
+            self.active = True
+            _threads_add("waiting", 1)
 
-    def salir(self):
-        if self.activa:
-            self.activa = False
-            _hilos_sumar("esperando", -1)
+    def leave_section(self):
+        if self.active:
+            self.active = False
+            _threads_add("waiting", -1)
 
-    def revisar(self):
+    def check_value(self):
         """Lanza ScarRuntimeError si todas las tareas esperan y nada avanzó en ~0,3 s."""
-        with _HILOS_LOCK:
-            todas = _HILOS["esperando"] >= _HILOS["vivos"]
-        ahora = time.time()
-        prog = _PROGRESO[0]
-        if not todas or prog != self.visto:
-            self.visto = prog
-            self.desde = ahora
+        with _THREADS_LOCK:
+            all_items = _THREADS["waiting"] >= _THREADS["live"]
+        now = time.time()
+        prog = _PROGRESS[0]
+        if not all_items or prog != self.seen_at:
+            self.seen_at = prog
+            self.from_pos = now
             return
-        if ahora - self.desde >= 0.3:
-            self.salir()
-            raise ScarRuntimeError(_DEADLOCK_MSG)
+        if now - self.from_pos >= 0.3:
+            self.leave_section()
+            raise ScarRuntimeError(_deadlock_msg())
 
 
 class ScarChan:
@@ -234,7 +352,7 @@ class ScarChan:
         # hay un 'node' malloc'eado antes del loop que liberar a mano --
         # CancelledError es una excepción normal de Python, el value
         # todavía no se encoló en ningún lado cuando se propaga.
-        espera = _EsperaCanal()
+        wait = _ChanWait()
         try:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
@@ -243,22 +361,22 @@ class ScarChan:
                     if not (self.cap > 0 and self.count >= self.cap and not self.closed):
                         self.q.put(value)
                         self.count += 1
-                        _PROGRESO[0] += 1  # pasar un mensaje es avanzar
+                        _PROGRESS[0] += 1  # pasar un mensaje es avanzar
                         return
-                espera.entrar()
-                espera.revisar()
+                wait.enter_section()
+                wait.check_value()
                 time.sleep(poll * random.uniform(0.7, 1.3))
         finally:
-            espera.salir()
+            wait.leave_section()
 
     def recv(self, cancel_event, poll=0.02):
-        espera = _EsperaCanal()
+        wait = _ChanWait()
         try:
-            return self._recv(cancel_event, poll, espera)
+            return self._recv(cancel_event, poll, wait)
         finally:
-            espera.salir()
+            wait.leave_section()
 
-    def _recv(self, cancel_event, poll, espera):
+    def _recv(self, cancel_event, poll, wait):
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 raise CancelledError()
@@ -269,17 +387,17 @@ class ScarChan:
                 # vez ("thundering herd"). El jitter desincroniza esos
                 # despertares sin cambiar la cota máxima de espera por vuelta
                 # ni la semántica de cancelación/cierre (ver AVANCE_CAP8.md).
-                v = self.q.get_nowait() if not espera.activa else self.q.get(timeout=poll * random.uniform(0.7, 1.3))
+                v = self.q.get_nowait() if not wait.active else self.q.get(timeout=poll * random.uniform(0.7, 1.3))
                 with self.lock:
                     self.count -= 1
-                _PROGRESO[0] += 1  # pasar un mensaje es avanzar
+                _PROGRESS[0] += 1  # pasar un mensaje es avanzar
                 return SomeVal(v)
             except queue.Empty:
                 with self.lock:
                     if self.closed and self.q.empty():
                         return NoneVal()
-                espera.entrar()
-                espera.revisar()
+                wait.enter_section()
+                wait.check_value()
                 continue
 
     def try_recv(self):
@@ -303,42 +421,42 @@ class ScarChan:
         return self
 
 
-class _VistaLista:
+class _ListView:
     """Los elementos de un pedazo v[a..b]: una vista sobre la
     lista de v, sin copiar. Leer y escribir un elemento va a la lista original,
-    como la vista de C del nativo (scar_vec_trozo_*). No crece ni se achica: el
+    como la vista de C del nativo (scar_vec_chunk_*). No crece ni se achica: el
     checker solo deja pasar un pedazo a un parámetro que no cambia de largo."""
-    __slots__ = ("base", "desde", "largo")
+    __slots__ = ("base", "from_pos", "length")
 
-    def __init__(self, base, desde, largo):
+    def __init__(self, base, start_from, long):
         self.base = base
-        self.desde = desde
-        self.largo = largo
+        self.from_pos = start_from
+        self.length = long
 
     def __len__(self):
-        return self.largo
+        return self.length
 
     def _pos(self, i):
         if i < 0:
-            i += self.largo
-        if not (0 <= i < self.largo):
+            i += self.length
+        if not (0 <= i < self.length):
             raise IndexError(i)
-        return self.desde + i
+        return self.from_pos + i
 
     def __getitem__(self, i):
         if isinstance(i, slice):
-            return [self.base[self.desde + k] for k in range(*i.indices(self.largo))]
+            return [self.base[self.from_pos + k] for k in range(*i.indices(self.length))]
         return self.base[self._pos(i)]
 
-    def __setitem__(self, i, valor):
-        self.base[self._pos(i)] = valor
+    def __setitem__(self, i, value):
+        self.base[self._pos(i)] = value
 
     def __iter__(self):
-        for k in range(self.largo):
-            yield self.base[self.desde + k]
+        for k in range(self.length):
+            yield self.base[self.from_pos + k]
 
-    def __eq__(self, otro):
-        return list(self) == list(otro)
+    def __eq__(self, other):
+        return list(self) == list(other)
 
 
 class ScarVec:
@@ -385,7 +503,8 @@ class ScarVec:
         # ("índice fuera de rango", ver eval de IndexExpr).
         if not (0 <= index < len(self.items)):
             raise ScarRuntimeError(
-                f"índice fuera de rango: {index} (longitud {len(self.items)})"
+                tr(f"index out of range: {index} (length {len(self.items)})",
+                    f"índice fuera de rango: {index} (longitud {len(self.items)})")
             )
         self.items[index] = value
 
@@ -396,11 +515,12 @@ class ScarVec:
         # copiarlo: sacarlo con replace, cambiarlo y devolverlo con set.
         if not (0 <= index < len(self.items)):
             raise ScarRuntimeError(
-                f"índice fuera de rango: {index} (longitud {len(self.items)})"
+                tr(f"index out of range: {index} (length {len(self.items)})",
+                    f"índice fuera de rango: {index} (longitud {len(self.items)})")
             )
-        viejo = self.items[index]
+        old = self.items[index]
         self.items[index] = value
-        return viejo
+        return old
 
     def __len__(self):
         return len(self.items)
@@ -413,7 +533,7 @@ class ScarVec:
         # <interpreter.ScarVec object at 0x...>, y suelto como [a, b], que no
         # distingue ["a, b"] de ["a", "b"]. Mismo texto que scar_fmt_Vec_* del
         # nativo.
-        return "[" + ", ".join(scar_repr(x) for x in self.items) + "]"
+        return scar_repr(self)  # iterativo (2.7)
 
 
 class ScarMap:
@@ -448,56 +568,59 @@ class ScarMap:
     def __repr__(self):
         # Mismo criterio que ScarVec.__repr__. El nativo todavía no
         # imprime un Map (su tabla no guarda el orden de inserción).
-        return "{" + ", ".join(f"{scar_repr(k)}: {scar_repr(v)}" for k, v in self.items.items()) + "}"
+        return scar_repr(self)  # iterativo (2.7)
 
 
-class ScarCompartida:
-    """Una Compartida (ver COMP_MARK en types_.py): n u64 que ven todas las tareas
+class ScarShared:
+    """Un Shared (ver COMP_MARK en types_.py): n u64 que ven todas las tareas
     que la tienen. Es el mismo objeto en todas (scar_copy_value no la copia, como
     a un canal). En el nativo cada lectura y escritura es un atómico relajado de
     64 bits; acá un lock hace lo mismo (una entrada nunca queda a medias)."""
     def __init__(self, n):
         if n < 0:
-            raise ScarRuntimeError(f"compartida_nueva: el largo no puede ser negativo ({n})")
-        self.datos = [0] * n
+            raise ScarRuntimeError(tr(f"compartida_nueva: the length cannot be negative ({n})",
+                f"compartida_nueva: el largo no puede ser negativo ({n})"))
+        self.payload_values = [0] * n
         self._lock = threading.Lock()
 
-    def _revisar(self, i):
-        if not (0 <= i < len(self.datos)):
+    def _check_value(self, i):
+        if not (0 <= i < len(self.payload_values)):
             raise ScarRuntimeError(
-                f"índice fuera de rango: {i} (longitud {len(self.datos)})")
+                tr(f"index out of range: {i} (length {len(self.payload_values)})",
+                    f"índice fuera de rango: {i} (longitud {len(self.payload_values)})"))
 
-    def leer(self, i):
-        self._revisar(i)
+    def get(self, i):
+        self._check_value(i)
         with self._lock:
-            return self.datos[i]
+            return self.payload_values[i]
 
-    def poner(self, i, x):
-        self._revisar(i)
+    def set(self, i, x):
+        self._check_value(i)
         with self._lock:
-            self.datos[i] = x & 0xFFFFFFFFFFFFFFFF
+            self.payload_values[i] = x & 0xFFFFFFFFFFFFFFFF
 
-    def _revisar_par(self, que, i):
-        if i % 2 != 0 or not (0 <= i and i + 1 < len(self.datos)):
+    def _check_pair(self, que, i):
+        if i % 2 != 0 or not (0 <= i and i + 1 < len(self.payload_values)):
             raise ScarRuntimeError(
-                f"{que}: el índice tiene que ser par y tener otro después: {i} (longitud {len(self.datos)})")
+                tr(f"{que}: the index must be even and have another one after it: {i} (length {len(self.payload_values)})",
+                    f"{que}: el índice tiene que ser par y tener otro después: {i} (longitud {len(self.payload_values)})"))
 
-    def poner_par(self, i, a, b):
-        """t.poner_par(i, a, b): los dos de una vez (el mismo lock)."""
-        self._revisar_par("poner_par", i)
+    def set_pair(self, i, a, b):
+        """t.set_pair(i, a, b): los dos de una vez (el mismo lock)."""
+        self._check_pair("set_pair", i)
         with self._lock:
-            self.datos[i] = a & 0xFFFFFFFFFFFFFFFF
-            self.datos[i + 1] = b & 0xFFFFFFFFFFFFFFFF
+            self.payload_values[i] = a & 0xFFFFFFFFFFFFFFFF
+            self.payload_values[i + 1] = b & 0xFFFFFFFFFFFFFFFF
 
-    def buscar_par(self, i, a):
-        """t.buscar_par(i, a): Some(t[i + 1]) si t[i] es a, leídos juntos."""
-        self._revisar_par("buscar_par", i)
+    def find_pair(self, i, a):
+        """t.find_pair(i, a): Some(t[i + 1]) si t[i] es a, leídos juntos."""
+        self._check_pair("find_pair", i)
         with self._lock:
-            k, d = self.datos[i], self.datos[i + 1]
+            k, d = self.payload_values[i], self.payload_values[i + 1]
         return SomeVal(U64(d)) if k == (a & 0xFFFFFFFFFFFFFFFF) else NoneVal()
 
     def __repr__(self):
-        return "<compartida>"
+        return "<shared>"
 
 
 class ScarPipe:
@@ -512,7 +635,7 @@ class ScarPipe:
     """
     def __init__(self):
         self.read_fd, self.write_fd = os.pipe()
-        _FDS_DE_PIPES.update((self.read_fd, self.write_fd))
+        _PIPE_FDS.update((self.read_fd, self.write_fd))
 
     def __repr__(self):
         # un placeholder fijo, como <file>/<canal>, no el repr de Python (que
@@ -523,11 +646,11 @@ class ScarPipe:
 # Los fd que el programa abrió con pipe_new(). Junto con _FDS_HEREDADOS, son los
 # únicos que read_pipe() puede leer: el resto pertenece a Python o a una
 # librería del intérprete, no al programa.
-_FDS_DE_PIPES = set()
+_PIPE_FDS = set()
 
 
-def _fd_del_programa(fd):
-    return fd in _FDS_HEREDADOS or fd in _FDS_DE_PIPES
+def _program_fd(fd):
+    return fd in _INHERITED_FDS or fd in _PIPE_FDS
 
 
 class ScarFile:
@@ -558,52 +681,56 @@ class ScarFile:
         return "<file>"
 
     # Cerrar uno ya cerrado no hace nada y usarlo da Err, igual
-    # que la tabla de handles del nativo (scar_h_ver/scar_h_soltar).
+    # que la tabla de handles del nativo (scar_h_get/scar_h_release).
     @property
-    def cerrado(self):
+    def is_closed(self):
         return self.handle.closed
 
     def read_all(self):
-        if self.cerrado:
+        if self.is_closed:
             return Err("archivo cerrado")
         try:
             return Ok(self.handle.read())
         except OSError as e:
-            return Err(f"error de lectura: {e.strerror or str(e)}")
+            return Err(tr(f"read error: {e.strerror or str(e)}",
+                f"error de lectura: {e.strerror or str(e)}"))
 
-    def read_bytes(self, n, metodo="read_bytes"):
+    def read_bytes(self, n, method_name="read_bytes"):
         """Hasta n bytes crudos (0..255) en un Vec<i32> (read_bytes) o en un
         Vec<u8> (read_u8); vacío en el fin de archivo. Mismo contrato que
         scar_file_read_bytes / scar_file_read_u8."""
         if n < 0:
-            raise ScarRuntimeError(f"{metodo}: cantidad negativa ({n})")
-        if self.cerrado:
+            raise ScarRuntimeError(f"{method_name}: cantidad negativa ({n})")
+        if self.is_closed:
             return Err("archivo cerrado")
         try:
             data = self.handle.buffer.read(n)
         except OSError as e:
-            return Err(f"error de lectura: {e.strerror or str(e)}")
-        return Ok(_vec_de_bytes(data, metodo))
+            return Err(tr(f"read error: {e.strerror or str(e)}",
+                f"error de lectura: {e.strerror or str(e)}"))
+        return Ok(_bytes_to_vec(data, method_name))
 
     def write(self, s):
-        if self.cerrado:
+        if self.is_closed:
             return Err("archivo cerrado")
         try:
             n = self.handle.write(s)
             return Ok(n)
         except OSError as e:
-            return Err(f"error de escritura: {e.strerror or str(e)}")
+            return Err(tr(f"write error: {e.strerror or str(e)}",
+                f"error de escritura: {e.strerror or str(e)}"))
 
     def write_bytes(self, v):
-        if self.cerrado:
+        if self.is_closed:
             return Err("archivo cerrado")
-        data = _bytes_de_vec(v)
+        data = _vec_to_bytes(v)
         try:
             self.handle.flush()
             self.handle.buffer.write(data)
             return Ok(len(data))
         except OSError as e:
-            return Err(f"error de escritura: {e.strerror or str(e)}")
+            return Err(tr(f"write error: {e.strerror or str(e)}",
+                f"error de escritura: {e.strerror or str(e)}"))
 
     def read_f32(self, n):
         """Hasta n f32 (4 bytes cada uno, little endian); menos en el fin del
@@ -612,52 +739,56 @@ class ScarFile:
         bits (struct 'f' volvería silencioso uno de señal)."""
         if n < 0:
             raise ScarRuntimeError(f"read_f32: cantidad negativa ({n})")
-        if self.cerrado:
+        if self.is_closed:
             return Err("archivo cerrado")
         try:
             data = self.handle.buffer.read(4 * n)
         except OSError as e:
-            return Err(f"error de lectura: {e.strerror or str(e)}")
+            return Err(tr(f"read error: {e.strerror or str(e)}",
+                f"error de lectura: {e.strerror or str(e)}"))
         if len(data) % 4:
-            return Err("read_f32: el archivo termina a mitad de un f32")
+            return Err(tr("read_f32: the file ends in the middle of an f32",
+                "read_f32: el archivo termina a mitad de un f32"))
         k = len(data) // 4
         bits = struct.unpack(f"<{k}I", data)
         nums = struct.unpack(f"<{k}f", data)
         v = ScarVec(k)
-        v.items = [_f32_de_bits(u) if (u & 0x7F800000) == 0x7F800000 and (u & 0x7FFFFF) else F32(x)
+        v.items = [_f32_from_bits(u) if (u & 0x7F800000) == 0x7F800000 and (u & 0x7FFFFF) else F32(x)
                    for u, x in zip(bits, nums)]
         return Ok(v)
 
     def write_f32(self, v):
         """Los f32 del Vec, 4 bytes cada uno en little endian; Ok(cuántos)."""
-        if self.cerrado:
+        if self.is_closed:
             return Err("archivo cerrado")
-        data = struct.pack(f"<{len(v.items)}I", *[_bits_f32(x) for x in v.items])
+        data = struct.pack(f"<{len(v.items)}I", *[_f32_bits(x) for x in v.items])
         try:
             self.handle.flush()
             self.handle.buffer.write(data)
             return Ok(len(v.items))
         except OSError as e:
-            return Err(f"error de escritura: {e.strerror or str(e)}")
+            return Err(tr(f"write error: {e.strerror or str(e)}",
+                f"error de escritura: {e.strerror or str(e)}"))
 
     def close(self):
         self.handle.close()
 
 
-def _vec_de_bytes(data, metodo):
+def _bytes_to_vec(data, method_name):
     """Los bytes leídos como Vec: de i32 con read_bytes, de u8 con read_u8."""
     v = ScarVec(len(data))
-    v.items = [U8(b) for b in data] if metodo == "read_u8" else list(data)
+    v.items = [U8(b) for b in data] if method_name == "read_u8" else list(data)
     return v
 
 
-def _bytes_de_vec(v):
+def _vec_to_bytes(v):
     """Los valores de un Vec<i32> o un Vec<u8> como bytes; uno fuera de 0..255
-    (solo puede pasar en un Vec<i32>) es un panic (igual que scar_bytes_de_vec
+    (solo puede pasar en un Vec<i32>) es un panic (igual que scar_bytes_from_vec
     en el nativo)."""
     for x in v.items:
         if not 0 <= x <= 255:
-            raise ScarRuntimeError(f"write_bytes: {x} no es un byte (0..255)")
+            raise ScarRuntimeError(tr(f"write_bytes: {x} is not a byte (0..255)",
+                f"write_bytes: {x} no es un byte (0..255)"))
     return bytes(v.items)
 
 
@@ -687,29 +818,31 @@ class ScarSocket:
         return "<socket>"
 
     @property
-    def cerrado(self):
+    def is_closed(self):
         # ver ScarFile.cerrado
         return self.sock.fileno() == -1
 
     def write(self, s):
-        if self.cerrado:
+        if self.is_closed:
             return Err("socket cerrado")
         try:
             data = s.encode("utf-8")
             self.sock.sendall(data)
             return Ok(len(data))
         except OSError as e:
-            return Err(f"error de escritura: {e.strerror or str(e)}")
+            return Err(tr(f"write error: {e.strerror or str(e)}",
+                f"error de escritura: {e.strerror or str(e)}"))
 
     def write_bytes(self, v):
-        if self.cerrado:
+        if self.is_closed:
             return Err("socket cerrado")
-        data = _bytes_de_vec(v)
+        data = _vec_to_bytes(v)
         try:
             self.sock.sendall(data)
             return Ok(len(data))
         except OSError as e:
-            return Err(f"error de escritura: {e.strerror or str(e)}")
+            return Err(tr(f"write error: {e.strerror or str(e)}",
+                f"error de escritura: {e.strerror or str(e)}"))
 
     def close(self):
         self.sock.close()
@@ -732,7 +865,7 @@ class ScarListener:
         return "<listener>"
 
     @property
-    def cerrado(self):
+    def is_closed(self):
         return self.sock.fileno() == -1
 
     def close(self):
@@ -748,7 +881,8 @@ class Region:
     def release(self, log):
         if not self.released:
             self.released = True
-            log(f"[región] liberada: región de '{self.owner_name}'")
+            log(tr(f"[region] released: region of '{self.owner_name}'",
+                f"[región] liberada: región de '{self.owner_name}'"))
 
 
 _M64 = (1 << 64) - 1
@@ -768,20 +902,20 @@ class _ScarRand:
     spawn de la madre, al crearla: no depende del scheduling. Con la misma
     semilla, los dos backends dan exactamente los mismos números (la
     conversión a f64 es exacta)."""
-    __slots__ = ("state", "base", "hijos")
+    __slots__ = ("state", "base", "kids")
 
-    def __init__(self, semilla):
-        self.init(semilla)
+    def __init__(self, seed):
+        self.init(seed)
 
-    def init(self, semilla):
-        self.base = semilla & _M64
-        self.hijos = 0
+    def init(self, seed):
+        self.base = seed & _M64
+        self.kids = 0
         s = _splitmix64(self.base)
         self.state = s if s else 0x9E3779B97F4A7C15
 
-    def semilla_hija(self):
-        self.hijos += 1
-        return _splitmix64(self.base ^ ((self.hijos * 0xD1B54A32D192ED03) & _M64))
+    def child_seed(self):
+        self.kids += 1
+        return _splitmix64(self.base ^ ((self.kids * 0xD1B54A32D192ED03) & _M64))
 
     def next(self):
         x = self.state
@@ -792,7 +926,7 @@ class _ScarRand:
         return (x >> 11) * (1.0 / (1 << 53))
 
 
-def _semilla_de_arranque():
+def _startup_seed():
     env = os.environ.get("SCAR_SEED", "")
     if env:
         return int(env) & _M64
@@ -805,8 +939,8 @@ class TaskContext:
         self.name = name
         # Generador de rand() de esta tarea (ver _ScarRand). La
         # semilla de una hija se calcula acá, en el hilo de la madre.
-        self.rand = _ScarRand(parent.rand.semilla_hija() if parent is not None
-                              else _semilla_de_arranque())
+        self.rand = _ScarRand(parent.rand.child_seed() if parent is not None
+                              else _startup_seed())
         self.region = region
         self.cancel_event = cancel_event
         self.parent = parent
@@ -864,32 +998,29 @@ class BreakSignal(Exception):
     """`break`. La atrapa el loop más interno; el checker ya
     garantizó que hay uno."""
 
-class PropagateErr(Exception):
-    def __init__(self, err_value): self.err_value = err_value
-
 class ScarRuntimeError(Exception):
     pass
 
 
-def salida_utf8():
+def utf8_output():
     """La salida de un programa SCAR es UTF-8, como la del binario (que
     escribe los bytes del str tal cual). Sin esto, en una máquina con otro
     locale (es_ES.ISO-8859-1) el intérprete escribía "ñ" en Latin-1 y el
     nativo en UTF-8: misma letra, bytes distintos. La llaman los que corren
     un programa (main.run_file, el runner de paridad), no la importación del
     módulo, para no cambiarle la salida a quien solo importa el intérprete."""
-    for flujo in (sys.stdout, sys.stderr):
-        if (hasattr(flujo, "reconfigure")
-                and (flujo.encoding or "").lower().replace("-", "") != "utf8"):
-            flujo.reconfigure(encoding="utf-8")
+    for flow in (sys.stdout, sys.stderr):
+        if (hasattr(flow, "reconfigure")
+                and (flow.encoding or "").lower().replace("-", "") != "utf8"):
+            flow.reconfigure(encoding="utf-8")
 
 
 class ScarPanic(Exception):
     """Un panic real de SCAR: un error que no se puede manejar con Result/?.
 
-    A diferencia de CancelledError (cooperación normal) o PropagateErr (control de
-    flujo de `?`), esto representa que una tarea murió de forma anormal. Carga un
-    mensaje ya formateado para humanos (nunca un traceback crudo de Python) y una
+    A diferencia de CancelledError (cooperación normal), esto representa que
+    una tarea murió de forma anormal. Carga un mensaje ya formateado para
+    humanos (nunca un traceback crudo de Python) y una
     cadena (`task_chain`) con los nombres de las tareas por las que se propagó, del
     origen hacia afuera, para poder mostrar "quién causó qué" en cascada.
     """
@@ -946,8 +1077,8 @@ class ScarIOTimeout(ScarRuntimeError):
 # más de eso trabajando (programa lento, máquina cargada) ya no es un deadlock.
 # Las esperas bloqueadas (recv/send en un canal, el propio join, I/O) no
 # cuentan como progreso. Con el GIL, un += 1 ocasionalmente perdido no importa:
-# solo se compara si cambió. Mismo mecanismo en el nativo (scar_progreso).
-_PROGRESO = [0]
+# solo se compara si cambió. Mismo mecanismo en el nativo (scar_progress).
+_PROGRESS = [0]
 
 
 def _read_join_timeout_env():
@@ -958,15 +1089,19 @@ def _read_join_timeout_env():
         value = float(raw)
     except ValueError:
         print(
-            f"[scar] aviso: SCAR_JOIN_TIMEOUT={raw!r} no es un número válido, "
-            "usando el valor por defecto (8.0)",
+            tr(f"[scar] warning: SCAR_JOIN_TIMEOUT={raw!r} is not a valid number, "
+            "using the default value (8.0)",
+                f"[scar] aviso: SCAR_JOIN_TIMEOUT={raw!r} no es un número válido, "
+            "usando el valor por defecto (8.0)"),
             file=sys.stderr,
         )
         return 8.0
     if value <= 0:
         print(
-            f"[scar] aviso: SCAR_JOIN_TIMEOUT={raw!r} debe ser > 0, "
-            "usando el valor por defecto (8.0)",
+            tr(f"[scar] warning: SCAR_JOIN_TIMEOUT={raw!r} must be > 0, "
+            "using the default value (8.0)",
+                f"[scar] aviso: SCAR_JOIN_TIMEOUT={raw!r} debe ser > 0, "
+            "usando el valor por defecto (8.0)"),
             file=sys.stderr,
         )
         return 8.0
@@ -995,14 +1130,15 @@ def format_panic_message(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, RecursionError):
         # El mismo mensaje que da el backend nativo
-        return "desbordamiento de pila: recursión demasiado profunda (¿falta un caso base?)"
+        return tr("stack overflow: recursion too deep (is a base case missing?)",
+            "desbordamiento de pila: recursión demasiado profunda (¿falta un caso base?)")
     return f"{type(exc).__name__}: {exc}"
 
 
 _MISSING = object()
 
 
-class _Movida:
+class _MovedValue:
     """Lo que queda en una variable que una vuelta de un loop movió
     en una sola rama de un if (el checker marca esos usos con
     `verificar_movida` y esos movimientos con `registra_mov`). Volver a
@@ -1010,7 +1146,7 @@ class _Movida:
     __slots__ = ()
 
 
-_MOVIDA = _Movida()
+_MOVED = _MovedValue()
 
 
 
@@ -1030,7 +1166,8 @@ class Environment:
             if name in env.vars:
                 return env.vars[name]
             env = env.parent
-        raise ScarRuntimeError(f"variable no definida: {name}")
+        raise ScarRuntimeError(tr(f"undefined variable: {name}",
+            f"variable no definida: {name}"))
 
     def set(self, name, value):
         env = self
@@ -1039,7 +1176,8 @@ class Environment:
                 env.vars[name] = value
                 return
             env = env.parent
-        raise ScarRuntimeError(f"variable no definida: {name}")
+        raise ScarRuntimeError(tr(f"undefined variable: {name}",
+            f"variable no definida: {name}"))
 
     def lookup(self, name, default=None):
         """Como get(), pero sin excepción si no existe (camino caliente de
@@ -1086,8 +1224,8 @@ class Interpreter:
         self.verbose = verbose
         # las líneas de depuración ([región], [tarea], [cascada], [nursery]):
         # `scar run` las muestra solo con --verbose
-        self.trazas = trazas
-        self._local = threading.local()   # contexto de tarea por-thread
+        self.traces = trazas
+        self._local_names = threading.local()   # contexto de tarea por-thread
         self._log_lock = threading.Lock()
 
     def log(self, msg):
@@ -1095,26 +1233,26 @@ class Interpreter:
             with self._log_lock:
                 print(msg)
 
-    def aviso(self, msg):
+    def runtime_notice(self, msg):
         """Un aviso del runtime ([PANIC] ...): va a la salida de errores, con
         el mismo texto que el binario. Lo impreso antes sale primero."""
         with self._log_lock:
             sys.stdout.flush()
             print(msg, file=sys.stderr, flush=True)
 
-    def traza(self, msg):
+    def trace_msg(self, msg):
         """Una línea de depuración del intérprete, no del programa."""
-        if self.trazas:
+        if self.traces:
             self.log(msg)
 
     # ---- contexto de tarea actual (por thread) ----
     @property
     def ctx(self) -> TaskContext:
-        return self._local.ctx
+        return self._local_names.ctx
 
     @ctx.setter
     def ctx(self, value):
-        self._local.ctx = value
+        self._local_names.ctx = value
 
     def _builtin_arg(self, i):
         """arg(i): Some(el i-ésimo argumento) o None fuera de
@@ -1126,11 +1264,12 @@ class Interpreter:
         if i < 0 or i >= len(self.program_args):
             return NoneVal()
         a = self.program_args[i]
-        crudo = os.fsencode(a) if isinstance(a, str) else bytes(a)
+        raw = os.fsencode(a) if isinstance(a, str) else bytes(a)
         try:
-            return SomeVal(crudo.decode("utf-8"))
+            return SomeVal(raw.decode("utf-8"))
         except UnicodeDecodeError:
-            raise ScarRuntimeError(f"arg({i}): el argumento no es UTF-8 válido")
+            raise ScarRuntimeError(tr(f"arg({i}): the argument is not valid UTF-8",
+                f"arg({i}): el argumento no es UTF-8 válido"))
 
     def cancel_check(self):
         if self.ctx.cancel_event.is_set():
@@ -1154,23 +1293,25 @@ class Interpreter:
         # mensaje.
         if handle._joined:
             raise ScarPanic(
-                f"join() llamado más de una vez sobre '{handle.name}' -- "
-                f"una tarea solo puede joinearse una vez"
+                tr(f"join() called more than once on '{handle.name}' -- "
+                f"a task can only be joined once",
+                    f"join() llamado más de una vez sobre '{handle.name}' -- "
+                f"una tarea solo puede joinearse una vez")
             )
         wait = timeout if timeout is not None else _read_join_timeout_env()
         poll = 0.02
         deadline = time.time() + wait
-        visto = _PROGRESO[0]
+        seen = _PROGRESS[0]
         waiter_cancel = self.ctx.cancel_event
-        espera_join = _EsperaCanal()   # Esperar un join también es estar trabado
-        espera_join.entrar()
+        wait_join = _ChanWait()   # Esperar un join también es estar trabado
+        wait_join.enter_section()
         try:
-            self._join_esperar(handle, wait, poll, deadline, visto, waiter_cancel)
+            self._join_wait(handle, wait, poll, deadline, seen, waiter_cancel)
         finally:
-            espera_join.salir()
-        return self._join_resultado(handle)
+            wait_join.leave_section()
+        return self._join_result(handle)
 
-    def _join_esperar(self, handle, wait, poll, deadline, visto, waiter_cancel):
+    def _join_wait(self, handle, wait, poll, deadline, seen, waiter_cancel):
         while True:
             if waiter_cancel is not None and waiter_cancel.is_set():
                 # A quien está haciendo join() lo cancelaron mientras esperaba. No
@@ -1184,9 +1325,9 @@ class Interpreter:
             handle.thread.join(timeout=step)
             if not handle.thread.is_alive():
                 break
-            if _PROGRESO[0] != visto:
+            if _PROGRESS[0] != seen:
                 # alguna task avanzó: el plazo se cuenta desde acá
-                visto = _PROGRESO[0]
+                seen = _PROGRESS[0]
                 deadline = time.time() + wait
             if time.time() >= deadline:
                 # No sabemos si es un deadlock real (indecidible en general), pero
@@ -1195,13 +1336,16 @@ class Interpreter:
                 handle.cancel_event.set()
                 handle.thread.join(timeout=1)
                 raise ScarDeadlock(
-                    f"join() sobre '{handle.name}' no terminó tras {wait}s — "
+                    tr(f"join() on '{handle.name}' did not finish after {wait}s — "
+                    f"probable deadlock (task cancelled, the cause could not be "
+                    f"confirmed)",
+                        f"join() sobre '{handle.name}' no terminó tras {wait}s — "
                     f"probable deadlock (tarea cancelada, no se pudo confirmar "
-                    f"la causa)",
+                    f"la causa)"),
                     task_chain=[handle.name],
                 )
 
-    def _join_resultado(self, handle):
+    def _join_result(self, handle):
         handle._joined = True
         if handle.panic is not None:
             # Re-lanzar el panic de la tarea hija en quien la joinea. Si "quien" es
@@ -1215,9 +1359,12 @@ class Interpreter:
             # rama '!completed'), con el mismo mensaje. Si no, quien espera
             # seguiría ejecutando como si nada.
             raise ScarPanic(
-                f"join() sobre '{handle.name}' nunca completo -- fue cancelada antes "
+                tr(f"join() on '{handle.name}' never completed -- it was cancelled before "
+                f"finishing (probably by the cascade of a sibling task "
+                f"that panicked)",
+                    f"join() sobre '{handle.name}' nunca completo -- fue cancelada antes "
                 f"de terminar (probablemente por la cascada de una tarea "
-                f"hermana que panickeó)"
+                f"hermana que panickeó)")
             )
         return handle.result
 
@@ -1244,7 +1391,8 @@ class Interpreter:
         terminó, devuelve Err de inmediato -- es responsabilidad de quien
         llama reintentar si quiere."""
         if not handle.thread.is_alive():
-            return Err(f"la task '{handle.name}' ya terminó, no se puede inyectar")
+            return Err(tr(f"the task '{handle.name}' already finished, it cannot be injected",
+                f"la task '{handle.name}' ya terminó, no se puede inyectar"))
         with handle.injected_lock:
             if chan_ty not in handle.injected_slots:
                 # Defensivo (ver docstring): el checker no siempre puede
@@ -1252,13 +1400,17 @@ class Interpreter:
                 # genérico, así que esta condición SÍ puede llegar a pasar
                 # en un programa que compiló limpio.
                 return Err(
-                    f"la task '{handle.name}' no declaró aceptar "
-                    f"{chan_ty!r} por inyección"
+                    tr(f"the task '{handle.name}' did not declare that it accepts "
+                    f"{chan_ty!r} by injection",
+                        f"la task '{handle.name}' no declaró aceptar "
+                    f"{chan_ty!r} por inyección")
                 )
             if handle.injected_slots[chan_ty] is not None:
                 return Err(
-                    f"la task '{handle.name}' ya tiene una inyección de "
-                    f"{chan_ty!r} pendiente sin consumir (accept_chan())"
+                    tr(f"the task '{handle.name}' already has a pending injection of "
+                    f"{chan_ty!r} not consumed yet (accept_chan())",
+                        f"la task '{handle.name}' ya tiene una inyección de "
+                    f"{chan_ty!r} pendiente sin consumir (accept_chan())")
                 )
             handle.injected_slots[chan_ty] = chan
         return Ok(None)
@@ -1295,9 +1447,11 @@ class Interpreter:
         que el padre termine o haga join() para dejar de trabajar en vano."""
         for sib in parent_ctx.children:
             if sib is not panicked_handle and sib.thread.is_alive():
-                self.traza(
-                    f"[nursery] '{panicked_handle.name}' panickeó -> "
-                    f"cancelando a su hermana '{sib.name}'"
+                self.trace_msg(
+                    tr(f"[nursery] '{panicked_handle.name}' panicked -> "
+                    f"cancelling its sibling '{sib.name}'",
+                        f"[nursery] '{panicked_handle.name}' panickeó -> "
+                    f"cancelando a su hermana '{sib.name}'")
                 )
                 sib.cancel_event.set()
 
@@ -1323,7 +1477,7 @@ class Interpreter:
         # `extern lib "x" en_proceso`: esas librerías se llaman directo por
         # ctypes, sin worker (el checker ya exigió la marca a las que no se
         # pueden aislar).
-        en_proceso = {item.library for item in program.items if isinstance(item, ExternLibDecl)}
+        in_process = {item.library for item in program.items if isinstance(item, ExternLibDecl)}
         decls_by_library = {}
         for decl in extern_decls:
             if decl.library is not None:
@@ -1338,7 +1492,7 @@ class Interpreter:
                 pass  # ya cargado en el pre-paso de arriba
             elif isinstance(item, ExternFnDecl):
                 worker = None
-                if item.library is not None and item.library not in en_proceso:
+                if item.library is not None and item.library not in in_process:
                     try:
                         worker = ffi_pool.get_or_build(
                             item.library, decls_by_library[item.library], self.extern_types
@@ -1380,26 +1534,28 @@ class Interpreter:
             # vivos sin join(), se cancelan en cascada antes de liberar su región.
             for child in root_ctx.children:
                 if child.thread.is_alive():
-                    self.traza(f"[cascada] 'main' termina -> cancelando '{child.name}'")
+                    self.trace_msg(tr(f"[cascade] 'main' ends -> cancelling '{child.name}'",
+                        f"[cascada] 'main' termina -> cancelando '{child.name}'"))
                     child.cancel_event.set()
                     child.thread.join(timeout=1)
-            root_region.release(self.traza)
+            root_region.release(self.trace_msg)
         if panic is not None:
             raise panic
         return result
 
     # ---- fn de SCAR como callback de una extern "C" fn ----
-    def _ffi_cb_estado(self):
+    def _ffi_cb_state(self):
         """Estado por hilo de la llamada extern en curso: el panic que haya
         ocurrido adentro de un callback (None si ninguno)."""
-        estado = getattr(self._local, "ffi_cb", None)
-        if estado is None:
-            estado = self._local.ffi_cb = _FfiCbEstado()
-        return estado
+        state = getattr(self._local_names, "ffi_cb", None)
+        if state is None:
+            state = self._local_names.ffi_cb = _FfiCbState()
+        return state
 
-    def _ffi_trampolin(self, fv, ann, cfunctype):
+    def _ffi_trampoline(self, fv, ann, cfunctype):
         if not isinstance(fv, FnValue):
-            raise ScarRuntimeError(f"extern: se esperaba una fn como callback, se dio {fv!r}")
+            raise ScarRuntimeError(tr(f"extern: expected an fn as callback, got {fv!r}",
+                f"extern: se esperaba una fn como callback, se dio {fv!r}"))
         cache = self.__dict__.setdefault("_ffi_trampolines", {})
         key = (fv.name, tuple(repr(t) for t in ann.args))
         if key in cache:
@@ -1407,8 +1563,8 @@ class Interpreter:
         params, ret = ann.args[:-1], ann.args[-1]
 
         def py_cb(*c_args):
-            estado = self._ffi_cb_estado()
-            if estado.error is not None:
+            state = self._ffi_cb_state()
+            if state.error is not None:
                 # Ya hubo un panic en esta llamada extern: en el nativo el
                 # proceso (o la task) ya no vuelve a ejecutar código SCAR.
                 return _CB_DEFAULT[ret.name]
@@ -1416,13 +1572,13 @@ class Interpreter:
             args = [
                 ctypes.string_at(a).decode("utf-8", errors="replace")
                 if t.name == "str" and a is not None else
-                ("" if t.name == "str" else _ffi_de_c(a, t.name))
+                ("" if t.name == "str" else _ffi_from_c(a, t.name))
                 for a, t in zip(c_args, params)
             ]
             try:
                 r = self.call_function(fv.name, args)
             except BaseException as e:  # panic/cancelación: se re-lanza al volver de C
-                estado.error = e
+                state.error = e
                 return _CB_DEFAULT[ret.name]
             finally:
                 sys.stdout.flush()
@@ -1436,7 +1592,8 @@ class Interpreter:
     def call_function(self, name, arg_values):
         decl = self.functions.get(name)
         if decl is None:
-            raise ScarRuntimeError(f"función no definida: {name}")
+            raise ScarRuntimeError(tr(f"undefined function: {name}",
+                f"función no definida: {name}"))
         env = Environment()
         for param, val in zip(decl.params, arg_values):
             env.define(param.name, val)
@@ -1444,14 +1601,13 @@ class Interpreter:
             self.exec_block(decl.body, env)
         except ReturnSignal as r:
             return r.value
-        except PropagateErr as p:
-            return Err(p.err_value)
         return None
 
     def spawn_task(self, name, arg_values):
         decl = self.functions.get(name)
         if decl is None:
-            raise ScarRuntimeError(f"tarea no definida: {name}")
+            raise ScarRuntimeError(tr(f"undefined task: {name}",
+                f"tarea no definida: {name}"))
 
         parent_ctx = self.ctx
         region = Region(name)
@@ -1469,32 +1625,34 @@ class Interpreter:
             env = Environment()
             for param, val in zip(decl.params, arg_values):
                 env.define(param.name, val)
-            self.traza(f"[tarea] iniciando '{name}' (región propia)")
+            self.trace_msg(tr(f"[task] starting '{name}' (own region)",
+                f"[tarea] iniciando '{name}' (región propia)"))
             result = None
             try:
                 self.exec_block(decl.body, env)
             except ReturnSignal as r:
                 result = r.value
-            except PropagateErr as p:
-                result = Err(p.err_value)
             except CancelledError:
-                self.traza(f"[tarea] '{name}' cancelada")
+                self.trace_msg(tr(f"[task] '{name}' cancelled", f"[tarea] '{name}' cancelada"))
                 result = Err("cancelada")
                 handle.cancelled_before_complete = True
             except ScarPanic as p:
                 # Esto llegó de un join() sobre una hija que panickeó: el panic se
                 # vuelve nuestro también, y sigue subiendo la cadena tarea por tarea.
                 p.task_chain.append(name)
-                hija = p.task_chain[-2]
-                self.aviso(f"[PANIC] la tarea '{name}' murió porque su hija '{hija}' "
-                           f"panickeó: {p.message}")
+                child_task = p.task_chain[-2]
+                self.runtime_notice(tr(f"[PANIC] the task '{name}' died because its child '{child_task}' "
+                           f"panicked: {p.message}",
+                    f"[PANIC] la tarea '{name}' murió porque su hija '{child_task}' "
+                           f"panickeó: {p.message}"))
                 self._cancel_siblings(parent_ctx, handle)
                 handle.panic = p
             except Exception as e:
                 # Un panic real y propio de esta tarea (no un Err() manejable): se
                 # loguea con mensaje claro, nunca un traceback crudo de Python.
                 msg = format_panic_message(e)
-                self.aviso(f"[PANIC] la tarea '{name}' murió: {msg}")
+                self.runtime_notice(tr(f"[PANIC] the task '{name}' died: {msg}",
+                    f"[PANIC] la tarea '{name}' murió: {msg}"))
                 panic = ScarPanic(msg, task_chain=[name])
                 self._cancel_siblings(parent_ctx, handle)
                 handle.panic = panic
@@ -1503,29 +1661,30 @@ class Interpreter:
                 # hijos sin `join()`, se cancelan en cascada antes de liberar la región.
                 for child in child_ctx.children:
                     if child.thread.is_alive():
-                        self.traza(f"[cascada] '{name}' termina sin join() de '{child.name}' -> cancelando")
+                        self.trace_msg(tr(f"[cascade] '{name}' ends without join() of '{child.name}' -> cancelling",
+                            f"[cascada] '{name}' termina sin join() de '{child.name}' -> cancelando"))
                         child.cancel_event.set()
                         child.thread.join(timeout=1)
-                region.release(self.traza)
+                region.release(self.trace_msg)
             handle.result = result
 
         # daemon=True: un thread verdaderamente huérfano (ej. bloqueado para siempre
         # en un recv() sin nadie que lo cancele) no puede retener al proceso entero
         # como rehén cuando el programa decide terminar.
-        def run_contado():
+        def run_counted():
             try:
                 run()
             finally:
-                _hilos_sumar("vivos", -1)  # Una tarea menos que puede mover algo
+                _threads_add("live", -1)  # Una tarea menos que puede mover algo
 
-        t = threading.Thread(target=run_contado, name=name, daemon=True)
+        t = threading.Thread(target=run_counted, name=name, daemon=True)
         handle.thread = t
         parent_ctx.children.append(handle)
-        _hilos_sumar("vivos", 1)
+        _threads_add("live", 1)
         try:
             t.start()
         except BaseException:
-            _hilos_sumar("vivos", -1)
+            _threads_add("live", -1)
             raise
         return handle
 
@@ -1542,34 +1701,35 @@ class Interpreter:
         # el mismo patrón que usan los safepoints de GC en JVM/Go, y evita el
         # costo de revisar una bandera en cada statement una vez que esto compile
         # a código nativo en vez de interpretarse.
-        _PROGRESO[0] += 1
-        if self._local.ctx.cancel_event.is_set():   # cancel_check(), sin sus dos llamadas
+        _PROGRESS[0] += 1
+        if self._local_names.ctx.cancel_event.is_set():   # cancel_check(), sin sus dos llamadas
             raise CancelledError()
         for stmt in block.stmts:
             # exec_stmt, llamando directo a la función ya resuelta de la sentencia
             f = stmt._ev
             if f is None:
-                f = self._resolver_stmt(stmt)
+                f = self._resolve_stmt(stmt)
             f(self, stmt, env)
 
     def exec_stmt(self, stmt, env: Environment):
         f = stmt._ev
         if f is None:
-            f = self._resolver_stmt(stmt)
+            f = self._resolve_stmt(stmt)
         f(self, stmt, env)
 
-    def _resolver_stmt(self, stmt):
+    def _resolve_stmt(self, stmt):
         """La función que ejecuta `stmt` (su manejador), guardada en stmt._ev."""
         f = self._STMT_DISPATCH.get(type(stmt))
         if f is None:
-            raise ScarRuntimeError(f"statement no soportado: {type(stmt).__name__}")
-        if type(stmt) is LetStmt and not _let_especial(stmt):
+            raise ScarRuntimeError(tr(f"statement not supported: {type(stmt).__name__}",
+                f"statement no soportado: {type(stmt).__name__}"))
+        if type(stmt) is LetStmt and not _special_let(stmt):
             # el caso común de un let: evaluar y definir, sin revisar en cada
             # vuelta lo de accept_chan ni lo del f64 (ver _exec_LetStmt)
-            nombre, E = stmt.name, stmt.expr
+            name, E = stmt.name, stmt.expr
 
             def f(interp, st, env):
-                env.vars[nombre] = (E._ev or interp._resolver_eval(E))(interp, E, env)
+                env.vars[name] = (E._ev or interp._resolve_eval(E))(interp, E, env)
         stmt._ev = f
         return f
 
@@ -1588,7 +1748,7 @@ class Interpreter:
             expected_ty = stmt.declared_type.args[0]
             value = self._accept_chan(expected_ty)
         else:
-            value = (stmt.expr._ev or self._resolver_eval(stmt.expr))(self, stmt.expr, env)
+            value = (stmt.expr._ev or self._resolve_eval(stmt.expr))(self, stmt.expr, env)
         # 'let z: f64 = 5; let m = z / 2' da 2.5: el intérprete es dinámico
         # y, sin esto, una anotación 'f64' sobre un valor que evalúa a un
         # int de Python (literal i32, u otro entero) dejaría 'z' guardado
@@ -1609,33 +1769,34 @@ class Interpreter:
         env.define(stmt.name, value)
 
     def _exec_ReturnStmt(self, stmt, env: Environment):
-        value = (stmt.expr._ev or self._resolver_eval(stmt.expr))(self, stmt.expr, env) if stmt.expr is not None else None
+        value = (stmt.expr._ev or self._resolve_eval(stmt.expr))(self, stmt.expr, env) if stmt.expr is not None else None
         raise ReturnSignal(value)
 
     def _exec_BreakStmt(self, stmt, env: Environment):
         raise BreakSignal()
 
     def _exec_ExprStmt(self, stmt, env: Environment):
-        (stmt.expr._ev or self._resolver_eval(stmt.expr))(self, stmt.expr, env)
+        (stmt.expr._ev or self._resolve_eval(stmt.expr))(self, stmt.expr, env)
 
     def _exec_AssignStmt(self, stmt, env: Environment):
-        value = (stmt.expr._ev or self._resolver_eval(stmt.expr))(self, stmt.expr, env)
+        value = (stmt.expr._ev or self._resolve_eval(stmt.expr))(self, stmt.expr, env)
         if isinstance(stmt.target, Ident):
             env.set(stmt.target.name, value)
         elif isinstance(stmt.target, FieldAccess):
-            obj = (stmt.target.obj._ev or self._resolver_eval(stmt.target.obj))(self, stmt.target.obj, env)
+            obj = (stmt.target.obj._ev or self._resolve_eval(stmt.target.obj))(self, stmt.target.obj, env)
             obj.fields[stmt.target.field] = value
         else:
-            raise ScarRuntimeError("destino de asignación inválido")
+            raise ScarRuntimeError(tr("invalid assignment target",
+                "destino de asignación inválido"))
 
     def _exec_IfStmt(self, stmt, env: Environment):
-        if truthy((stmt.cond._ev or self._resolver_eval(stmt.cond))(self, stmt.cond, env)):
+        if truthy((stmt.cond._ev or self._resolve_eval(stmt.cond))(self, stmt.cond, env)):
             self.exec_block(stmt.then_block, Environment(env))
         elif stmt.else_block is not None:
             self.exec_block(stmt.else_block, Environment(env))
 
     def _exec_WhileStmt(self, stmt, env: Environment):
-        while truthy((stmt.cond._ev or self._resolver_eval(stmt.cond))(self, stmt.cond, env)):
+        while truthy((stmt.cond._ev or self._resolve_eval(stmt.cond))(self, stmt.cond, env)):
             # exec_block() revisa cancelación al entrar; no hace falta
             # duplicarlo acá (ver comentario en exec_block).
             try:
@@ -1643,30 +1804,13 @@ class Interpreter:
             except BreakSignal:
                 break
 
-    def _exec_WhileLetStmt(self, stmt, env: Environment):
-        while True:
-            val = (stmt.expr._ev or self._resolver_eval(stmt.expr))(self, stmt.expr, env)
-            # el match sobre un Result se baja a un while let Ok(x)
-            if isinstance(val, Ok if getattr(stmt, "patron", "Some") == "Ok" else SomeVal):
-                inner_env = Environment(env)
-                # Si el cuerpo mueve un Vec/Map prestado, una copia
-                # (lo marca el checker; el nativo hace lo mismo)
-                dato = scar_copy_value(val.value) if getattr(stmt, "copia_ligada", False) else val.value
-                inner_env.define(stmt.pattern, dato)
-                try:
-                    self.exec_block(stmt.body, inner_env)
-                except BreakSignal:
-                    break
-            else:
-                break
-
     def _exec_ForStmt(self, stmt, env: Environment):
         start = self.eval(stmt.start, env)
         end = self.eval(stmt.end, env)
-        es_i64 = getattr(stmt, "tipo_var", "i32") == "i64"
+        is_i64 = getattr(stmt, "var_type", "i32") == "i64"
         for i in range(start, end):
             inner_env = Environment(env)
-            inner_env.define(stmt.var, I64(i) if es_i64 else i)
+            inner_env.define(stmt.var, I64(i) if is_i64 else i)
             try:
                 self.exec_block(stmt.body, inner_env)
             except BreakSignal:
@@ -1679,29 +1823,30 @@ class Interpreter:
         # revisan en cada una de las millones de evaluaciones de un programa.
         f = expr._ev
         if f is None:
-            f = self._resolver_eval(expr)
+            f = self._resolve_eval(expr)
         return f(self, expr, env)
 
-    def _resolver_eval(self, expr):
+    def _resolve_eval(self, expr):
         """La función que evalúa `expr`: su manejador, envuelto en la ampliación
         de tipo que marcó el checker si hay una. Queda guardada en expr._ev."""
         handler = self._EVAL_DISPATCH.get(type(expr))
         if handler is None:
-            raise ScarRuntimeError(f"expresión no soportada: {type(expr).__name__}")
+            raise ScarRuntimeError(tr(f"expression not supported: {type(expr).__name__}",
+                f"expresión no soportada: {type(expr).__name__}"))
         if type(expr) is BinOp:
-            handler = _binop_resuelta(expr)
-        if expr.promover_f64:
+            handler = _resolved_binop(expr)
+        if expr.promote_f64:
             # i32 donde se espera f64 (ver Node.promover_f64), igual
             # que la conversión implícita de C en el nativo.
             def f(interp, e, env):
                 return float(handler(interp, e, env))
-        elif expr.promover_i64:
+        elif expr.promote_i64:
             # i32 donde se espera i64 (ver Node.promover_i64).
             def f(interp, e, env):
                 return I64(handler(interp, e, env))
-        elif expr.promover_a is not None:
+        elif expr.promote_to is not None:
             # una ampliación sin pérdida (u8 -> i32, i64, u32, f32, f64; Node.promover_a)
-            a = expr.promover_a
+            a = expr.promote_to
             if a == "f64":
                 def f(interp, e, env):
                     return float(handler(interp, e, env))
@@ -1710,7 +1855,7 @@ class Interpreter:
                     return F32(float(handler(interp, e, env)))   # un u8 cabe exacto en un f32
             else:
                 def f(interp, e, env):
-                    return _como_entero(a, handler(interp, e, env))
+                    return _as_int(a, handler(interp, e, env))
         else:
             f = handler
         expr._ev = f
@@ -1719,8 +1864,8 @@ class Interpreter:
     def _eval_NumLit(self, expr, env: Environment):
         if expr.lit_f32 is not None:
             return F32(expr.lit_f32)
-        if expr.tipo_int in _CLASE_ENTERO:
-            return _como_entero(expr.tipo_int, expr.value)
+        if expr.int_type in _INT_CLASS:
+            return _as_int(expr.int_type, expr.value)
         return expr.value
 
     def _eval_StrLit(self, expr, env: Environment):
@@ -1741,11 +1886,11 @@ class Interpreter:
                 break
             e = e.parent
         if value is not _missing:
-            if value is _MOVIDA:
+            if value is _MOVED:
                 # solo llega acá un uso que el checker marcó
-                raise ScarPanic(mensaje_movida(expr.name))
-            if expr.registra_mov:
-                env.set(expr.name, _MOVIDA)
+                raise ScarPanic(moved_message(expr.name))
+            if expr.records_move:
+                env.set(expr.name, _MOVED)
             return value
         # Una fn top-level referenciada por nombre, sin paréntesis, es
         # un valor función. El checker ya validó que el nombre existe y que
@@ -1754,40 +1899,30 @@ class Interpreter:
             return FnValue(expr.name)
         return env.get(expr.name)  # mismo error de siempre si no existe
 
-    def _eval_NoneExpr(self, expr, env: Environment):
-        return NoneVal()
-
-    def _eval_SomeExpr(self, expr, env: Environment):
-        return SomeVal((expr.expr._ev or self._resolver_eval(expr.expr))(self, expr.expr, env))
-
-    def _eval_OkExpr(self, expr, env: Environment):
-        return Ok((expr.expr._ev or self._resolver_eval(expr.expr))(self, expr.expr, env))
-
-    def _eval_ErrExpr(self, expr, env: Environment):
-        return Err((expr.expr._ev or self._resolver_eval(expr.expr))(self, expr.expr, env))
-
     def _eval_UnaryOp(self, expr, env: Environment):
         if expr.lit_f32 is not None:
             return F32(expr.lit_f32)  # `-0.5` usado como f32: un literal
-        if expr.literal_plegado is not None:
+        if expr.folded_literal is not None:
             # `-N` con N literal es un literal negativo con su tipo.
-            v = expr.literal_plegado
-            return _como_entero(expr.tipo_int, v)
-        v = (expr.expr._ev or self._resolver_eval(expr.expr))(self, expr.expr, env)
+            v = expr.folded_literal
+            return _as_int(expr.int_type, v)
+        v = (expr.expr._ev or self._resolve_eval(expr.expr))(self, expr.expr, env)
         if expr.op == "-":
-            if _es_i32(v):
-                kind = expr.tipo_int or _tipo_entero(v)
+            if _is_i32(v):
+                kind = expr.int_type or _int_type(v)
                 lo, hi = INT_RANGES[kind]
                 if -v < lo or -v > hi:
-                    raise ScarRuntimeError(f"desbordamiento de {kind}: 0 - {v}")
-                return _como_entero(kind, -v)
+                    raise ScarRuntimeError(tr(f"{kind} overflow: 0 - {v}",
+                        f"desbordamiento de {kind}: 0 - {v}"))
+                return _as_int(kind, -v)
             return F32(-v) if isinstance(v, F32) else -v
         if expr.op == "not":
             return not truthy(v)
         # Mismo comportamiento que la cadena de isinstance original: un
         # operador unario no reconocido no tiene otra rama que lo capture,
         # así que cae al mismo error genérico que antes.
-        raise ScarRuntimeError(f"expresión no soportada: {type(expr).__name__}")
+        raise ScarRuntimeError(tr(f"expression not supported: {type(expr).__name__}",
+            f"expresión no soportada: {type(expr).__name__}"))
 
     def _eval_BinOp(self, expr, env: Environment):
         if expr.op == "and":
@@ -1796,15 +1931,7 @@ class Interpreter:
             return truthy(self.eval(expr.left, env)) or truthy(self.eval(expr.right, env))
         l = self.eval(expr.left, env)
         r = self.eval(expr.right, env)
-        return apply_binop(expr.op, l, r, expr.tipo_int)
-
-    def _eval_TryExpr(self, expr, env: Environment):
-        val = (expr.expr._ev or self._resolver_eval(expr.expr))(self, expr.expr, env)
-        if isinstance(val, Ok):
-            return val.value
-        if isinstance(val, Err):
-            raise PropagateErr(val.value)
-        raise ScarRuntimeError("operador ? usado sobre un valor que no es Result")
+        return apply_binop(expr.op, l, r, expr.int_type)
 
     def _eval_ArrayLit(self, expr, env: Environment):
         # [a, b, c]: vec_new() + un push por elemento, en orden (los
@@ -1817,32 +1944,54 @@ class Interpreter:
     def _eval_StructLit(self, expr, env: Environment):
         fields = {k: self.eval(v, env) for k, v in expr.fields.items()}
         decl = self.structs.get(expr.name)
-        return StructInstance(expr.name, fields, getattr(decl, "enum_variantes", None))
+        return StructInstance(expr.name, fields)
+
+    def _eval_EnumNew(self, expr, env: Environment):
+        args = [self.eval(a, env) for a in expr.args]
+        cls = _PRELUDE_VALUE_CLASSES.get(expr.variant) if expr.enum in ("Option", "Result") else None
+        if cls is not None:
+            # una variante del preludio (Paso 7a): el mismo valor que armaba su
+            # nodo viejo (SomeVal, NoneVal, Ok, Err son EnumValues con nombre)
+            return cls(*args)
+        return EnumValue(expr.enum, expr.variant, expr.index_pos, args)
+
+    def _eval_EnumTag(self, expr, env: Environment):
+        return self.eval(expr.value_ref, env).index_pos
+
+    def _eval_EnumPayload(self, expr, env: Environment):
+        payload = self.eval(expr.value_ref, env).payload_values[expr.j]
+        if getattr(expr, "payload_copy", False):
+            # el brazo nombra al valor del match: el dato es una copia propia
+            # (enum_match._ligaduras), como en el binario
+            return scar_copy_value(payload)
+        return payload
 
     def _eval_FieldAccess(self, expr, env: Environment):
-        obj = (expr.obj._ev or self._resolver_eval(expr.obj))(self, expr.obj, env)
+        obj = (expr.obj._ev or self._resolve_eval(expr.obj))(self, expr.obj, env)
         if isinstance(obj, StructInstance):
             return obj.fields[expr.field]
-        raise ScarRuntimeError(f"acceso a campo inválido: {expr.field}")
+        raise ScarRuntimeError(tr(f"invalid field access: {expr.field}",
+            f"acceso a campo inválido: {expr.field}"))
 
     def _eval_SliceExpr(self, expr, env: Environment):
         # v[a..b]: el checker solo lo deja como lado de suma/punto,
         # que solo leen: basta una lista con los mismos elementos. Mismo panic
-        # que el nativo (scar_vec_trozo_*).
-        obj = (expr.obj._ev or self._resolver_eval(expr.obj))(self, expr.obj, env)
-        a = self.eval(expr.desde, env)
-        b = self.eval(expr.hasta, env)
+        # que el nativo (scar_vec_chunk_*).
+        obj = (expr.obj._ev or self._resolve_eval(expr.obj))(self, expr.obj, env)
+        a = self.eval(expr.from_pos, env)
+        b = self.eval(expr.to_pos, env)
         n = len(obj.items)
         if not (0 <= a <= b <= n):
-            raise ScarRuntimeError(f"pedazo fuera de rango: [{a}..{b}] (longitud {n})")
+            raise ScarRuntimeError(tr(f"slice out of range: [{a}..{b}] (length {n})",
+                f"pedazo fuera de rango: [{a}..{b}] (longitud {n})"))
         # una vista: lo que una fn le escriba a un pedazo cambia el Vec original
         # (un pedazo de un pedazo apunta a la lista de más afuera)
-        base, desde = obj.items, 0
-        if isinstance(base, _VistaLista):
-            base, desde = base.base, base.desde
-        trozo = ScarVec()
-        trozo.items = _VistaLista(base, desde + a, b - a)
-        return trozo
+        base, start_from = obj.items, 0
+        if isinstance(base, _ListView):
+            base, start_from = base.base, base.from_pos
+        chunk = ScarVec()
+        chunk.items = _ListView(base, start_from + a, b - a)
+        return chunk
 
     def _eval_IndexExpr(self, expr, env: Environment):
         # El checker ya garantiza obj: str e índice: i32 en
@@ -1852,29 +2001,33 @@ class Interpreter:
         # Fuera de rango es panic (ver docstring de IndexExpr en parser.py:
         # misma familia que un acceso a campo inexistente, no un caso
         # "esperable" que el programa deba manejar con Option/Result).
-        obj = (expr.obj._ev or self._resolver_eval(expr.obj))(self, expr.obj, env)
-        idx = (expr.index._ev or self._resolver_eval(expr.index))(self, expr.index, env)
+        obj = (expr.obj._ev or self._resolve_eval(expr.obj))(self, expr.obj, env)
+        idx = (expr.index._ev or self._resolve_eval(expr.index))(self, expr.index, env)
         if isinstance(obj, ScarVec):
             # v[i] de un Vec de números o bool (el checker no deja otro): el
             # elemento, que es un valor inmutable; panic fuera de rango, con el
             # mismo mensaje que set() y que el nativo
             if not (0 <= idx < len(obj.items)):
                 raise ScarRuntimeError(
-                    f"índice fuera de rango: {idx} (longitud {len(obj.items)})"
+                    tr(f"index out of range: {idx} (length {len(obj.items)})",
+                        f"índice fuera de rango: {idx} (longitud {len(obj.items)})")
                 )
             return obj.items[idx]
         if not isinstance(obj, str):
-            raise ScarRuntimeError(f"indexado inválido: se esperaba str, se dio {type(obj).__name__}")
+            raise ScarRuntimeError(tr(f"invalid indexing: expected str, got {type(obj).__name__}",
+                f"indexado inválido: se esperaba str, se dio {type(obj).__name__}"))
         if idx < 0 or idx >= len(obj):
             raise ScarRuntimeError(
-                f"índice fuera de rango: {idx} (longitud {len(obj)})"
+                tr(f"index out of range: {idx} (length {len(obj)})",
+                    f"índice fuera de rango: {idx} (longitud {len(obj)})")
             )
         return obj[idx]
 
     def _eval_SpawnExpr(self, expr, env: Environment):
         call = expr.call
         if not isinstance(call, Call) or not isinstance(call.callee, Ident):
-            raise ScarRuntimeError("spawn requiere una llamada a función tipo task")
+            raise ScarRuntimeError(tr("spawn requires a call to a task function",
+                "spawn requiere una llamada a función tipo task"))
         arg_values = [self.eval(a, env) for a in call.args]
         return self.spawn_task(call.callee.name, arg_values)
 
@@ -1884,23 +2037,27 @@ class Interpreter:
         # agrega cosas, el intérprete mostraba w DESPUÉS de f (es la misma lista
         # de Python). El valor de w es el del momento en que se lee, que es lo
         # que imprime el nativo (punto 8).
-        textos = [scar_str(self.eval(a, env)) for a in expr.args]
-        if getattr(expr, "a_stderr", False):
-            # el error de un main -> Result (ver enum_match.bajar_main_result)
-            sys.stdout.flush()
-            print(" ".join(textos), file=sys.stderr, flush=True)
+        texts = [scar_str(self.eval(a, env)) for a in expr.args]
+        if expr.to_stderr:
+            # eprint(...) (and the error of a main -> Result): what was printed
+            # before comes out first, and the line goes in a single write, so two
+            # tasks do not mix their lines (like printf/fprintf in the binary).
+            with self._log_lock:
+                sys.stdout.flush()
+                sys.stderr.write(" ".join(texts) + "\n")
+                sys.stderr.flush()
             return None
-        self.log(" ".join(textos))
+        self.log(" ".join(texts))
         return None
 
     def _eval_Call(self, expr, env: Environment):
         if isinstance(expr.callee, Ident):
             fname = expr.callee.name
             arg_values = [self.eval(a, env) for a in expr.args]
-            if fname not in _LLAMADAS_ESPECIALES:
+            if fname not in _SPECIAL_CALLS:
                 # lo de siempre al final de esta función, sin comparar el nombre
                 # con cada uno de los especiales de abajo
-                return self._llamar_por_nombre(fname, arg_values, env, expr)
+                return self._call_by_name(fname, arg_values, env, expr)
             if fname == "sleep":
                 self._interruptible_sleep(arg_values[0])
                 return None
@@ -1922,8 +2079,10 @@ class Interpreter:
                 # dispara, es un programa que compiló limpio pero rompió
                 # esa invariante -- mejor un error claro que adivinar un T.
                 raise ScarRuntimeError(
-                    "accept_chan() solo puede evaluarse como la expresión "
-                    "de un 'let' anotado (bug del checker si esto se ve)"
+                    tr("accept_chan() can only be evaluated as the expression "
+                    "of an annotated 'let' (a checker bug if this shows up)",
+                        "accept_chan() solo puede evaluarse como la expresión "
+                    "de un 'let' anotado (bug del checker si esto se ve)")
                 )
             if fname == "rand":
                 return self.ctx.rand.next()
@@ -1933,13 +2092,14 @@ class Interpreter:
             if fname == "arg":
                 return self._builtin_arg(arg_values[0])
             if fname in ("abs", "min", "max"):
-                return _abs_min_max(fname, arg_values, expr.tipo_int)
-            if fname in ("suma_ciclica", "resta_ciclica", "mult_ciclica"):
-                return _ciclica(fname, arg_values[0], arg_values[1], expr.tipo_int)
-            return self._llamar_por_nombre(fname, arg_values, env, expr)
-        raise ScarRuntimeError(f"llamada inválida a {expr.callee}")
+                return _abs_min_max(fname, arg_values, expr.int_type)
+            if fname in ("wrapping_add", "wrapping_sub", "wrapping_mul"):
+                return _wrapping(fname, arg_values[0], arg_values[1], expr.int_type)
+            return self._call_by_name(fname, arg_values, env, expr)
+        raise ScarRuntimeError(tr(f"invalid call to {expr.callee}",
+            f"llamada inválida a {expr.callee}"))
 
-    def _llamar_por_nombre(self, fname, arg_values, env, expr):
+    def _call_by_name(self, fname, arg_values, env, expr):
         """Un builtin común, una extern fn, un valor fn o una fn del programa."""
         if fname in BUILTINS:
             return BUILTINS[fname](*arg_values)
@@ -1955,108 +2115,175 @@ class Interpreter:
             return self.call_function(local.name, arg_values)
         if fname in self.functions:
             return self.call_function(fname, arg_values)
-        raise ScarRuntimeError(f"llamada inválida a {expr.callee}")
+        raise ScarRuntimeError(tr(f"invalid call to {expr.callee}",
+            f"llamada inválida a {expr.callee}"))
 
     def _args_nnue(self, expr, env):
         """Los argumentos de acumular_desde y punto_crelu2, en orden (como el C):
         los Vec como (lista, desde, largo), los números como int."""
-        return [self._lado_vivo(x, env) if arg_vec_leido(expr.method, j) else int(self.eval(x, env))
+        return [self._live_side(x, env) if vec_arg_is_read(expr.method, j) else int(self.eval(x, env))
                 for j, x in enumerate(expr.args)]
 
-    def _lado_vivo(self, expr, env):
+    def _live_side(self, expr, env):
         """(lista, desde, largo) de un Vec o de un pedazo v[a..b], sin copiar:
         acumular escribe y lee en la lista misma, en el mismo orden que el C
         (un pedazo que se pisa con otro del mismo Vec da lo mismo)."""
         if isinstance(expr, SliceExpr):
-            v = (expr.obj._ev or self._resolver_eval(expr.obj))(self, expr.obj, env)
-            a = self.eval(expr.desde, env)
-            b = self.eval(expr.hasta, env)
+            v = (expr.obj._ev or self._resolve_eval(expr.obj))(self, expr.obj, env)
+            a = self.eval(expr.from_pos, env)
+            b = self.eval(expr.to_pos, env)
             n = len(v.items)
             if not (0 <= a <= b <= n):
-                raise ScarRuntimeError(f"pedazo fuera de rango: [{a}..{b}] (longitud {n})")
-            if isinstance(v.items, _VistaLista):
-                return v.items.base, v.items.desde + a, b - a
+                raise ScarRuntimeError(tr(f"slice out of range: [{a}..{b}] (length {n})",
+                    f"pedazo fuera de rango: [{a}..{b}] (longitud {n})"))
+            if isinstance(v.items, _ListView):
+                return v.items.base, v.items.from_pos + a, b - a
             return v.items, a, b - a
         v = self.eval(expr, env)
-        if isinstance(v.items, _VistaLista):
-            return v.items.base, v.items.desde, len(v.items)
+        if isinstance(v.items, _ListView):
+            return v.items.base, v.items.from_pos, len(v.items)
         return v.items, 0, len(v.items)
 
+    def _eval_gpu(self, expr, env):
+        """g.metodo(...) de una Gpu (el checker marca la llamada con gpu_call)."""
+        self.eval(expr.obj, env)
+        m = expr.method
+        if m == "device_name":
+            return tr("CPU (the interpreter)", "CPU (el intérprete)")
+        if m == "on_gpu":
+            return False
+        if m == "wait":
+            return None
+        if m == "zeros":
+            n = int(self.eval(expr.args[0], env))
+            if n < 0:
+                raise ScarRuntimeError(tr(f"gpu.zeros: the length cannot be negative ({n})",
+                                          f"gpu.zeros: el largo no puede ser negativo ({n})"))
+            return ScarGpuVec([_gpu_zero(expr.gpu_elem)] * n)
+        if m == "upload":
+            xs, xa, xn = self._live_side(expr.args[0], env)
+            return ScarGpuVec(list(xs[xa:xa + xn]))
+        if m == "upload_into":
+            gv = self.eval(expr.args[0], env)
+            xs, xa, xn = self._live_side(expr.args[1], env)
+            if xn != len(gv.items):
+                raise ScarRuntimeError(tr(f"gpu.upload_into: the lengths are different (GpuVec {len(gv.items)}, "
+                                          f"Vec {xn})",
+                                          f"gpu.upload_into: los largos son distintos (GpuVec {len(gv.items)}, "
+                                          f"Vec {xn})"))
+            gv.items[:] = xs[xa:xa + xn]
+            return None
+        if m == "download":
+            out = ScarVec()
+            out.items = list(self.eval(expr.args[0], env).items)
+            return out
+        if m == "download_into":
+            gv = self.eval(expr.args[0], env)
+            xs, xa, xn = self._live_side(expr.args[1], env)
+            if xn != len(gv.items):
+                raise ScarRuntimeError(tr(f"gpu.download_into: the lengths are different (GpuVec {len(gv.items)}, "
+                                          f"Vec {xn})",
+                                          f"gpu.download_into: los largos son distintos (GpuVec {len(gv.items)}, "
+                                          f"Vec {xn})"))
+            xs[xa:xa + xn] = gv.items
+            return None
+        if m == "accumulate_product":
+            c, a, b = (self.eval(x, env) for x in expr.args[:3])
+            mm, k, n = (int(self.eval(x, env)) for x in expr.args[3:6])
+            _accumulate_product((c.items, 0, len(c.items)), (a.items, 0, len(a.items)),
+                                (b.items, 0, len(b.items)), mm, k, n, "f32")
+            return None
+        if m == "accumulate_product_strided":
+            c, a, b = (self.eval(x, env) for x in expr.args[:3])
+            ps, pa, pn = self._live_side(expr.args[3], env)
+            p = [int(x) for x in ps[pa:pa + pn]]
+            _gpu_strided_check(p, len(c.items), len(a.items), len(b.items), a is c, b is c)
+            _gpu_strided(c.items, a.items, b.items, p)
+            return None
+        raise ScarRuntimeError(tr(f"Gpu has no method '.{m}()'", f"Gpu no tiene método '.{m}()'"))
+
     def _eval_MethodCall(self, expr, env: Environment):
-        if expr.method == "acumular" and getattr(expr, "tipo_reduccion", None) in NUMERICOS:
-            # a.acumular(b, k): a[i] = a[i] + k * b[i]; en f32, cada
+        if getattr(expr, "gpu_call", False):
+            return self._eval_gpu(expr, env)
+        if expr.method == "accumulate" and getattr(expr, "reduction_type", None) in NUMERIC_TYPES:
+            # a.accumulate(b, k): a[i] = a[i] + k * b[i]; en f32, cada
             # producto y cada suma redondeados a 32 bits, como el nativo
-            xs, xa, xn = self._lado_vivo(expr.obj, env)
-            ys, ya, yn = self._lado_vivo(expr.args[0], env)
+            xs, xa, xn = self._live_side(expr.obj, env)
+            ys, already, yn = self._live_side(expr.args[0], env)
             k = self.eval(expr.args[1], env)
             if xn != yn:
-                raise ScarRuntimeError(f"acumular: los Vec tienen largos distintos ({xn} y {yn})")
-            _acumular(xs, xa, ys, ya, xn, k, expr.tipo_reduccion)
+                raise ScarRuntimeError(tr(f"accumulate: the Vecs have different lengths ({xn} and {yn})",
+                    f"accumulate: los Vec tienen largos distintos ({xn} y {yn})"))
+            _accumulate(xs, xa, ys, already, xn, k, expr.reduction_type)
             return None
-        if expr.method == "acumular_producto" and getattr(expr, "tipo_reduccion", None) in ("f32", "f64"):
-            # c.acumular_producto(a, b, m, k, n): los Vec como (lista, desde, largo),
+        if expr.method == "accumulate_product" and getattr(expr, "reduction_type", None) in ("f32", "f64"):
+            # c.accumulate_product(a, b, m, k, n): los Vec como (lista, desde, largo),
             # en orden, como el C; mismos chequeos y mensajes
-            c = self._lado_vivo(expr.obj, env)
-            a = self._lado_vivo(expr.args[0], env)
-            b = self._lado_vivo(expr.args[1], env)
+            c = self._live_side(expr.obj, env)
+            a = self._live_side(expr.args[0], env)
+            b = self._live_side(expr.args[1], env)
             m, k, n = (int(self.eval(x, env)) for x in expr.args[2:5])
-            _acumular_producto(c, a, b, m, k, n, expr.tipo_reduccion)
+            _accumulate_product(c, a, b, m, k, n, expr.reduction_type)
             return None
-        if expr.method == "copiar" and getattr(expr, "tipo_reduccion", None) in NUMERICOS:
-            # a.copiar(b): a[i] = b[i]; b se copia aparte primero, así dos
+        if expr.method == "copy_from" and getattr(expr, "reduction_type", None) in NUMERIC_TYPES:
+            # a.copy_from(b): a[i] = b[i]; b se copia aparte primero, así dos
             # pedazos del mismo Vec que se pisan dan lo mismo que el memmove del C
-            xs, xa, xn = self._lado_vivo(expr.obj, env)
-            ys, ya, yn = self._lado_vivo(expr.args[0], env)
+            xs, xa, xn = self._live_side(expr.obj, env)
+            ys, already, yn = self._live_side(expr.args[0], env)
             if xn != yn:
-                raise ScarRuntimeError(f"copiar: los Vec tienen largos distintos ({xn} y {yn})")
-            xs[xa:xa + xn] = ys[ya:ya + yn]
+                raise ScarRuntimeError(tr(f"copy_from: the Vecs have different lengths ({xn} and {yn})",
+                    f"copy_from: los Vec tienen largos distintos ({xn} y {yn})"))
+            xs[xa:xa + xn] = ys[already:already + yn]
             return None
-        if expr.method == "acumular_desde" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
-            # d.acumular_desde(o, w1, s1, w2, s2, w3, s3): en orden, como el bucle
+        if expr.method == "accumulate_from" and getattr(expr, "reduction_type", None) in CRELU_RESULT:
+            # d.accumulate_from(o, w1, s1, w2, s2, w3, s3): en orden, como el bucle
             # de C (si algún Vec se pisa con d, da lo mismo)
-            d = self._lado_vivo(expr.obj, env)
+            d = self._live_side(expr.obj, env)
             o, w1, k1, w2, k2, w3, k3 = self._args_nnue(expr, env)
-            largos = [d[2], o[2], w1[2], w2[2], w3[2]]
-            if len(set(largos)) != 1:
-                raise ScarRuntimeError("acumular_desde: los Vec tienen largos distintos ("
-                                       + ", ".join(str(x) for x in largos[:-1]) + f" y {largos[-1]})")
-            tipo = expr.tipo_reduccion
-            lo, hi = _LIMITES_ENTEROS[tipo]
+            long = [d[2], o[2], w1[2], w2[2], w3[2]]
+            if len(set(long)) != 1:
+                raise ScarRuntimeError(tr("accumulate_from: the Vecs have different lengths (",
+                    "accumulate_from: los Vec tienen largos distintos (")
+                                       + ", ".join(str(x) for x in long[:-1]) + tr(f" and {long[-1]})",
+                                           f" y {long[-1]})"))
+            kind = expr.reduction_type
+            lo, hi = _INT_LIMITS[kind]
             ds, da, n = d
             for i in range(n):
                 r = o[0][o[1] + i] + k1 * w1[0][w1[1] + i] + k2 * w2[0][w2[1] + i] + k3 * w3[0][w3[1] + i]
                 if not (lo <= r <= hi):
-                    raise ScarRuntimeError(f"acumular_desde: el resultado no cabe en {tipo} (posición {i})")
-                ds[da + i] = _como_entero(tipo, r)
+                    raise ScarRuntimeError(tr(f"accumulate_from: the result does not fit in {kind} (position {i})",
+                        f"accumulate_from: el resultado no cabe en {kind} (posición {i})"))
+                ds[da + i] = _as_int(kind, r)
             return None
-        if expr.method == "punto_crelu2" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
-            a = self._lado_vivo(expr.obj, env)
-            wa, b, wb, tope = self._args_nnue(expr, env)
-            return _punto_crelu2(a, wa, b, wb, tope, expr.tipo_reduccion)
-        if expr.method == "precargar" and getattr(expr, "tipo_reduccion", None) is not None:
+        if expr.method == "dot_crelu2" and getattr(expr, "reduction_type", None) in CRELU_RESULT:
+            a = self._live_side(expr.obj, env)
+            wa, b, wb, cap = self._args_nnue(expr, env)
+            return _dot_crelu2(a, wa, b, wb, cap, expr.reduction_type)
+        if expr.method == "prefetch" and getattr(expr, "reduction_type", None) is not None:
             # en el intérprete no hay caché que preparar (el rango de un pedazo ya
             # se revisó al tomarlo)
-            self._lado_vivo(expr.obj, env)
+            self._live_side(expr.obj, env)
             return None
-        if expr.method == "punto_crelu" and getattr(expr, "tipo_reduccion", None) in CRELU_RESULTADO:
-            xs, xa, xn = self._lado_vivo(expr.obj, env)
-            ys, ya, yn = self._lado_vivo(expr.args[0], env)
-            tope = int(self.eval(expr.args[1], env))
-            return _punto_crelu(xs, xa, xn, ys, ya, yn, tope, expr.tipo_reduccion)
-        if expr.method == "llenar" and getattr(expr, "tipo_llenar", None) is not None:
-            # v.llenar(x): cada elemento (de la lista o del pedazo) queda en x
+        if expr.method == "dot_crelu" and getattr(expr, "reduction_type", None) in CRELU_RESULT:
+            xs, xa, xn = self._live_side(expr.obj, env)
+            ys, already, yn = self._live_side(expr.args[0], env)
+            cap = int(self.eval(expr.args[1], env))
+            return _dot_crelu(xs, xa, xn, ys, already, yn, cap, expr.reduction_type)
+        if expr.method == "fill" and getattr(expr, "fill_type", None) is not None:
+            # v.fill(x): cada elemento (de la lista o del pedazo) queda en x
             #. El Vec se mira antes de calcular x, como el C
-            xs, xa, xn = self._lado_vivo(expr.obj, env)
+            xs, xa, xn = self._live_side(expr.obj, env)
             x = self.eval(expr.args[0], env)
             for i in range(xa, xa + xn):
                 xs[i] = x
             return None
-        obj = (expr.obj._ev or self._resolver_eval(expr.obj))(self, expr.obj, env)
+        obj = (expr.obj._ev or self._resolve_eval(expr.obj))(self, expr.obj, env)
         arg_values = [self.eval(a, env) for a in expr.args]
-        if expr.method in ("suma", "punto") and isinstance(obj, ScarVec):
+        if expr.method in ("sum", "dot") and isinstance(obj, ScarVec):
             # el tipo del elemento lo anotó el checker (el cero de un Vec vacío)
-            return _reduccion(expr.method, obj, arg_values[0] if arg_values else None,
-                              getattr(expr, "tipo_reduccion", None))
+            return _reduction(expr.method, obj, arg_values[0] if arg_values else None,
+                              getattr(expr, "reduction_type", None))
         return self.call_method(obj, expr.method, arg_values)
 
     # Tablas de despacho por tipo de nodo AST, construidas una sola vez a
@@ -2070,7 +2297,7 @@ class Interpreter:
     def _interruptible_sleep(self, seconds, step=0.02):
         end = time.time() + seconds
         while time.time() < end:
-            _PROGRESO[0] += 1  # dormir es avanzar: termina solo
+            _PROGRESS[0] += 1  # dormir es avanzar: termina solo
             self.cancel_check()
             remaining = max(0, end - time.time())
             # Mismo jitter que ScarChan.recv (ver ese comentario): con 1000
@@ -2092,13 +2319,15 @@ class Interpreter:
         ScarIOTimeout (ver su docstring: a propósito NO es un ScarPanic, y a
         propósito el timeout es menor que el de join()).
         """
-        if not _fd_del_programa(fd):
+        if not _program_fd(fd):
             # Un fd que el programa no heredó ni abrió puede estar ocupado por
             # el propio intérprete (libffi, un .pyc): leerlo sería leer algo
             # ajeno. Para el programa ese fd no existe, como en el nativo.
             raise ScarRuntimeError(
-                f"read_pipe: el fd={fd} no está abierto (no se heredó al "
-                f"arrancar ni viene de pipe_new())"
+                tr(f"read_pipe: fd={fd} is not open (it was not inherited at "
+                f"startup and does not come from pipe_new())",
+                    f"read_pipe: el fd={fd} no está abierto (no se heredó al "
+                f"arrancar ni viene de pipe_new())")
             )
         wait = timeout if timeout is not None else _read_io_timeout_env()
         end = time.time() + wait
@@ -2107,7 +2336,8 @@ class Interpreter:
             remaining = end - time.time()
             if remaining <= 0:
                 raise ScarIOTimeout(
-                    f"read_pipe: timeout de I/O ({wait}s) sin datos en fd={fd}"
+                    tr(f"read_pipe: I/O timeout ({wait}s) without data on fd={fd}",
+                        f"read_pipe: timeout de I/O ({wait}s) sin datos en fd={fd}")
                 )
             ready, _, _ = select.select([fd], [], [], min(step, remaining))
             if ready:
@@ -2130,19 +2360,21 @@ class Interpreter:
             remaining = end - time.time()
             if remaining <= 0:
                 raise ScarIOTimeout(
-                    f"socket.read: timeout de I/O ({wait}s) sin datos"
+                    tr(f"socket.read: I/O timeout ({wait}s) without data",
+                        f"socket.read: timeout de I/O ({wait}s) sin datos")
                 )
             ready, _, _ = select.select([sock.fileno()], [], [], min(step, remaining))
             if ready:
                 try:
                     data = sock.recv(4096)
                 except OSError as e:
-                    return Err(f"error de lectura: {e.strerror or str(e)}")
+                    return Err(tr(f"read error: {e.strerror or str(e)}",
+                        f"error de lectura: {e.strerror or str(e)}"))
                 if not data:
                     return Err("EOF")
                 return Ok(data.decode("utf-8", errors="replace"))
 
-    def _interruptible_socket_read_bytes(self, sock, n, step=0.02, metodo="read_bytes"):
+    def _interruptible_socket_read_bytes(self, sock, n, step=0.02, method_name="read_bytes"):
         """EXACTAMENTE n bytes crudos (0..255) en un
         Vec<i32> -- lo que necesita un protocolo binario (un registro SeedLink
         mide 520). Err("EOF") si la otra punta cierra antes; Err("timeout") si
@@ -2150,7 +2382,7 @@ class Interpreter:
         que hace panic: un programa que corre 24/7 tiene que poder
         reconectarse). Mismo contrato que scar_socket_read_bytes."""
         if n < 0:
-            raise ScarRuntimeError(f"{metodo}: cantidad negativa ({n})")
+            raise ScarRuntimeError(f"{method_name}: cantidad negativa ({n})")
         wait = _read_io_timeout_env()
         out = bytearray()
         end = time.time() + wait
@@ -2164,12 +2396,13 @@ class Interpreter:
                 try:
                     data = sock.recv(n - len(out))
                 except OSError as e:
-                    return Err(f"error de lectura: {e.strerror or str(e)}")
+                    return Err(tr(f"read error: {e.strerror or str(e)}",
+                        f"error de lectura: {e.strerror or str(e)}"))
                 if not data:
                     return Err("EOF")
                 out += data
                 end = time.time() + wait  # el timeout cuenta desde el último byte
-        return Ok(_vec_de_bytes(out, metodo))
+        return Ok(_bytes_to_vec(out, method_name))
 
     def _interruptible_accept(self, listener_sock, timeout=None, step=0.02):
         """Espera una conexión entrante de forma bloqueante-pero-cancelable.
@@ -2182,14 +2415,16 @@ class Interpreter:
             remaining = end - time.time()
             if remaining <= 0:
                 raise ScarIOTimeout(
-                    f"listener.accept: timeout de I/O ({wait}s) sin conexión entrante"
+                    tr(f"listener.accept: I/O timeout ({wait}s) without an incoming connection",
+                        f"listener.accept: timeout de I/O ({wait}s) sin conexión entrante")
                 )
             ready, _, _ = select.select([listener_sock.fileno()], [], [], min(step, remaining))
             if ready:
                 try:
                     conn, _addr = listener_sock.accept()
                 except OSError as e:
-                    return Err(f"error de accept: {e.strerror or str(e)}")
+                    return Err(tr(f"accept error: {e.strerror or str(e)}",
+                        f"error de accept: {e.strerror or str(e)}"))
                 return Ok(ScarSocket(conn))
 
     def call_method(self, obj, method, args):
@@ -2248,24 +2483,27 @@ class Interpreter:
                 return obj.sender()
             if method == "receiver":
                 return obj.receiver()
-        if isinstance(obj, ScarCompartida):
-            if method == "leer":
-                return obj.leer(args[0])
-            if method == "poner":
-                obj.poner(args[0], args[1])
+        if isinstance(obj, ScarGpuVec):
+            if method == "len":
+                return len(obj.items)
+        if isinstance(obj, ScarShared):
+            if method == "get":
+                return obj.get(args[0])
+            if method == "set":
+                obj.set(args[0], args[1])
                 return None
-            if method == "precargar":
+            if method == "prefetch":
                 # en el intérprete no hay caché que preparar: solo el chequeo de rango
-                obj._revisar(args[0])
+                obj._check_value(args[0])
                 return None
-            if method == "poner_par":
-                obj.poner_par(args[0], args[1], args[2])
+            if method == "set_pair":
+                obj.set_pair(args[0], args[1], args[2])
                 return None
-            if method == "buscar_par":
-                return obj.buscar_par(args[0], args[1])
-            if method == "largo":
-                return len(obj.datos)
-            if method == "clonar":
+            if method == "find_pair":
+                return obj.find_pair(args[0], args[1])
+            if method == "len":
+                return len(obj.payload_values)
+            if method == "clone":
                 return obj   # la misma tabla: otra referencia, nada se copia
         if isinstance(obj, ScarPipe):
             if method == "read_fd":
@@ -2290,15 +2528,15 @@ class Interpreter:
                 return None
         if isinstance(obj, ScarSocket):
             if method == "read":
-                if obj.cerrado:
+                if obj.is_closed:
                     return Err("socket cerrado")
                 return self._interruptible_socket_read(obj.sock)
             if method in ("read_bytes", "read_u8"):
                 if args[0] < 0:
                     raise ScarRuntimeError(f"{method}: cantidad negativa ({args[0]})")
-                if obj.cerrado:
+                if obj.is_closed:
                     return Err("socket cerrado")
-                return self._interruptible_socket_read_bytes(obj.sock, args[0], metodo=method)
+                return self._interruptible_socket_read_bytes(obj.sock, args[0], method_name=method)
             if method == "write":
                 return obj.write(args[0])
             if method == "write_bytes":
@@ -2306,27 +2544,18 @@ class Interpreter:
             if method == "close":
                 obj.close()
                 return None
-        if isinstance(obj, (Ok, Err, SomeVal, NoneVal)):
-            # ver type_checker._metodo_result_option
-            if method in ("is_ok", "is_some"):
-                return isinstance(obj, (Ok, SomeVal))
-            if method in ("is_err", "is_none"):
-                return isinstance(obj, (Err, NoneVal))
-            if method == "err":
-                return obj.value if isinstance(obj, Err) else ""
-            if method == "unwrap_or":
-                return obj.value if isinstance(obj, (Ok, SomeVal)) else args[0]
         if isinstance(obj, ScarListener):
             if method == "accept":
-                if obj.cerrado:
+                if obj.is_closed:
                     return Err("listener cerrado")
                 return self._interruptible_accept(obj.sock)
             if method == "close":
                 obj.close()
                 return None
-            if method == "puerto":
-                return -1 if obj.cerrado else obj.sock.getsockname()[1]
-        raise ScarRuntimeError(f"método no soportado: .{method}() sobre {type(obj).__name__}")
+            if method == "port":
+                return -1 if obj.is_closed else obj.sock.getsockname()[1]
+        raise ScarRuntimeError(tr(f"method not supported: .{method}() on {type(obj).__name__}",
+            f"método no soportado: .{method}() sobre {type(obj).__name__}"))
 
 
 # Tablas de despacho por tipo de nodo AST (ver comentario en Interpreter.eval).
@@ -2340,7 +2569,6 @@ Interpreter._STMT_DISPATCH = {
     AssignStmt: Interpreter._exec_AssignStmt,
     IfStmt: Interpreter._exec_IfStmt,
     WhileStmt: Interpreter._exec_WhileStmt,
-    WhileLetStmt: Interpreter._exec_WhileLetStmt,
     ForStmt: Interpreter._exec_ForStmt,
 }
 
@@ -2349,16 +2577,14 @@ Interpreter._EVAL_DISPATCH = {
     StrLit: Interpreter._eval_StrLit,
     BoolLit: Interpreter._eval_BoolLit,
     Ident: Interpreter._eval_Ident,
-    NoneExpr: Interpreter._eval_NoneExpr,
-    SomeExpr: Interpreter._eval_SomeExpr,
-    OkExpr: Interpreter._eval_OkExpr,
-    ErrExpr: Interpreter._eval_ErrExpr,
     UnaryOp: Interpreter._eval_UnaryOp,
     BinOp: Interpreter._eval_BinOp,
-    TryExpr: Interpreter._eval_TryExpr,
     StructLit: Interpreter._eval_StructLit,
     ArrayLit: Interpreter._eval_ArrayLit,
     FieldAccess: Interpreter._eval_FieldAccess,
+    EnumNew: Interpreter._eval_EnumNew,
+    EnumTag: Interpreter._eval_EnumTag,
+    EnumPayload: Interpreter._eval_EnumPayload,
     IndexExpr: Interpreter._eval_IndexExpr,
     SliceExpr: Interpreter._eval_SliceExpr,
     SpawnExpr: Interpreter._eval_SpawnExpr,
@@ -2425,16 +2651,16 @@ class I8(int):
     __slots__ = ()
 
 
-_CLASE_ENTERO = {"i64": I64, "u8": U8, "u32": U32, "u64": U64, "i16": I16, "i8": I8}
-_TIPO_DE_CLASE = {c: t for t, c in _CLASE_ENTERO.items()}
-for _t, _c in _CLASE_ENTERO.items():
+_INT_CLASS = {"i64": I64, "u8": U8, "u32": U32, "u64": U64, "i16": I16, "i8": I8}
+_CLASS_TYPE = {c: t for t, c in _INT_CLASS.items()}
+for _t, _c in _INT_CLASS.items():
     _ffi_worker_mod._VEC_CONV[f"vec_{_t}"] = _c   # un entero que vuelve de C
     _ffi_worker_mod._VAL_CONV[_t] = _c
 
 
-def _como_entero(kind, v):
+def _as_int(kind, v):
     """El int `v` con la clase del tipo entero `kind` (sin revisar el rango)."""
-    return _CLASE_ENTERO.get(kind, int)(v)
+    return _INT_CLASS.get(kind, int)(v)
 
 
 class F32(float):
@@ -2454,20 +2680,20 @@ class F32(float):
 _ffi_worker_mod._VEC_CONV["vec_f32"] = F32  # un f32 que vuelve de C
 _ffi_worker_mod._VAL_CONV["f32"] = F32
 
-def _entero_a_f32(n):
+def _int_to_f32(n):
     """to_f32 de un entero: el f32 más cercano, redondeando UNA vez (pasar por
     f64 redondearía dos veces un i64 de más de 53 bits), como `(float)n` en C."""
     a = abs(n)
-    sobran = a.bit_length() - 24
-    if sobran > 0:
-        q, resto, mitad = a >> sobran, a & ((1 << sobran) - 1), 1 << (sobran - 1)
-        if resto > mitad or (resto == mitad and q & 1):
+    extra = a.bit_length() - 24
+    if extra > 0:
+        q, rest, half = a >> extra, a & ((1 << extra) - 1), 1 << (extra - 1)
+        if rest > half or (rest == half and q & 1):
             q += 1
-        a = q << sobran
+        a = q << extra
     return F32(-float(a) if n < 0 else float(a))
 
 
-def _bits_f32(x):
+def _f32_bits(x):
     """bits_f32(x): los 32 bits del f32 x, como U32. Un nan se arma a mano: un
     float de Python es un double, y pasar por struct 'f' convierte de double a
     float, lo que vuelve silencioso un nan de señal (C solo copia los bytes)."""
@@ -2478,8 +2704,8 @@ def _bits_f32(x):
     return U32(struct.unpack("<I", struct.pack("<f", x))[0])
 
 
-def _f32_de_bits(u):
-    """f32_de_bits(u): el f32 de esos 32 bits. Un nan queda como el double con
+def _f32_from_bits(u):
+    """f32_from_bits(u): el f32 de esos 32 bits. Un nan queda como el double con
     la misma marca de señal y la misma carga (corrida 29 bits), que _bits_f32
     devuelve tal cual: el viaje de ida y vuelta conserva los 32 bits."""
     u = int(u) & 0xFFFFFFFF
@@ -2491,211 +2717,227 @@ def _f32_de_bits(u):
 
 def _builtin_to_f32(x):
     if isinstance(x, int):
-        return _entero_a_f32(x)
-    return F32(redondear_f32(float(x)))
+        return _int_to_f32(x)
+    return F32(round_f32(float(x)))
 
 
-_LIMITES_ENTEROS = INT_RANGES
+_INT_LIMITS = INT_RANGES
 
 
-def _acumular(xs, xa, ys, ya, n, k, tipo):
-    """a.acumular(b, k) sobre las listas mismas: xs[xa + i] =
+def _accumulate(xs, xa, ys, already, n, k, kind):
+    """a.accumulate(b, k) sobre las listas mismas: xs[xa + i] =
     xs[xa + i] + k * ys[ya + i], en orden; en f32, cada producto y cada suma
-    redondeados a 32 bits, como scar_vec_acumular_* del nativo. Con enteros la
+    redondeados a 32 bits, como scar_vec_accumulate_* del nativo. Con enteros la
     cuenta de cada elemento es exacta, y el primero que no cabe en el tipo es un
     panic (los anteriores ya quedaron escritos, igual que en el nativo)."""
-    if tipo in ENTEROS:
-        lo, hi = _LIMITES_ENTEROS[tipo]
+    if kind in INTEGER_TYPES:
+        lo, hi = _INT_LIMITS[kind]
         k = int(k)
         for i in range(n):
-            r = int(xs[xa + i]) + k * int(ys[ya + i])
+            r = int(xs[xa + i]) + k * int(ys[already + i])
             if not (lo <= r <= hi):
-                raise ScarRuntimeError(f"acumular: el resultado no cabe en {tipo} (posición {i})")
-            xs[xa + i] = _como_entero(tipo, r)
-    elif tipo == "f32":
-        k = redondear_f32(float(k))
+                raise ScarRuntimeError(tr(f"accumulate: the result does not fit in {kind} (position {i})",
+                    f"accumulate: el resultado no cabe en {kind} (posición {i})"))
+            xs[xa + i] = _as_int(kind, r)
+    elif kind == "f32":
+        k = round_f32(float(k))
         for i in range(n):
-            xs[xa + i] = F32(redondear_f32(float(xs[xa + i]) + redondear_f32(k * float(ys[ya + i]))))
+            xs[xa + i] = F32(round_f32(float(xs[xa + i]) + round_f32(k * float(ys[already + i]))))
     else:
         k = float(k)
         for i in range(n):
-            xs[xa + i] = xs[xa + i] + k * ys[ya + i]
+            xs[xa + i] = xs[xa + i] + k * ys[already + i]
 
 
-def _acumular_producto(c, a, b, m, k, n, tipo):
-    """c.acumular_producto(a, b, m, k, n): c (m x n) += a (m x k) · b (k x n), fila
+def _accumulate_product(c, a, b, m, k, n, kind):
+    """c.accumulate_product(a, b, m, k, n): c (m x n) += a (m x k) · b (k x n), fila
     por fila. Cada c[i][j] suma sus k productos en orden (p = 0, 1, ...); en f32,
     cada producto y cada suma redondeados a 32 bits. Es exactamente lo que hace el
-    mosaico de scar_vec_acumular_producto_* del nativo, elemento por elemento."""
+    mosaico de scar_vec_accumulate_product_* del nativo, elemento por elemento."""
     (cs, ca, cn), (as_, aa, an), (bs, ba, bn) = c, a, b
     if m < 0 or k < 0 or n < 0:
-        raise ScarRuntimeError(f"acumular_producto: m, k y n no pueden ser negativos ({m}, {k} y {n})")
+        raise ScarRuntimeError(tr(f"accumulate_product: m, k and n cannot be negative ({m}, {k} and {n})",
+            f"accumulate_product: m, k y n no pueden ser negativos ({m}, {k} y {n})"))
     if cn != m * n or an != m * k or bn != k * n:
-        raise ScarRuntimeError(f"acumular_producto: los largos no calzan con m = {m}, k = {k} y n = {n} "
-                               f"(c: {cn}, a: {an}, b: {bn})")
+        raise ScarRuntimeError(tr(f"accumulate_product: the lengths do not match m = {m}, k = {k} and n = {n} "
+                               f"(c: {cn}, a: {an}, b: {bn})",
+            f"accumulate_product: los largos no calzan con m = {m}, k = {k} y n = {n} "
+                               f"(c: {cn}, a: {an}, b: {bn})"))
 
-    def pisa(xs, xa, xn):
+    def overwrites(xs, xa, xn):
         return cn > 0 and xn > 0 and xs is cs and ca < xa + xn and xa < ca + cn
-    if pisa(as_, aa, an) or pisa(bs, ba, bn):
-        raise ScarRuntimeError("acumular_producto: c no puede pisarse con a ni con b")
-    if tipo == "f32":
-        r = redondear_f32
+    if overwrites(as_, aa, an) or overwrites(bs, ba, bn):
+        raise ScarRuntimeError(tr("accumulate_product: c cannot overlap with a or b",
+            "accumulate_product: c no puede pisarse con a ni con b"))
+    if kind == "f32":
+        r = round_f32
         for i in range(m):
             ci = ca + i * n
-            fila = [float(cs[ci + j]) for j in range(n)]
+            row = [float(cs[ci + j]) for j in range(n)]
             for p in range(k):
                 x = float(as_[aa + i * k + p])
                 bo = ba + p * n
                 for j in range(n):
-                    fila[j] = r(fila[j] + r(x * float(bs[bo + j])))
+                    row[j] = r(row[j] + r(x * float(bs[bo + j])))
             for j in range(n):
-                cs[ci + j] = F32(fila[j])
+                cs[ci + j] = F32(row[j])
     else:
         for i in range(m):
             ci = ca + i * n
-            fila = [cs[ci + j] for j in range(n)]
+            row = [cs[ci + j] for j in range(n)]
             for p in range(k):
                 x = as_[aa + i * k + p]
                 bo = ba + p * n
                 for j in range(n):
-                    fila[j] = fila[j] + x * bs[bo + j]
+                    row[j] = row[j] + x * bs[bo + j]
             for j in range(n):
-                cs[ci + j] = fila[j]
+                cs[ci + j] = row[j]
 
 
-def _punto_crelu(xs, xa, xn, ys, ya, yn, tope, tipo):
-    """a.punto_crelu(w, tope): la suma exacta de clamp(a[i], 0, tope) * w[i], con
-    los mismos chequeos y mensajes que scar_vec_punto_crelu_* del nativo (el
+def _dot_crelu(xs, xa, xn, ys, already, yn, cap, kind):
+    """a.dot_crelu(w, tope): la suma exacta de clamp(a[i], 0, tope) * w[i], con
+    los mismos chequeos y mensajes que scar_vec_dot_crelu_* del nativo (el
     orden no importa: la suma es exacta)."""
-    if tope < 0:
-        raise ScarRuntimeError(f"punto_crelu: el tope no puede ser negativo ({tope})")
+    if cap < 0:
+        raise ScarRuntimeError(tr(f"dot_crelu: the cap cannot be negative ({cap})",
+            f"dot_crelu: el tope no puede ser negativo ({cap})"))
     if xn != yn:
-        raise ScarRuntimeError(f"punto_crelu: los Vec tienen largos distintos ({xn} y {yn})")
+        raise ScarRuntimeError(tr(f"dot_crelu: the Vecs have different lengths ({xn} and {yn})",
+            f"dot_crelu: los Vec tienen largos distintos ({xn} y {yn})"))
     s = 0
     for i in range(xn):
         x = xs[xa + i]
         if x > 0:
-            s += (x if x < tope else tope) * ys[ya + i]
-    res = CRELU_RESULTADO[tipo]
-    lo, hi = _LIMITES_ENTEROS[res]
+            s += (x if x < cap else cap) * ys[already + i]
+    res = CRELU_RESULT[kind]
+    lo, hi = _INT_LIMITS[res]
     if not (lo <= s <= hi):
-        raise ScarRuntimeError(f"punto_crelu: el resultado no cabe en {res}")
-    return _como_entero(res, s)
+        raise ScarRuntimeError(tr(f"dot_crelu: the result does not fit in {res}",
+            f"dot_crelu: el resultado no cabe en {res}"))
+    return _as_int(res, s)
 
 
-def _crelu_suma(xs, xa, ys, ya, n, tope):
+def _crelu_sum(xs, xa, ys, already, n, cap):
     s = 0
     for i in range(n):
         x = xs[xa + i]
         if x > 0:
-            s += (x if x < tope else tope) * ys[ya + i]
+            s += (x if x < cap else cap) * ys[already + i]
     return s
 
 
-def _punto_crelu2(a, wa, b, wb, tope, tipo):
-    """a.punto_crelu2(wa, b, wb, tope): a.punto_crelu(wa, tope) +
-    b.punto_crelu(wb, tope), exacta; solo la suma tiene que caber."""
-    if tope < 0:
-        raise ScarRuntimeError(f"punto_crelu2: el tope no puede ser negativo ({tope})")
+def _dot_crelu2(a, wa, b, wb, cap, kind):
+    """a.dot_crelu2(wa, b, wb, tope): a.dot_crelu(wa, tope) +
+    b.dot_crelu(wb, tope), exacta; solo la suma tiene que caber."""
+    if cap < 0:
+        raise ScarRuntimeError(tr(f"dot_crelu2: the cap cannot be negative ({cap})",
+            f"dot_crelu2: el tope no puede ser negativo ({cap})"))
     for x, y in ((a, wa), (b, wb)):
         if x[2] != y[2]:
-            raise ScarRuntimeError(f"punto_crelu2: los Vec tienen largos distintos ({x[2]} y {y[2]})")
-    s = _crelu_suma(a[0], a[1], wa[0], wa[1], a[2], tope) + _crelu_suma(b[0], b[1], wb[0], wb[1], b[2], tope)
-    res = CRELU_RESULTADO[tipo]
-    lo, hi = _LIMITES_ENTEROS[res]
+            raise ScarRuntimeError(tr(f"dot_crelu2: the Vecs have different lengths ({x[2]} and {y[2]})",
+                f"dot_crelu2: los Vec tienen largos distintos ({x[2]} y {y[2]})"))
+    s = _crelu_sum(a[0], a[1], wa[0], wa[1], a[2], cap) + _crelu_sum(b[0], b[1], wb[0], wb[1], b[2], cap)
+    res = CRELU_RESULT[kind]
+    lo, hi = _INT_LIMITS[res]
     if not (lo <= s <= hi):
-        raise ScarRuntimeError(f"punto_crelu2: el resultado no cabe en {res}")
-    return _como_entero(res, s)
+        raise ScarRuntimeError(tr(f"dot_crelu2: the result does not fit in {res}",
+            f"dot_crelu2: el resultado no cabe en {res}"))
+    return _as_int(res, s)
 
 
-def _reduccion(metodo, a, b, tipo):
-    """v.suma() y a.punto(b), con las mismas
-    cuentas que el nativo (scar_vec_suma_*/scar_vec_punto_*). Decimales: el
+def _reduction(method_name, a, b, kind):
+    """v.sum() y a.dot(b), con las mismas
+    cuentas que el nativo (scar_vec_sum_*/scar_vec_dot_*). Decimales: el
     elemento i va al carril i % 16, cada carril suma en orden y al final se juntan
     de a pares (k + 8, k + 4, k + 2, k + 1); en f32 cada producto y cada suma se
     redondea a 32 bits. Enteros: la suma exacta, panic si no cabe en el tipo (en
     i64.punto y u64.punto, también si una suma parcial pasa de 128 bits, como en
     el nativo)."""
     xs = a.items
-    if metodo == "punto":
+    if method_name == "dot":
         ys = b.items
         if len(xs) != len(ys):
-            raise ScarRuntimeError(f"punto: los Vec tienen largos distintos ({len(xs)} y {len(ys)})")
-    if tipo in ENTEROS:
+            raise ScarRuntimeError(tr(f"dot: the Vecs have different lengths ({len(xs)} and {len(ys)})",
+                f"dot: los Vec tienen largos distintos ({len(xs)} y {len(ys)})"))
+    if kind in INTEGER_TYPES:
         s = 0
         lim128 = (-2**127, 2**127 - 1)
         for i in range(len(xs)):
-            s += xs[i] if metodo == "suma" else xs[i] * ys[i]
+            s += xs[i] if method_name == "sum" else xs[i] * ys[i]
             # i64 y u64 (un producto de dos u64 llega a 2**128 - 2**65 + 1, tarea 3.5)
-            if tipo in ("i64", "u64") and metodo == "punto" and not (lim128[0] <= s <= lim128[1]):
-                raise ScarRuntimeError("punto: la suma no cabe en 128 bits")
-        lo, hi = _LIMITES_ENTEROS[tipo]
+            if kind in ("i64", "u64") and method_name == "dot" and not (lim128[0] <= s <= lim128[1]):
+                raise ScarRuntimeError(tr("dot: the sum does not fit in 128 bits",
+                    "dot: la suma no cabe en 128 bits"))
+        lo, hi = _INT_LIMITS[kind]
         if not (lo <= s <= hi):
-            raise ScarRuntimeError(f"{metodo}: el resultado no cabe en {tipo}")
-        return _como_entero(tipo, s)
-    es32 = tipo == "f32"
-    red = redondear_f32 if es32 else (lambda x: x)
+            raise ScarRuntimeError(tr(f"{method_name}: the result does not fit in {kind}",
+                f"{method_name}: el resultado no cabe en {kind}"))
+        return _as_int(kind, s)
+    es32 = kind == "f32"
+    net_name = round_f32 if es32 else (lambda x: x)
     s = [0.0] * 16
     for i in range(len(xs)):
-        t = float(xs[i]) if metodo == "suma" else red(float(xs[i]) * float(ys[i]))
+        t = float(xs[i]) if method_name == "sum" else net_name(float(xs[i]) * float(ys[i]))
         k = i % 16
-        s[k] = red(s[k] + t)
+        s[k] = net_name(s[k] + t)
     w = 8
     while w >= 1:
         for k in range(w):
-            s[k] = red(s[k] + s[k + w])
+            s[k] = net_name(s[k] + s[k + w])
         w //= 2
     return F32(s[0]) if es32 else s[0]
 
 
-def _tipo_entero(v):
-    return _TIPO_DE_CLASE.get(type(v), "i32")
+def _int_type(v):
+    return _CLASS_TYPE.get(type(v), "i32")
 
 
-def _tipo_de_dos(l, r):
+def _type_of_two(l, r):
     """El tipo entero de una cuenta entre dos valores (sin anotar, en el cuerpo
     de una fn genérica): el que contiene al otro (types_.AMPLIA: u8 < i32 <
     i64, u8 < u32 < i64). Si ninguno contiene al otro (u32 con i32, que el
     checker no deja mezclar), i64."""
-    a, b = _tipo_entero(l), _tipo_entero(r)
-    if a == b or se_amplia(b, a):
+    a, b = _int_type(l), _int_type(r)
+    if a == b or widens_to(b, a):
         return a
-    if se_amplia(a, b):
+    if widens_to(a, b):
         return b
     return "i64"
 
 
-def _entero(kind, v, l, op, r):
+def _int_value(kind, v, l, op, r):
     """El resultado `v` de `l op r` como entero de tipo `kind`, con el panic
     de desborde de ese tipo (mismo texto que el nativo)."""
     lo, hi = INT_RANGES[kind]
     if v < lo or v > hi:
-        raise ScarRuntimeError(f"desbordamiento de {kind}: {l} {op} {r}")
-    return _como_entero(kind, v)
+        raise ScarRuntimeError(tr(f"{kind} overflow: {l} {op} {r}",
+            f"desbordamiento de {kind}: {l} {op} {r}"))
+    return _as_int(kind, v)
 
 
-def _es_i32(v):
+def _is_i32(v):
     # bool es subclase de int en Python, pero nunca es un i32 de SCAR.
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _check_i32(resultado, l, op, r):
+def _check_i32(result, l, op, r):
     """El overflow de i32 es panic, igual que en el backend de C
     (scar_iadd/scar_isub/scar_imul/scar_ineg/scar_idiv en codegen/).
     Antes el intérprete usaba los enteros sin límite de Python y nunca
     desbordaba, mientras el nativo hacía overflow con signo (UB en C)."""
-    if resultado < I32_MIN or resultado > I32_MAX:
-        raise ScarRuntimeError(f"desbordamiento de i32: {l} {op} {r}")
-    return resultado
+    if result < I32_MIN or result > I32_MAX:
+        raise ScarRuntimeError(tr(f"i32 overflow: {l} {op} {r}",
+            f"desbordamiento de i32: {l} {op} {r}"))
+    return result
 
 
-def _a_i64(x):
+def _to_i64(x):
     """Los 64 bits bajos de x, leídos en complemento a dos (como un int64_t)."""
     x &= 0xFFFFFFFFFFFFFFFF
     return x - 0x10000000000000000 if x & 0x8000000000000000 else x
 
 
-def _a_i32(x):
+def _to_i32(x):
     """Los 32 bits bajos de x, leídos en complemento a dos (como un int32_t)."""
     x &= 0xFFFFFFFF
     return x - 0x100000000 if x & 0x80000000 else x
@@ -2711,38 +2953,39 @@ def _bits(op, l, r, kind=None):
     en un corrimiento); sin anotar, lo dice el valor."""
     if kind is None:
         if op in ("<<", ">>"):
-            kind = _tipo_entero(l)
+            kind = _int_type(l)
         else:
-            kind = _tipo_de_dos(l, r)
-    if op == "&": return _como_entero(kind, l & r)
-    if op == "|": return _como_entero(kind, l | r)
-    if op == "^": return _como_entero(kind, l ^ r)
+            kind = _type_of_two(l, r)
+    if op == "&": return _as_int(kind, l & r)
+    if op == "|": return _as_int(kind, l | r)
+    if op == "^": return _as_int(kind, l ^ r)
     bits = INT_BITS[kind]
     if not 0 <= r < bits:
-        raise ScarRuntimeError(f"corrimiento fuera de rango ({l} {op} {r})")
+        raise ScarRuntimeError(tr(f"shift out of range ({l} {op} {r})",
+            f"corrimiento fuera de rango ({l} {op} {r})"))
     if op == "<<":
-        if kind in SIN_SIGNO:
+        if kind in UNSIGNED_TYPES:
             # sin signo: los bits que salen por arriba se descartan, sin signo que cambiar
-            return _como_entero(kind, (l << r) & ((1 << bits) - 1))
-        if kind in CON_SIGNO_CHICOS:
+            return _as_int(kind, (l << r) & ((1 << bits) - 1))
+        if kind in SMALL_SIGNED_TYPES:
             # i16: los bits bajos, leídos en complemento a dos (puede cambiar el signo)
             x = (l << r) & ((1 << bits) - 1)
-            return _como_entero(kind, x - (1 << bits) if x >> (bits - 1) else x)
-        return _como_entero(kind, _a_i64(l << r) if kind == "i64" else _a_i32(l << r))
-    return _como_entero(kind, l >> r)   # sin signo, nunca negativo: rellena con ceros
+            return _as_int(kind, x - (1 << bits) if x >> (bits - 1) else x)
+        return _as_int(kind, _to_i64(l << r) if kind == "i64" else _to_i32(l << r))
+    return _as_int(kind, l >> r)   # sin signo, nunca negativo: rellena con ceros
 
 
 # Los nombres que _eval_Call trata aparte antes de buscar un builtin común o una
 # fn del programa (tienen que ser exactamente los de sus `if fname == ...`).
-_LLAMADAS_ESPECIALES = frozenset(("sleep", "panic", "read_pipe", "inject_chan", "accept_chan", "rand",
+_SPECIAL_CALLS = frozenset(("sleep", "panic", "read_pipe", "inject_chan", "accept_chan", "rand",
                                   "seed", "arg", "abs", "min", "max",
-                                  "suma_ciclica", "resta_ciclica", "mult_ciclica"))
+                                  "wrapping_add", "wrapping_sub", "wrapping_mul"))
 
-_COMPARAR = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
+_COMPARE = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
              "<=": operator.le, ">=": operator.ge}
 
 
-def _let_especial(stmt):
+def _special_let(stmt):
     """Un let que necesita lo de _exec_LetStmt: `let c: Option<Chan<T>> =
     accept_chan()`, o uno anotado f64 (un entero que llega se guarda como f64)."""
     e = stmt.expr
@@ -2751,7 +2994,7 @@ def _let_especial(stmt):
     return stmt.declared_type is not None and stmt.declared_type.name == "f64"
 
 
-def _binop_resuelta(expr):
+def _resolved_binop(expr):
     """La función que evalúa un BinOp, armada una sola vez según su operador y el
     tipo que anotó el checker (Interpreter._resolver_eval). Va directo a lo que
     haría apply_binop con esos valores: una comparación, `and`/`or`, una cuenta de
@@ -2759,64 +3002,65 @@ def _binop_resuelta(expr):
     (los dos `float` pelados). Cualquier otro caso (f32, i64, u8, u32, bits, el
     cuerpo de una fn genérica) sigue por apply_binop, igual que antes. Los hijos se
     evalúan llamando directo a su función (Node._ev), sin pasar por eval."""
-    op, kind, L, R = expr.op, expr.tipo_int, expr.left, expr.right
+    op, kind, L, R = expr.op, expr.int_type, expr.left, expr.right
 
     if op == "and":
         def f(interp, e, env):
-            g = L._ev or interp._resolver_eval(L)
+            g = L._ev or interp._resolve_eval(L)
             if not truthy(g(interp, L, env)):
                 return False
-            g = R._ev or interp._resolver_eval(R)
+            g = R._ev or interp._resolve_eval(R)
             return truthy(g(interp, R, env))
         return f
     if op == "or":
         def f(interp, e, env):
-            g = L._ev or interp._resolver_eval(L)
+            g = L._ev or interp._resolve_eval(L)
             if truthy(g(interp, L, env)):
                 return True
-            g = R._ev or interp._resolver_eval(R)
+            g = R._ev or interp._resolve_eval(R)
             return truthy(g(interp, R, env))
         return f
-    cmp = _COMPARAR.get(op)
+    cmp = _COMPARE.get(op)
     if cmp is not None:
         def f(interp, e, env):
-            g = L._ev or interp._resolver_eval(L)
+            g = L._ev or interp._resolve_eval(L)
             l = g(interp, L, env)
-            g = R._ev or interp._resolver_eval(R)
+            g = R._ev or interp._resolve_eval(R)
             return cmp(l, g(interp, R, env))
         return f
     if kind == "i32" and op in ("+", "-", "*"):
-        cuenta = {"+": operator.add, "-": operator.sub, "*": operator.mul}[op]
+        count = {"+": operator.add, "-": operator.sub, "*": operator.mul}[op]
 
         def f(interp, e, env):
-            g = L._ev or interp._resolver_eval(L)
+            g = L._ev or interp._resolve_eval(L)
             l = g(interp, L, env)
-            g = R._ev or interp._resolver_eval(R)
+            g = R._ev or interp._resolve_eval(R)
             r = g(interp, R, env)
             if type(l) is int and type(r) is int:
-                v = cuenta(l, r)
+                v = count(l, r)
                 if v < I32_MIN or v > I32_MAX:
-                    raise ScarRuntimeError(f"desbordamiento de i32: {l} {op} {r}")
+                    raise ScarRuntimeError(tr(f"i32 overflow: {l} {op} {r}",
+                        f"desbordamiento de i32: {l} {op} {r}"))
                 return v
             return apply_binop(op, l, r, kind)
         return f
     if kind is None and op in ("+", "-", "*", "/"):
-        cuenta = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": _f64_div}[op]
+        count = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": _f64_div}[op]
 
         def f(interp, e, env):
-            g = L._ev or interp._resolver_eval(L)
+            g = L._ev or interp._resolve_eval(L)
             l = g(interp, L, env)
-            g = R._ev or interp._resolver_eval(R)
+            g = R._ev or interp._resolve_eval(R)
             r = g(interp, R, env)
             if type(l) is float and type(r) is float:
-                return cuenta(l, r)
+                return count(l, r)
             return apply_binop(op, l, r, kind)
         return f
 
     def f(interp, e, env):
-        g = L._ev or interp._resolver_eval(L)
+        g = L._ev or interp._resolve_eval(L)
         l = g(interp, L, env)
-        g = R._ev or interp._resolver_eval(R)
+        g = R._ev or interp._resolve_eval(R)
         return apply_binop(op, l, g(interp, R, env), kind)
     return f
 
@@ -2828,19 +3072,19 @@ def apply_binop(op, l, r, kind=None):
         return _bits(op, l, r, kind)
     if isinstance(l, F32) and isinstance(r, F32) and op in ("+", "-", "*", "/", "%"):
         # la cuenta en 64 bits y redondeada a 32 da lo mismo que en 32
-        if op == "+": return F32(redondear_f32(float(l) + float(r)))
-        if op == "-": return F32(redondear_f32(float(l) - float(r)))
-        if op == "*": return F32(redondear_f32(float(l) * float(r)))
-        if op == "/": return F32(redondear_f32(_f64_div(float(l), float(r))))
+        if op == "+": return F32(round_f32(float(l) + float(r)))
+        if op == "-": return F32(round_f32(float(l) - float(r)))
+        if op == "*": return F32(round_f32(float(l) * float(r)))
+        if op == "/": return F32(round_f32(_f64_div(float(l), float(r))))
         return F32(_scar_mod(float(l), float(r)))  # el resto de dos f32 es un f32 exacto
-    if op in ("+", "-", "*", "/", "%") and _es_i32(l) and _es_i32(r):
+    if op in ("+", "-", "*", "/", "%") and _is_i32(l) and _is_i32(r):
         if kind is None:
-            kind = _tipo_de_dos(l, r)
-        if op == "+": return _entero(kind, l + r, l, op, r)
-        if op == "-": return _entero(kind, l - r, l, op, r)
-        if op == "*": return _entero(kind, l * r, l, op, r)
-        if op == "/": return _entero(kind, _scar_div(l, r), l, op, r)
-        return _entero(kind, _scar_mod(l, r), l, op, r)
+            kind = _type_of_two(l, r)
+        if op == "+": return _int_value(kind, l + r, l, op, r)
+        if op == "-": return _int_value(kind, l - r, l, op, r)
+        if op == "*": return _int_value(kind, l * r, l, op, r)
+        if op == "/": return _int_value(kind, _scar_div(l, r), l, op, r)
+        return _int_value(kind, _scar_mod(l, r), l, op, r)
     if op == "+": return l + r
     if op == "-": return l - r
     if op == "*": return l * r
@@ -2852,7 +3096,8 @@ def apply_binop(op, l, r, kind=None):
     if op == ">": return l > r
     if op == "<=": return l <= r
     if op == ">=": return l >= r
-    raise ScarRuntimeError(f"operador no soportado: {op}")
+    raise ScarRuntimeError(tr(f"operator not supported: {op}",
+        f"operador no soportado: {op}"))
 
 
 def _scar_div(l, r):
@@ -2867,7 +3112,8 @@ def _scar_div(l, r):
         if r == 0:
             # Mismo mensaje que scar_idiv en el nativo (antes salía el
             # ZeroDivisionError crudo de Python).
-            raise ScarRuntimeError(f"división por cero ({l} / {r})")
+            raise ScarRuntimeError(tr(f"division by zero ({l} / {r})",
+                f"división por cero ({l} / {r})"))
         q = l // r
         if q < 0 and l % r != 0:
             q += 1  # floor// redondea hacia -inf; C trunca hacia 0
@@ -2896,7 +3142,8 @@ def _scar_mod(l, r):
     lógica de truncamiento en dos lugares con reglas distintas."""
     if isinstance(l, int) and isinstance(r, int):
         if r == 0:
-            raise ScarRuntimeError(f"módulo por cero ({l} % {r})")
+            raise ScarRuntimeError(tr(f"modulo by zero ({l} % {r})",
+                f"módulo por cero ({l} % {r})"))
         return l - _scar_div(l, r) * r
     l, r = float(l), float(r)
     if r == 0.0 or math.isinf(l):
@@ -2907,10 +3154,8 @@ def _scar_mod(l, r):
 def scar_str(v):
     if isinstance(v, bool):
         return "true" if v else "false"
-    if isinstance(v, (Ok, Err, SomeVal, StructInstance)):
+    if isinstance(v, (StructInstance, EnumValue)):
         return repr(v)
-    if isinstance(v, NoneVal):
-        return "None"
     if isinstance(v, TaskHandle):
         return f"<task {v.name}>"
     if isinstance(v, (ScarVec, ScarMap)):
@@ -2923,18 +3168,20 @@ def scar_str(v):
 # y dígitos decimales ASCII. Antes el intérprete usaba int() de Python, que
 # acepta " 42 ", "1_000" y dígitos de otros alfabetos ("٣"), y el nativo
 # strtol, que no: el mismo programa daba Ok en uno y Err en el otro.
-_INT_TEXTO = re.compile(r"[ \t\n\v\f\r]*([+-]?[0-9]+)[ \t\n\v\f\r]*\Z")
+_INT_TEXT = re.compile(r"[ \t\n\v\f\r]*([+-]?[0-9]+)[ \t\n\v\f\r]*\Z")
 
 
 def _parse_int(s, kind):
-    m = _INT_TEXTO.match(s) if isinstance(s, str) else None
+    m = _INT_TEXT.match(s) if isinstance(s, str) else None
     if m is None:
-        return Err(f"no se pudo convertir '{s}' a entero")
+        return Err(tr(f"could not convert '{s}' to an integer",
+            f"no se pudo convertir '{s}' a entero"))
     v = int(m.group(1))
     lo, hi = (I64_MIN, I64_MAX) if kind == "i64" else (I32_MIN, I32_MAX)
     if v < lo or v > hi:
         # Devuelve Result, así que fuera de rango es Err (no panic).
-        return Err(f"'{s}' esta fuera del rango de {kind}")
+        return Err(tr(f"'{s}' is out of the {kind} range",
+            f"'{s}' esta fuera del rango de {kind}"))
     return Ok(I64(v) if kind == "i64" else v)
 
 
@@ -2952,7 +3199,8 @@ def _builtin_file_open(path, mode):
     try:
         handle = open(path, mode, encoding="utf-8")
     except OSError as e:
-        return Err(f"no se pudo abrir '{path}': {e.strerror or str(e)}")
+        return Err(tr(f"could not open '{path}': {e.strerror or str(e)}",
+            f"no se pudo abrir '{path}': {e.strerror or str(e)}"))
     return Ok(ScarFile(handle))
 
 
@@ -2964,28 +3212,32 @@ def _builtin_tcp_connect(host, port):
     # expira), no una espera potencialmente indefinida por datos externos
     # como sí lo es .read()/.accept() después de establecida la conexión.
     if not 0 <= port <= 65535:
-        return Err(f"no se pudo conectar a {host}:{port}: {PUERTO_FUERA}")
+        return Err(tr(f"could not connect to {host}:{port}: {_port_out_of_range()}",
+            f"no se pudo conectar a {host}:{port}: {_port_out_of_range()}"))
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(_read_io_timeout_env())
     try:
         s.connect((host, port))
     except OSError as e:
         s.close()
-        return Err(f"no se pudo conectar a {host}:{port}: {e.strerror or str(e)}")
+        return Err(tr(f"could not connect to {host}:{port}: {e.strerror or str(e)}",
+            f"no se pudo conectar a {host}:{port}: {e.strerror or str(e)}"))
     s.settimeout(None)  # de acá en más, .read() controla el bloqueo con select()
     return Ok(ScarSocket(s))
 
 
 # Un puerto TCP va de 0 a 65535 (0 en tcp_listen: que el sistema elija uno
-# libre, y l.puerto() dice cuál). Fuera de eso es un Err, igual en el nativo
+# libre, y l.port() dice cuál). Fuera de eso es un Err, igual en el nativo
 # (antes el intérprete se caía con el OverflowError de Python y el binario
 # daba la vuelta: 70000 escuchaba en 4464).
-PUERTO_FUERA = "el puerto va de 0 a 65535"
+def _port_out_of_range():
+    return tr("the port goes from 0 to 65535", "el puerto va de 0 a 65535")
 
 
 def _builtin_tcp_listen(port):
     if not 0 <= port <= 65535:
-        return Err(f"no se pudo escuchar en el puerto {port}: {PUERTO_FUERA}")
+        return Err(tr(f"could not listen on port {port}: {_port_out_of_range()}",
+            f"no se pudo escuchar en el puerto {port}: {_port_out_of_range()}"))
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -2993,7 +3245,8 @@ def _builtin_tcp_listen(port):
         s.listen(5)
     except OSError as e:
         s.close()
-        return Err(f"no se pudo escuchar en el puerto {port}: {e.strerror or str(e)}")
+        return Err(tr(f"could not listen on port {port}: {e.strerror or str(e)}",
+            f"no se pudo escuchar en el puerto {port}: {e.strerror or str(e)}"))
     return Ok(ScarListener(s))
 
 
@@ -3010,39 +3263,37 @@ def _libm(f, borde):
     return g
 
 
-def _ln_borde(x):
+def _ln_edge(x):
     if x == 0.0:
         return -math.inf
     return math.nan  # negativo o nan
 
 
-def _exp_borde(x):
-    return math.inf  # solo desborda hacia arriba (hacia abajo da 0.0)
-
-
-def _pow_borde(b, e):
+def _pow_edge(b, e):
     # math.pow lanza en: 0 ** negativo (C: ±inf), base negativa con exponente
     # no entero (C: nan) y desborde (C: ±inf)
     if b == 0.0:
-        impar = e == math.floor(e) and abs(e) < 2 ** 53 and int(e) % 2 == 1
-        return math.copysign(math.inf, b) if impar else math.inf
+        odd = e == math.floor(e) and abs(e) < 2 ** 53 and int(e) % 2 == 1
+        return math.copysign(math.inf, b) if odd else math.inf
     if b < 0.0 and e != math.floor(e):
         return math.nan
-    grande = math.inf
+    large = math.inf
     if b < 0.0 and e == math.floor(e) and abs(e) < 2 ** 53 and int(e) % 2 == 1:
-        grande = -math.inf
-    return grande if abs(b) > 1.0 or (abs(b) < 1.0 and e < 0) else 0.0
+        large = -math.inf
+    return large if abs(b) > 1.0 or (abs(b) < 1.0 and e < 0) else 0.0
 
 
 def _builtin_chr(n):
     if n < 1 or n > 0x10FFFF or 0xD800 <= n <= 0xDFFF:
-        raise ScarRuntimeError(f"chr: código inválido ({n})")
+        raise ScarRuntimeError(tr(f"chr: invalid code ({n})",
+            f"chr: código inválido ({n})"))
     return chr(n)
 
 
 def _builtin_ord(s):
     if s == "":
-        raise ScarRuntimeError("ord: str vacío")
+        raise ScarRuntimeError(tr("ord: empty str",
+            "ord: str vacío"))
     return ord(s[0])
 
 
@@ -3052,11 +3303,13 @@ def _builtin_to_i32(x):
     en i32 es un panic."""
     if isinstance(x, int):
         if not I32_MIN <= x <= I32_MAX:
-            raise ScarRuntimeError(f"to_i32: {x} esta fuera del rango de i32")
+            raise ScarRuntimeError(tr(f"to_i32: {x} is out of the i32 range",
+                f"to_i32: {x} esta fuera del rango de i32"))
         return int(x)
     x = float(x)
     if not (-2147483649.0 < x < 2147483648.0):  # NaN también cae acá
-        raise ScarRuntimeError("to_i32: NaN o fuera del rango de i32")
+        raise ScarRuntimeError(tr("to_i32: NaN or out of the i32 range",
+            "to_i32: NaN o fuera del rango de i32"))
     return int(x)
 
 
@@ -3073,42 +3326,45 @@ def _abs_min_max(fname, args, kind):
             return F32(r) if isinstance(x, F32) else r
         lo, hi = INT_RANGES[kind]
         if x == lo and lo < 0:
-            raise ScarRuntimeError(f"abs: {x} no tiene valor absoluto en {kind}")
-        return _como_entero(kind, abs(int(x)))
+            raise ScarRuntimeError(tr(f"abs: {x} has no absolute value in {kind}",
+                f"abs: {x} no tiene valor absoluto en {kind}"))
+        return _as_int(kind, abs(int(x)))
     a, b = args
     r = b if (b < a if fname == "min" else b > a) else a
     if kind is not None:
-        return _como_entero(kind, r)
+        return _as_int(kind, r)
     return r
 
 
-def _ciclica(fname, a, b, kind):
+def _wrapping(fname, a, b, kind):
     """suma_ciclica / resta_ciclica / mult_ciclica: la cuenta de dos enteros
     sin signo dando la vuelta (los bits bajos), igual que el nativo."""
-    v = {"suma_ciclica": a + b, "resta_ciclica": a - b, "mult_ciclica": a * b}[fname]
-    return _como_entero(kind, envolver_ciclico(v, kind))
+    v = {"wrapping_add": a + b, "wrapping_sub": a - b, "wrapping_mul": a * b}[fname]
+    return _as_int(kind, wrap_around(v, kind))
 
 
-def _a_sin_signo(tipo):
+def _to_unsigned(ty_name):
     """to_u8 / to_u32 / to_u64 / to_i16: de un entero, lo deja igual si cabe en el rango del
     tipo; de un decimal trunca hacia cero. Lo que no cabe (o NaN) es un panic,
     como scar_to_u8 ... scar_to_i16 en el nativo (mismos mensajes)."""
-    lo, hi = INT_RANGES[tipo]
-    clase = _CLASE_ENTERO[tipo]
+    lo, hi = INT_RANGES[ty_name]
+    kind = _INT_CLASS[ty_name]
 
-    def convertir(x):
+    def convert_value(x):
         if isinstance(x, int):
             if not lo <= x <= hi:
-                raise ScarRuntimeError(f"to_{tipo}: {x} esta fuera del rango de {tipo}")
-            return clase(x)
+                raise ScarRuntimeError(tr(f"to_{ty_name}: {x} is out of the {ty_name} range",
+                    f"to_{ty_name}: {x} esta fuera del rango de {ty_name}"))
+            return kind(x)
         x = float(x)
         if not (lo - 1.0 < x < hi + 1.0):  # NaN también cae acá (son exactos en un f64)
-            raise ScarRuntimeError(f"to_{tipo}: NaN o fuera del rango de {tipo}")
-        return clase(int(x))
-    return convertir
+            raise ScarRuntimeError(tr(f"to_{ty_name}: NaN or out of the {ty_name} range",
+                f"to_{ty_name}: NaN o fuera del rango de {ty_name}"))
+        return kind(int(x))
+    return convert_value
 
 
-_builtin_to_u8 = _a_sin_signo("u8")
+_builtin_to_u8 = _to_unsigned("u8")
 
 
 def _builtin_to_i64(x):
@@ -3117,33 +3373,37 @@ def _builtin_to_i64(x):
     es un panic (como scar_to_i64 en el nativo)."""
     if isinstance(x, int):
         if x > I64_MAX:
-            raise ScarRuntimeError(f"to_i64: {x} esta fuera del rango de i64")
+            raise ScarRuntimeError(tr(f"to_i64: {x} is out of the i64 range",
+                f"to_i64: {x} esta fuera del rango de i64"))
         return I64(x)
     x = float(x)
     if not (-9223372036854775808.0 <= x < 9223372036854775808.0):
-        raise ScarRuntimeError("to_i64: NaN o fuera del rango de i64")
+        raise ScarRuntimeError(tr("to_i64: NaN or out of the i64 range",
+            "to_i64: NaN o fuera del rango de i64"))
     return I64(int(x))
 
 
 BUILTINS = {
     # sqrt de un negativo es NaN, como sqrt() de C (math.sqrt lanza ValueError)
     "sqrt": lambda x: math.sqrt(x) if x >= 0 else math.nan,
-    "bits_unos": lambda x: bin(x & 0xFFFFFFFFFFFFFFFF).count("1"),
-    "bit_alto": lambda x: (x & 0xFFFFFFFFFFFFFFFF).bit_length() - 1,
-    "bit_bajo": lambda x: ((x & -x).bit_length() - 1) if x & 0xFFFFFFFFFFFFFFFF else 64,
-    "bits_f32": _bits_f32,
-    "f32_de_bits": _f32_de_bits,
+    "count_ones": lambda x: bin(x & 0xFFFFFFFFFFFFFFFF).count("1"),
+    "highest_bit": lambda x: (x & 0xFFFFFFFFFFFFFFFF).bit_length() - 1,
+    "trailing_zeros": lambda x: ((x & -x).bit_length() - 1) if x & 0xFFFFFFFFFFFFFFFF else 64,
+    "bits_f32": _f32_bits,
+    "f32_from_bits": _f32_from_bits,
     # un double de Python ya es un f64: struct 'd' copia los 8 bytes tal cual
     "bits_f64": lambda x: U64(struct.unpack("<Q", struct.pack("<d", float(x)))[0]),
-    "f64_de_bits": lambda u: struct.unpack("<d", struct.pack("<Q", int(u) & 0xFFFFFFFFFFFFFFFF))[0],
+    "f64_from_bits": lambda u: struct.unpack("<d", struct.pack("<Q", int(u) & 0xFFFFFFFFFFFFFFFF))[0],
     "sin": _libm(math.sin, lambda x: math.nan),
     "cos": _libm(math.cos, lambda x: math.nan),
     "tan": _libm(math.tan, lambda x: math.nan),
     "atan": _libm(math.atan, lambda x: math.nan),
-    "exp": _libm(math.exp, _exp_borde),
-    "ln": _libm(math.log, _ln_borde),
-    "log10": _libm(math.log10, _ln_borde),
-    "pow": _libm(math.pow, _pow_borde),
+    # exp y ln: las de SCAR, con redondeo correcto (scar_math.py), las mismas cuentas
+    # que el nativo (native/runtime/exp_ln.c): no dependen de la libm del sistema
+    "exp": scar_math.exp,
+    "ln": scar_math.ln,
+    "log10": _libm(math.log10, _ln_edge),
+    "pow": _libm(math.pow, _pow_edge),
     "floor": _libm(lambda x: float(math.floor(x)) if math.isfinite(x) else x, lambda x: x),
     "abs": _libm(math.fabs, lambda x: math.nan),
     # min/max: ver _abs_min_max (no pasan por acá; están para la lista de
@@ -3152,14 +3412,14 @@ BUILTINS = {
     "max": lambda a, b: _abs_min_max("max", (a, b), None),
     "to_i32": _builtin_to_i32,
     "to_i64": _builtin_to_i64,
-    **{f"to_{t}": _a_sin_signo(t) for t in SIN_SIGNO + CON_SIGNO_CHICOS},
+    **{f"to_{t}": _to_unsigned(t) for t in UNSIGNED_TYPES + SMALL_SIGNED_TYPES},
     # las cíclicas no pasan por acá (ver _ciclica, con el tipo que anotó el
     # checker); están para la lista de builtins que comparan los tests
-    "suma_ciclica": lambda a, b: _ciclica("suma_ciclica", a, b, "u8"),
-    "resta_ciclica": lambda a, b: _ciclica("resta_ciclica", a, b, "u8"),
-    "mult_ciclica": lambda a, b: _ciclica("mult_ciclica", a, b, "u8"),
+    "wrapping_add": lambda a, b: _wrapping("wrapping_add", a, b, "u8"),
+    "wrapping_sub": lambda a, b: _wrapping("wrapping_sub", a, b, "u8"),
+    "wrapping_mul": lambda a, b: _wrapping("wrapping_mul", a, b, "u8"),
     "chr": _builtin_chr,
-    "a_texto": lambda v: scar_str(v),  # el mismo texto que print
+    "to_str": lambda v: scar_str(v),  # el mismo texto que print
     "ord": _builtin_ord,
     "to_f64": lambda n: float(n),
     "to_f32": _builtin_to_f32,
@@ -3171,10 +3431,10 @@ BUILTINS = {
     # criterio que scar_monotonic_now()/CLOCK_MONOTONIC del lado de C, ver
     # scar_now() en codegen/.
     "now": lambda: time.monotonic(),
-    # fijar_nucleo(k): en el intérprete no hay hilos que fijar (es un pedido: no
+    # pin_core(k): en el intérprete no hay hilos que fijar (es un pedido: no
     # cambia lo que el programa calcula)
-    "fijar_nucleo": lambda k: None,
-    "fijar_nucleo_libre": lambda: -1,
+    "pin_core": lambda k: None,
+    "pin_free_core": lambda: -1,
     "int": _builtin_int,
     "int64": _builtin_int64,
     "len": lambda x: len(x),
@@ -3185,11 +3445,119 @@ BUILTINS = {
     "vec_new": lambda cap=0: ScarVec(cap),
     "map_new": lambda: ScarMap(),
     "pipe_new": lambda: ScarPipe(),
-    "compartida_nueva": lambda n: ScarCompartida(n),
+    "shared_new": lambda n: ScarShared(n),
     "file_open": _builtin_file_open,
     "tcp_connect": _builtin_tcp_connect,
     "tcp_listen": _builtin_tcp_listen,
+    "gpu_open": lambda: _builtin_gpu_open(),
 }
+
+
+# ---------------- la GPU: Gpu y GpuVec ----------------
+#
+# El intérprete no usa la tarjeta: hace las mismas cuentas en la CPU, en el mismo orden que el
+# shader y que el respaldo en C del nativo, así los tres dan los mismos bits. Una sola Gpu por
+# proceso (como en el nativo); un GpuVec es una lista de f32.
+
+_GPU_OPENED = {"done": False}
+_GPU_LOCK = threading.Lock()
+
+
+def _gpu_zero(elem):
+    """El cero de un GpuVec<elem> (zeros), con la clase del intérprete para ese tipo."""
+    return F32(0.0) if elem == "f32" else U32(0) if elem == "u32" else 0
+
+
+class ScarGpu:
+    """La Gpu de gpu_open(): un handle, como un Socket (el checker no deja que dos tareas la
+    tengan a la vez)."""
+    def __repr__(self):
+        return "<gpu>"
+
+
+class ScarGpuVec:
+    """Un GpuVec: números f32 "en la tarjeta". Como un Shared, una referencia: no se copia al
+    pasarlo (scar_copy_value lo deja igual)."""
+    def __init__(self, items):
+        self.items = items
+
+    def __repr__(self):
+        return "<gpuvec>"
+
+
+def _builtin_gpu_open():
+    with _GPU_LOCK:
+        if _GPU_OPENED["done"]:
+            return Err(tr("gpu_open: the GPU already has an owner (gpu_open() works once per process)",
+                          "gpu_open: la GPU ya tiene dueña (gpu_open() anda una vez por proceso)"))
+        _GPU_OPENED["done"] = True
+    return Ok(ScarGpu())
+
+
+# Los 20 números de accumulate_product_strided, en orden (los de la herramienta y el shader)
+_GPU_STRIDED_NAMES = ("nz1", "m", "k", "n", "nz2", "a_off", "a_z1", "a_z2", "a_i", "a_p",
+                      "b_off", "b_z1", "b_z2", "b_p", "b_j", "c_off", "c_z1", "c_z2", "c_i", "c_j")
+
+
+def _gpu_strided_check(p, nc, na, nb, same_a, same_b):
+    """Los chequeos de accumulate_product_strided (los mismos del nativo): 20 números, ninguno
+    negativo, cada elemento leído o escrito dentro de su GpuVec, c ni a ni b, y cada lote
+    escribiendo en lugares distintos de c (si no, el orden de la GPU cambiaría el resultado)."""
+    name = "gpu.accumulate_product_strided"
+    if len(p) != 20:
+        raise ScarRuntimeError(tr(f"{name}: expects 20 numbers ({', '.join(_GPU_STRIDED_NAMES)}), got {len(p)}",
+                                  f"{name}: espera 20 números ({', '.join(_GPU_STRIDED_NAMES)}), se dieron {len(p)}"))
+    for nm, x in zip(_GPU_STRIDED_NAMES, p):
+        if x < 0:
+            raise ScarRuntimeError(tr(f"{name}: {nm} cannot be negative ({x})",
+                                      f"{name}: {nm} no puede ser negativo ({x})"))
+    if same_a or same_b:
+        raise ScarRuntimeError(tr(f"{name}: c cannot be a or b", f"{name}: c no puede ser a ni b"))
+    nz1, m, k, n, nz2 = p[:5]
+
+    def last(off, z1, z2, r1, r2, rows, cols):
+        return off + (nz1 - 1) * z1 + (nz2 - 1) * z2 + (rows - 1) * r1 + (cols - 1) * r2
+    for what, length, (off, z1, z2, r1, r2), rows, cols in (
+            ("a", na, p[5:10], m, k), ("b", nb, p[10:15], k, n), ("c", nc, p[15:20], m, n)):
+        if nz1 and nz2 and rows and cols and not last(off, z1, z2, r1, r2, rows, cols) < length:
+            raise ScarRuntimeError(tr(f"{name}: {what} goes past the end of its GpuVec (length {length}, it reads "
+                                      f"up to {last(off, z1, z2, r1, r2, rows, cols)})",
+                                      f"{name}: {what} se pasa del final de su GpuVec (largo {length}, lee "
+                                      f"hasta {last(off, z1, z2, r1, r2, rows, cols)})"))
+    c_off, c_z1, c_z2, c_i, c_j = p[15:20]
+    seen = set()
+    for z1 in range(nz1):
+        for z2 in range(nz2):
+            base = c_off + z1 * c_z1 + z2 * c_z2
+            for i in range(m):
+                for j in range(n):
+                    x = base + i * c_i + j * c_j
+                    if x in seen:
+                        raise ScarRuntimeError(tr(f"{name}: two elements of c fall on the same place ({x}): the "
+                                                  f"steps of c have to give a different place to each one",
+                                                  f"{name}: dos elementos de c caen en el mismo lugar ({x}): los "
+                                                  f"pasos de c tienen que darle un lugar distinto a cada uno"))
+                    seen.add(x)
+
+
+def _gpu_strided(c, a, b, p):
+    """c(i, j) += a(i, p)·b(p, j) por cada lote, cada elemento en su lugar por pasos (ver
+    native/gpu/shaders/accumulate_product_strided_f32.comp): por cada lote se arman las
+    matrices y se hace _accumulate_product, la misma cuenta que el producto de siempre."""
+    nz1, m, k, n, nz2 = p[:5]
+    a_off, a_z1, a_z2, a_i, a_p = p[5:10]
+    b_off, b_z1, b_z2, b_p, b_j = p[10:15]
+    c_off, c_z1, c_z2, c_i, c_j = p[15:20]
+    for z1 in range(nz1):
+        for z2 in range(nz2):
+            ba, bb, bc = a_off + z1 * a_z1 + z2 * a_z2, b_off + z1 * b_z1 + z2 * b_z2, c_off + z1 * c_z1 + z2 * c_z2
+            ma = [a[ba + i * a_i + q * a_p] for i in range(m) for q in range(k)]
+            mb = [b[bb + q * b_p + j * b_j] for q in range(k) for j in range(n)]
+            ic = [bc + i * c_i + j * c_j for i in range(m) for j in range(n)]
+            mc = [c[x] for x in ic]
+            _accumulate_product((mc, 0, len(mc)), (ma, 0, len(ma)), (mb, 0, len(mb)), m, k, n, "f32")
+            for x, v in zip(ic, mc):
+                c[x] = v
 
 
 # ---------------- FFI vía ctypes ----------------
@@ -3227,8 +3595,10 @@ def _ctype_for(type_name, extern_types):
     if type_name in extern_types:
         return ctypes.c_void_p
     raise ScarRuntimeError(
-        f"extern: tipo {type_name!r} no soportado en runtime (ni en "
-        f"CTYPES_MAP ni declarado con 'extern type')"
+        tr(f"extern: type {type_name!r} not supported at runtime (neither in "
+        f"CTYPES_MAP nor declared with 'extern type')",
+            f"extern: tipo {type_name!r} no soportado en runtime (ni en "
+        f"CTYPES_MAP ni declarado con 'extern type')")
     )
 
 
@@ -3255,7 +3625,7 @@ _CB_CTYPES = {
     # devuelva str lo rechaza el checker (C no podría liberarlo).
     "str": ctypes.c_void_p,
 }
-_CB_DEFAULT = {**{t: 0 for t in ENTEROS}, "f32": 0.0, "f64": 0.0, "bool": False, "str": None, "void": None}
+_CB_DEFAULT = {**{t: 0 for t in INTEGER_TYPES}, "f32": 0.0, "f64": 0.0, "bool": False, "str": None, "void": None}
 
 
 def _cfunctype_for(ann):
@@ -3263,8 +3633,10 @@ def _cfunctype_for(ann):
     for t in ann.args:
         if t.name not in _CB_CTYPES and t.name != "void":
             raise ScarRuntimeError(
-                f"extern: un callback fn(...) solo admite parámetros/retorno "
-                f"primitivos ({'/'.join(ESCALARES_STR)}/void), se dio {t!r}"
+                tr(f"extern: an fn(...) callback only allows primitive parameters/return "
+                f"({'/'.join(SCALAR_TYPES_STR)}/void), got {t!r}",
+                    f"extern: un callback fn(...) solo admite parámetros/retorno "
+                f"primitivos ({'/'.join(SCALAR_TYPES_STR)}/void), se dio {t!r}")
             )
     restype = None if ret.name == "void" else _CB_CTYPES[ret.name]
     return ctypes.CFUNCTYPE(restype, *[_CB_CTYPES[t.name] for t in params])
@@ -3285,9 +3657,9 @@ def _libc_stdio():
     if _LIBC_STDIO is None:
         if sys.platform == "win32":
             libs = []
-            for nombre in ("ucrtbase", "msvcrt"):
+            for name in ("ucrtbase", "msvcrt"):
                 try:
-                    libs.append(ctypes.CDLL(nombre))
+                    libs.append(ctypes.CDLL(name))
                 except OSError:
                     pass
             _LIBC_STDIO = libs
@@ -3315,29 +3687,29 @@ def _ffi_struct_ctype(decl):
     return cls
 
 
-def _ffi_struct_a_c(valor, decl):
-    return _ffi_struct_ctype(decl)(**{f: valor.fields[f] for f, _ in decl.fields})
+def _ffi_struct_to_c(value, decl):
+    return _ffi_struct_ctype(decl)(**{f: value.fields[f] for f, _ in decl.fields})
 
 
-def _ffi_struct_de_c(c_valor, decl):
+def _ffi_struct_from_c(c_value, decl):
     # un campo i64 que vuelve de C es un I64 (sigue contando en 64 bits), y uno f32 un F32
-    return StructInstance(decl.name, {f: _ffi_de_c(getattr(c_valor, f), fty.name) for f, fty in decl.fields})
+    return StructInstance(decl.name, {f: _ffi_from_c(getattr(c_value, f), fty.name) for f, fty in decl.fields})
 
 
-def _ffi_de_c(valor, tipo):
+def _ffi_from_c(value, kind):
     """Un escalar que vuelve de C, con su tipo de SCAR: un i64 es un I64 y un f32
     un F32 (los dos llevan su tipo en el intérprete). Un float de C ya es un f32
     exacto: no hace falta redondear."""
-    if tipo == "i64":
-        return I64(valor)
-    if tipo == "f32":
-        return F32(valor)
-    if tipo in _CLASE_ENTERO:
-        return _como_entero(tipo, valor)
-    return valor
+    if kind == "i64":
+        return I64(value)
+    if kind == "f32":
+        return F32(value)
+    if kind in _INT_CLASS:
+        return _as_int(kind, value)
+    return value
 
 
-class _FfiCbEstado:
+class _FfiCbState:
     __slots__ = ("error",)
 
     def __init__(self):
@@ -3362,13 +3734,13 @@ class _LibcWindows:
     def __init__(self, libs):
         self._libs = libs
 
-    def __getattr__(self, nombre):
+    def __getattr__(self, name):
         for lib in self._libs:
             try:
-                return getattr(lib, nombre)
+                return getattr(lib, name)
             except AttributeError:
                 continue
-        raise AttributeError(nombre)
+        raise AttributeError(name)
 
 
 _LIBRARY_CACHE = {}  # nombre de lib (o None) -> ctypes.CDLL, para no volver a
@@ -3393,16 +3765,18 @@ def _load_library(libname):
         lib = ctypes.CDLL(None)
     else:
         # primero la de SCAR que compiló instalar.sh (native/lib/)
-        path = (librerias_nativas.ruta_local(libname)
+        path = (native_libs.local_path(libname)
                 or ctypes.util.find_library(libname) or f"lib{libname}.so")
         try:
             lib = ctypes.CDLL(path)
         except OSError as e:
             if "cannot open shared object file" in str(e):
-                raise ScarRuntimeError(librerias_nativas.explicar_falta(libname))
+                raise ScarRuntimeError(native_libs.explain_missing(libname))
             raise ScarRuntimeError(
-                f"no se pudo cargar la librería '{libname}' (intentado como "
-                f"'{path}'): {e}"
+                tr(f"could not load the library '{libname}' (tried as "
+                f"'{path}'): {e}",
+                    f"no se pudo cargar la librería '{libname}' (intentado como "
+                f"'{path}'): {e}")
             )
     _LIBRARY_CACHE[libname] = lib
     return lib
@@ -3466,7 +3840,8 @@ def _bind_extern_fn(decl: "ExternFnDecl", extern_types, worker=None, interp=None
         except AttributeError:
             libref = decl.library or "el proceso actual"
             raise ScarRuntimeError(
-                f"extern '{decl.name}': símbolo no encontrado en {libref!r}"
+                tr(f"extern '{decl.name}': symbol not found in {libref!r}",
+                    f"extern '{decl.name}': símbolo no encontrado en {libref!r}")
             )
         argtypes = [
             _cfunctype_for(p.type_ann) if p.type_ann.name == FN_MARK
@@ -3491,7 +3866,7 @@ def _bind_extern_fn(decl: "ExternFnDecl", extern_types, worker=None, interp=None
     # donde el valor de SCAR (str de Python) y el valor de ctypes (bytes,
     # porque c_char_p no acepta str en Python 3) no son el mismo objeto --
     # i32/f64/bool sí lo son, por eso solo 'str' necesita este wrapper.
-    if (worker is None and "str" not in param_types and ret_name != "str" and ret_name != "f32" and ret_name not in _CLASE_ENTERO
+    if (worker is None and "str" not in param_types and ret_name != "str" and ret_name != "f32" and ret_name not in _INT_CLASS
             and not wraps_result and not has_cb and not struct_params and ret_struct is None
             and not vec_params):
         return call_raw
@@ -3502,86 +3877,86 @@ def _bind_extern_fn(decl: "ExternFnDecl", extern_types, worker=None, interp=None
         # Los FnValue pasan como trampolín; un panic adentro del
         # callback se re-lanza acá, apenas C devuelve el control.
         c_args = [
-            interp._ffi_trampolin(a, ann, argtypes[i]) if ann.name == FN_MARK else a
+            interp._ffi_trampoline(a, ann, argtypes[i]) if ann.name == FN_MARK else a
             for i, (a, ann) in enumerate(zip(c_args, param_anns))
         ]
-        estado = interp._ffi_cb_estado()
-        prev = estado.error
-        estado.error = None
+        state = interp._ffi_cb_state()
+        prev = state.error
+        state.error = None
         sys.stdout.flush()
         try:
             result = call_raw(*c_args)
         finally:
             _flush_c_stdio()
-            error, estado.error = estado.error, prev
+            error, state.error = state.error, prev
         if error is not None:
             raise error
         return result
 
-    def _expandir_vecs(c_args):
+    def _expand_vecs(c_args):
         # Cada Vec pasa como un arreglo de ctypes con sus elementos y
         # el largo; después de la llamada, los elementos vuelven al Vec.
-        planos, arreglos = [], []
+        flat, fixes = [], []
         for i, a in enumerate(c_args):
             if i in vec_params:
                 elem = vec_params[i]
                 arr = (CTYPES_MAP[elem] * max(1, len(a.items)))(*a.items)
-                arreglos.append((a, arr, elem))
-                planos += [arr, len(a.items)]
+                fixes.append((a, arr, elem))
+                flat += [arr, len(a.items)]
             else:
-                planos.append(a)
-        return planos, arreglos
+                flat.append(a)
+        return flat, fixes
 
-    def _volver_vecs(arreglos):
-        for vec, arr, elem in arreglos:
+    def _restore_vecs(fixes):
+        for vec, arr, elem in fixes:
             n = len(vec.items)
-            vec.items[:] = [_ffi_de_c(arr[k], elem) for k in range(n)]
+            vec.items[:] = [_ffi_from_c(arr[k], elem) for k in range(n)]
 
     def _wrapper(*args):
         c_args = [
             a.encode("utf-8") if t == "str"
-            else _ffi_struct_a_c(a, struct_params[i]) if i in struct_params
+            else _ffi_struct_to_c(a, struct_params[i]) if i in struct_params
             else a
             for i, (a, t) in enumerate(zip(args, param_types))
         ]
         if vec_params and worker is None:
             if has_cb:
                 c_args = [
-                    interp._ffi_trampolin(a, ann, argtypes[i]) if ann.name == FN_MARK else a
+                    interp._ffi_trampoline(a, ann, argtypes[i]) if ann.name == FN_MARK else a
                     for i, (a, ann) in enumerate(zip(c_args, param_anns))
                 ]
-            planos, arreglos = _expandir_vecs(c_args)
+            flat, fixes = _expand_vecs(c_args)
             if has_cb:
-                estado = interp._ffi_cb_estado()
-                prev = estado.error
-                estado.error = None
+                state = interp._ffi_cb_state()
+                prev = state.error
+                state.error = None
                 sys.stdout.flush()
                 try:
-                    result = call_raw(*planos)
+                    result = call_raw(*flat)
                 finally:
                     _flush_c_stdio()
-                    error, estado.error = estado.error, prev
+                    error, state.error = state.error, prev
                 if error is not None:
-                    _volver_vecs(arreglos)
+                    _restore_vecs(fixes)
                     raise error
             else:
-                result = call_raw(*planos)
-            _volver_vecs(arreglos)
+                result = call_raw(*flat)
+            _restore_vecs(fixes)
         else:
             result = _call_with_callbacks(c_args) if has_cb else call_raw(*c_args)
         if ret_struct is not None:
-            return _ffi_struct_de_c(result, ret_struct)
+            return _ffi_struct_from_c(result, ret_struct)
         if wraps_result:
             # Mismo criterio que _builtin_file_open(): NULL de C (acá,
             # None de ctypes -- c_void_p/c_char_p lo representan así) se
             # traduce a Err(...), nunca a un handle corrupto silencioso.
             if result is None:
-                return Err(f"{decl.name} devolvió NULL")
+                return Err(tr(f"{decl.name} returned NULL", f"{decl.name} devolvió NULL"))
             if ret_name == "str":
                 return Ok(result.decode("utf-8", errors="replace"))
-            return Ok(_ffi_de_c(result, ret_name))
+            return Ok(_ffi_from_c(result, ret_name))
         if ret_name in ("i64", "f32"):
-            return _ffi_de_c(result, ret_name)  # el valor de C entra con su tipo
+            return _ffi_from_c(result, ret_name)  # el valor de C entra con su tipo
         if ret_name != "str":
             return result
         # La regla de la frontera FFI ("ajeno a regiones hasta que se
@@ -3594,9 +3969,12 @@ def _bind_extern_fn(decl: "ExternFnDecl", extern_types, worker=None, interp=None
         # inferencia del compilador.
         if result is None:
             raise ScarRuntimeError(
-                f"extern '{decl.name}': devolvió NULL -- puntero nulo de "
+                tr(f"extern '{decl.name}': returned NULL -- a null return pointer "
+                "is not supported yet at the FFI boundary (for a "
+                "return that can be NULL, declare Result<str>)",
+                    f"extern '{decl.name}': devolvió NULL -- puntero nulo de "
                 "retorno todavía no soportado en la frontera FFI (para un "
-                "retorno que puede ser NULL, declara Result<str>)"
+                "retorno que puede ser NULL, declara Result<str>)")
             )
         return result.decode("utf-8", errors="replace")
 

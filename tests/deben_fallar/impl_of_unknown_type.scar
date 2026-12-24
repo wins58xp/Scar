@@ -1,0 +1,9 @@
+# espera: no es un struct ni un enum de este programa
+# Methods go on the program's own structs and enums (Paso 6c.3).
+impl Thing {
+    fn f(self) -> i32 {
+        return 1
+    }
+}
+fn main() {
+}

@@ -200,7 +200,45 @@ fn main() {
 2.0 1.0
 ```
 
-## 4.6 Ejercicios
+## 4.6 Métodos: `impl`
+
+Las funciones que trabajan sobre un tipo se pueden escribir junto a él, en un
+bloque `impl`. Son métodos: su primer parámetro se llama `self` y es el valor sobre
+el que se llaman:
+
+```scar
+struct Cuenta {
+    nombre: str
+    saldo: i32
+}
+
+impl Cuenta {
+    fn depositar(self, n: i32) {
+        self.saldo = self.saldo + n
+    }
+    fn alcanza(self, n: i32) -> bool {
+        return self.saldo >= n
+    }
+}
+
+fn main() {
+    let c = Cuenta { nombre: "Ana", saldo: 100 }
+    c.depositar(50)
+    print(c.nombre, c.saldo, c.alcanza(200))
+}
+```
+
+```
+Ana 150 false
+```
+
+`c.depositar(50)` es la llamada `Cuenta.depositar(c, 50)`, y `self` sigue las
+reglas de cualquier parámetro (§4.4): llega prestado, el método lo puede cambiar
+(quien llama ve el cambio), y si el método se lo queda (lo devuelve, o devuelve un
+pedazo), el valor de quien llama queda movido. Un enum también puede tener métodos;
+`Option` y `Result` traen los suyos (§5.5 y §5.6).
+
+## 4.7 Ejercicios
 
 1. Escribe `fn es_primo(n: i32) -> bool` y úsala para imprimir los primos
    menores que 50.
@@ -210,5 +248,7 @@ fn main() {
    recibe, y comprueba que el cambio se ve afuera.
 4. Escribe una función recursiva que calcule el n-ésimo número de Fibonacci.
    ¿Hasta qué `n` cabe en un `i32`? ¿Y en un `i64`?
+5. Pasa `mover` del ejercicio 3 a un método de `Punto` (`impl Punto`) y llámalo
+   como `p.mover(1.0, 2.0)`.
 
-El programa de este capítulo está en `ejemplos/04_funciones_y_structs.scar`.
+El programa de este capítulo está en `tutorial/04_functions_and_structs.scar`.

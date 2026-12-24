@@ -1,7 +1,7 @@
-// arena de Region: lista enlazada de bloques con un
-// puntero de asignacion tipo "bump" dentro de cada bloque. Una por
-// TaskContext -- solo el thread dueño asigna y solo el thread dueño
-// libera, en su propio cleanup, asi que no hace falta locking.
+// Region arena: a linked list of blocks with a "bump"
+// allocation pointer inside each block. One per
+// TaskContext -- only the owner thread allocates and only the owner thread
+// frees, in its own cleanup, so no locking is needed.
 typedef struct ScarArenaBlock {
     struct ScarArenaBlock *next;
     size_t size;
@@ -27,7 +27,7 @@ static void scar_arena_init(ScarArena *arena) {
 }
 
 static void* scar_arena_alloc(ScarArena *arena, size_t n) {
-    // alineado a 8 bytes: ningún tipo de SCAR pide más.
+    // aligned to 8 bytes: no SCAR type asks for more.
     size_t aligned = (n + 7) & ~((size_t)7);
     ScarArenaBlock *b = arena->head;
     if (b->used + aligned > b->size) {
@@ -43,8 +43,8 @@ static void* scar_arena_alloc(ScarArena *arena, size_t n) {
     return ptr;
 }
 
-// libera TODOS los bloques de una sola pasada -- el reemplazo real
-// de N free() puntuales por una liberacion en bloque.
+// frees ALL the blocks in a single pass -- the real replacement
+// of N one-off free() calls by a bulk release.
 static void scar_arena_free(ScarArena *arena) {
     ScarArenaBlock *b = arena->head;
     while (b) {

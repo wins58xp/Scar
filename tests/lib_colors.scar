@@ -1,0 +1,168 @@
+# lib/colors, probada con lib/testing.
+#
+# Colores sueltos y hexadecimales, HSV, HSL, Lab y Oklab, mezclas, contraste y
+# diferencia de color, daltonismo, nombres de CSS, paletas y mapas de color, con
+# valores que se saben a mano o de matplotlib, scikit-image y colorsys. La comparación
+# sobre 577 casos al azar está en tests/test_colors_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "colors"
+
+fn ok_hex(r: Result<i32>) -> str {
+    match r {
+        Ok(c) => {
+            return colors.to_hex(c)
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn correr(p: testing.Test) -> Result<i32> {
+    testing.section(p, "colores y hexadecimal")
+    let n = colors.rgb(255, 128, 0)
+    testing.check_eq_str(p, colors.to_hex(n), "#ff8000", "a_hex")
+    testing.check_eq_str(p, colors.to_hex_alpha(colors.rgba(1, 2, 3, 4)), "#01020304", "a_hex_a")
+    testing.check_eq_i32(p, colors.red(n), 255, "canal rojo")
+    testing.check_eq_i32(p, colors.green(n), 128, "canal verde")
+    testing.check_eq_i32(p, colors.alpha(n), 255, "opaco")
+    testing.check_eq_i32(p, colors.blue(colors.rgb(0, 0, 999)), 255, "se recorta a 255")
+    testing.check_eq_i32(p, colors.to_gui(n), 16744448, "a_gui quita el alfa")
+    testing.check_eq_str(p, ok_hex(colors.from_hex("#f80")), "#ff8800", "#rgb")
+    testing.check_eq_str(p, ok_hex(colors.from_hex("FF8000")), "#ff8000", "sin # y en mayúsculas")
+    testing.check_eq_str(p, colors.to_hex_alpha(colors.from_hex("#11223344")?), "#11223344", "#rrggbbaa")
+    testing.check_eq_str(p, ok_hex(colors.from_hex("#12345")), "ERR", "largo imposible")
+    testing.check_eq_str(p, ok_hex(colors.from_hex("#ggg")), "ERR", "no es hexadecimal")
+
+    testing.section(p, "HSV y HSL")
+    let v = colors.to_hsv(n)
+    testing.check_near(p, v.h, 30.1176470588, 1e-9, "tono del naranja")
+    testing.check_near(p, v.s, 1.0, 1e-12, "saturación HSV")
+    testing.check_near(p, v.v, 1.0, 1e-12, "valor")
+    let l = colors.to_hsl(n)
+    testing.check_near(p, l.s, 1.0, 1e-12, "saturación HSL")
+    testing.check_near(p, l.l, 0.5, 1e-12, "luz")
+    testing.check_eq_str(p, colors.to_hex(colors.from_hsv(120.0, 1.0, 1.0)), "#00ff00", "verde puro")
+    testing.check_eq_str(p, colors.to_hex(colors.from_hsv(480.0, 1.0, 1.0)), "#00ff00", "el tono da la vuelta")
+    testing.check_eq_str(p, colors.to_hex(colors.from_hsl(240.0, 1.0, 0.5)), "#0000ff", "azul puro")
+    testing.check_eq_str(p, colors.to_hex(colors.from_hsv(colors.to_hsv(n).h, colors.to_hsv(n).s, colors.to_hsv(n).v)), "#ff8000", "ida y vuelta HSV")
+    testing.check_eq_str(p, colors.to_hex(colors.complement(colors.rgb(255, 0, 0))), "#00ffff", "el complementario del rojo")
+    testing.check_eq_str(p, colors.to_hex(colors.rotate_hue(colors.rgb(255, 0, 0), 120.0)), "#00ff00", "girar el tono")
+    testing.check_eq_str(p, colors.to_hex(colors.saturate(colors.rgb(255, 0, 0), 0.0)), "#808080", "saturación cero da gris")
+
+    testing.section(p, "Lab y Oklab")
+    let lab = colors.to_lab(colors.rgb(255, 0, 0))
+    testing.check_near(p, lab.l, 53.2406, 1e-3, "L del rojo")
+    testing.check_near(p, lab.a, 80.0923, 1e-3, "a del rojo")
+    testing.check_near(p, lab.b, 67.2028, 1e-3, "b del rojo")
+    testing.check_near(p, colors.to_lab(colors.rgb(255, 255, 255)).l, 100.0, 1e-3, "el blanco tiene L 100")
+    testing.check_near(p, colors.to_lab(colors.rgb(0, 0, 0)).l, 0.0, 1e-9, "el negro tiene L 0")
+    testing.check_eq_str(p, colors.to_hex(colors.from_lab(lab.l, lab.a, lab.b)), "#ff0000", "ida y vuelta Lab")
+    let ok = colors.to_oklab(colors.rgb(255, 0, 0))
+    testing.check_near(p, ok.l, 0.62796, 1e-4, "L de Oklab del rojo")
+    testing.check_near(p, ok.a, 0.22486, 1e-4, "a de Oklab del rojo")
+    testing.check_near(p, ok.b, 0.12585, 1e-4, "b de Oklab del rojo")
+    testing.check_eq_str(p, colors.to_hex(colors.from_oklab(ok.l, ok.a, ok.b)), "#ff0000", "ida y vuelta Oklab")
+
+    testing.section(p, "mezclas")
+    testing.check_eq_str(p, colors.to_hex(colors.mix(colors.rgb(0, 0, 0), colors.rgb(255, 255, 255), 0.5)), "#808080", "mitad entre negro y blanco")
+    testing.check_eq_str(p, colors.to_hex(colors.mix(colors.rgb(10, 20, 30), colors.rgb(200, 100, 0), 0.0)), "#0a141e", "t = 0 es el primero")
+    testing.check_eq_str(p, colors.to_hex(colors.mix(colors.rgb(10, 20, 30), colors.rgb(200, 100, 0), 1.0)), "#c86400", "t = 1 es el segundo")
+    testing.check_eq_str(p, colors.to_hex(colors.mix(colors.rgb(10, 20, 30), colors.rgb(200, 100, 0), 7.0)), "#c86400", "t se recorta")
+    testing.check_eq_str(p, colors.to_hex(colors.mix_oklab(colors.rgb(255, 0, 0), colors.rgb(0, 0, 255), 0.5)), "#8c53a2", "rojo y azul en Oklab")
+    testing.check_eq_str(p, colors.to_hex(colors.lighten(colors.rgb(100, 100, 100), 0.5)), "#b2b2b2", "aclarar")
+    testing.check_eq_str(p, colors.to_hex(colors.darken(colors.rgb(100, 100, 100), 0.5)), "#323232", "oscurecer")
+    testing.check_eq_str(p, colors.to_hex(colors.invert(colors.rgb(10, 20, 30))), "#f5ebe1", "invertir")
+    testing.check_eq_i32(p, colors.alpha(colors.mix(colors.rgba(0, 0, 0, 0), colors.rgba(0, 0, 0, 200), 0.5)), 100, "el alfa también se mezcla")
+    let g = colors.list()
+    colors.list_push(g, colors.rgb(0, 0, 0))
+    colors.list_push(g, colors.rgb(255, 0, 0))
+    colors.list_push(g, colors.rgb(255, 255, 255))
+    testing.check_eq_i32(p, colors.list_len(g), 3, "tres paradas")
+    testing.check_eq_str(p, colors.to_hex(colors.gradient(g, 0.0, false)), "#000000", "degradado: el comienzo")
+    testing.check_eq_str(p, colors.to_hex(colors.gradient(g, 0.5, false)), "#ff0000", "degradado: la parada del medio")
+    testing.check_eq_str(p, colors.to_hex(colors.gradient(g, 1.0, true)), "#ffffff", "degradado: el final")
+    testing.check_eq_str(p, colors.to_hex(colors.gradient(g, 0.25, false)), "#800000", "degradado: entre dos paradas")
+    testing.check_eq_str(p, colors.to_hex(colors.gradient(colors.list(), 0.5, false)), "#000000", "degradado vacío")
+
+    testing.section(p, "contraste y diferencias")
+    let blanco = colors.rgb(255, 255, 255)
+    let negro = colors.rgb(0, 0, 0)
+    testing.check_near(p, colors.contrast_ratio(negro, blanco), 21.0, 1e-12, "negro sobre blanco: 21")
+    testing.check_near(p, colors.contrast_ratio(blanco, blanco), 1.0, 1e-12, "igual consigo mismo: 1")
+    testing.check_near(p, colors.contrast_ratio(colors.rgb(119, 119, 119), blanco), 4.478089, 1e-6, "el gris #777 sobre blanco")
+    testing.check_near(p, colors.luminance(colors.rgb(255, 0, 0)), 0.2126, 1e-12, "luminancia del rojo")
+    testing.check_eq_str(p, colors.to_hex(colors.text_on(colors.rgb(255, 255, 0))), "#000000", "sobre amarillo, negro")
+    testing.check_eq_str(p, colors.to_hex(colors.text_on(colors.rgb(0, 0, 128))), "#ffffff", "sobre azul oscuro, blanco")
+    testing.check_eq_str(p, colors.to_hex(colors.grayscale(colors.rgb(255, 0, 0))), "#7f7f7f", "el gris de la luminancia del rojo")
+    testing.check_near(p, colors.delta_e(n, n), 0.0, 1e-12, "diferencia de un color consigo mismo")
+    testing.check_near(p, colors.delta_e(colors.rgb(255, 0, 0), colors.rgb(0, 255, 0)), 86.608459, 1e-5, "rojo contra verde, CIEDE2000")
+
+    testing.section(p, "daltonismo")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "deuteranopia", 1.0)), "#a39000", "el rojo para una deuteranopia")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "protanopia", 1.0)), "#6d5f00", "el rojo para una protanopia")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(0, 255, 0), "tritanopia", 1.0)), "#00f7d9", "el verde para una tritanopia")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "acromatopsia", 1.0)), "#7f7f7f", "sin color")
+    testing.check_eq_str(p, ok_hex(colors.simulate(n, "protanopia", 0.0)), "#ff8000", "severidad 0: se ve igual")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(128, 128, 128), "deuteranopia", 1.0)), "#808080", "los grises no cambian")
+    testing.check_eq_str(p, ok_hex(colors.simulate(n, "verde", 1.0)), "ERR", "tipo desconocido")
+
+    testing.section(p, "nombres de CSS")
+    testing.check_eq_i32(p, colors.name_count(), 148, "148 nombres")
+    testing.check_eq_str(p, ok_hex(colors.named("rebeccapurple")), "#663399", "rebeccapurple")
+    testing.check_eq_str(p, ok_hex(colors.named(" Tomato ")), "#ff6347", "mayúsculas y espacios")
+    testing.check_eq_str(p, ok_hex(colors.named("gris")), "ERR", "no existe")
+    testing.check_eq_str(p, colors.name_at(0), "aliceblue", "el primero, en orden alfabético")
+    testing.check_eq_str(p, colors.name_at(147), "yellowgreen", "el último")
+    testing.check_eq_str(p, colors.nearest_name(colors.rgb(250, 0, 3)), "red", "el nombre más cercano")
+    testing.check_eq_str(p, colors.nearest_name(colors.rgb(255, 99, 71)), "tomato", "un color con nombre se llama como es")
+
+    testing.section(p, "paletas y mapas")
+    let t10 = colors.palette("tab10")?
+    testing.check_eq_i32(p, colors.palette_len(t10), 10, "tab10 tiene 10 colores")
+    testing.check_eq_str(p, colors.to_hex(colors.palette_color(t10, 0)), "#1f77b4", "el primer color de tab10")
+    testing.check_eq_str(p, colors.to_hex(colors.palette_color(t10, 10)), "#1f77b4", "da la vuelta")
+    testing.check_eq_str(p, colors.to_hex(colors.palette_color(t10, 0 - 1)), "#17becf", "los negativos cuentan desde el final")
+    let oi = colors.palette("okabe_ito")?
+    testing.check_eq_i32(p, colors.palette_len(oi), 8, "Okabe-Ito: 8 colores")
+    testing.check_eq_str(p, colors.to_hex(colors.palette_color(oi, 5)), "#d55e00", "el bermellón de Okabe-Ito")
+    testing.check_eq_str(p, ok_hex(Ok(colors.palette_color(colors.palette("Set1")?, 0))), "#e41a1c", "Set1, sin importar mayúsculas")
+    testing.check(p, colors.palette("nada").is_err(), "paleta que no existe")
+    let vi = colors.colormap("viridis")?
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(vi, 0.0)), "#440154", "viridis en 0")
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(vi, 0.5)), "#20908c", "viridis en 0.5")
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(vi, 1.0)), "#fde724", "viridis en 1")
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(vi, 0.0 - 5.0)), "#440154", "fuera de rango se recorta")
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(colors.colormap("magma")?, 0.5)), "#b63679", "magma en 0.5")
+    testing.check_eq_str(p, colors.to_hex(colors.colormap_at(colors.colormap("coolwarm")?, 0.5)), "#dddcdb", "coolwarm en el medio")
+    testing.check_eq_i32(p, colors.colormap_count(), 12, "12 mapas")
+    testing.check_eq_str(p, colors.colormap_name(0), "viridis", "el primero")
+    testing.check(p, colors.colormap("jet").is_err(), "mapa que no existe")
+    let mut distintos = 0
+    for i in 1..9 {
+        if colors.delta_e(colors.palette_n(8, 0), colors.palette_n(8, i % 8)) > 5.0 {
+            distintos = distintos + 1
+        }
+    }
+    testing.check_eq_i32(p, distintos, 7, "paleta_n: 8 colores distintos entre sí")
+
+    return Ok(testing.finish(p))
+}
+
+fn main() -> i32 {
+    let p = testing.new("lib/colores")
+    let r = correr(p)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR:", e)
+            return 1
+        }
+    }
+    return 1
+}

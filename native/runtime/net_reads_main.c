@@ -1,11 +1,11 @@
 @@CLOCK_BLOCK@@@@IO_TIMEOUT@@static Result_str scar_socket_read(ScarSocket __scar_h) {
     int sock;
-    if (!scar_h_ver(__scar_h, NULL, &sock)) return Result_str_Err(scar_aprintf("socket cerrado"));
+    if (!scar_h_get(__scar_h, NULL, &sock)) return Result_str_Err(scar_aprintf("socket cerrado"));
     double __scar_deadline = __scar_io_monotonic_now() + SCAR_IO_TIMEOUT_SECONDS;
     for (;;) {
         double __scar_remaining = __scar_deadline - __scar_io_monotonic_now();
         if (__scar_remaining <= 0) {
-            scar_panic_main("socket.read: timeout de I/O (%.1fs) sin datos",
+            scar_panic_main(SCAR_TR("socket.read: I/O timeout (%.1fs) without data", "socket.read: timeout de I/O (%.1fs) sin datos"),
                 (double)SCAR_IO_TIMEOUT_SECONDS);
         }
         double __scar_step = __scar_remaining < 0.02 ? __scar_remaining : 0.02;
@@ -34,12 +34,12 @@
 
 static Result_Socket scar_listener_accept(ScarListener __scar_h) {
     int sock;
-    if (!scar_h_ver(__scar_h, NULL, &sock)) return Result_Socket_Err(scar_aprintf("listener cerrado"));
+    if (!scar_h_get(__scar_h, NULL, &sock)) return Result_Socket_Err(scar_aprintf("listener cerrado"));
     double __scar_deadline = __scar_io_monotonic_now() + SCAR_IO_TIMEOUT_SECONDS;
     for (;;) {
         double __scar_remaining = __scar_deadline - __scar_io_monotonic_now();
         if (__scar_remaining <= 0) {
-            scar_panic_main("listener.accept: timeout de I/O (%.1fs) sin conexión entrante",
+            scar_panic_main(SCAR_TR("listener.accept: I/O timeout (%.1fs) without an incoming connection", "listener.accept: timeout de I/O (%.1fs) sin conexión entrante"),
                 (double)SCAR_IO_TIMEOUT_SECONDS);
         }
         double __scar_step = __scar_remaining < 0.02 ? __scar_remaining : 0.02;
@@ -53,10 +53,10 @@ static Result_Socket scar_listener_accept(ScarListener __scar_h) {
         if (__scar_rc > 0 && FD_ISSET(sock, &__scar_fdset)) {
             int __scar_conn = accept(sock, NULL, NULL);
             if (__scar_conn < 0) {
-                char* err = scar_aprintf("error de accept: %s", strerror(errno));
+                char* err = scar_aprintf(SCAR_TR("accept error: %s", "error de accept: %s"), strerror(errno));
                 return Result_Socket_Err(err);
             }
-            return Result_Socket_Ok(scar_h_nuevo(NULL, __scar_conn));
+            return Result_Socket_Ok(scar_h_new(NULL, __scar_conn));
         }
     }
 }

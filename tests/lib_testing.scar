@@ -1,0 +1,35 @@
+# lib/testing: el mini framework de pruebas, probado consigo mismo.
+#
+# Un conjunto "interno" recibe afirmaciones que pasan y otras que fallan a
+# propósito (las fallas se imprimen, es lo esperado); el conjunto de afuera
+# comprueba que las haya contado bien y que terminar() dé 1. El programa
+# termina con el código de salida del de afuera: 0.
+
+use "testing"
+
+fn main() -> i32 {
+    let t = testing.new("prueba")
+
+    let i = testing.new("interna")
+    testing.check(i, true, "verdadero")
+    testing.check_eq_i32(i, 2 + 2, 4, "2 + 2")
+    testing.check_eq_i64(i, to_i64(1e12), to_i64(1e12), "i64")
+    testing.check_eq_str(i, "año" + "s", "años", "str con ñ")
+    testing.check_eq_bool(i, 3 > 2, true, "bool")
+    testing.check_eq_f64(i, 0.5 + 0.25, 0.75, "f64 exacto")
+    testing.check_near(i, 0.1 + 0.2, 0.3, 1e-15, "0,1 + 0,2 cerca de 0,3")
+    testing.section(i, "a propósito")
+    testing.check(i, false, "esta falla")
+    testing.check_eq_i32(i, 7, 8, "7 no es 8")
+    testing.check_near(i, 1.0, 1.1, 0.01, "lejos")
+    testing.check_near(i, sqrt(0.0 - 1.0), 0.0, 1e9, "nan nunca está cerca")
+
+    testing.section(t, "contadores")
+    testing.check_eq_i32(t, testing.total(i), 11, "la interna contó 11")
+    testing.check_eq_i32(t, testing.failures(i), 4, "y 4 fallaron")
+    testing.check_eq_i32(t, testing.finish(i), 1, "terminar da 1 con fallas")
+
+    let vacia = testing.new("vacía")
+    testing.check_eq_i32(t, testing.finish(vacia), 0, "terminar da 0 sin fallas")
+    return testing.finish(t)
+}

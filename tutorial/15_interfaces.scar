@@ -1,0 +1,118 @@
+# Capítulo 15: una interfaz gráfica con gui. Necesita SDL2 (ver el capítulo).
+#
+#   scar run tutorial/15_interfaces.scar
+#
+# Una lista de tareas: se escriben en el campo, se agregan, se marcan como
+# hechas y se borran. Arriba, una barra de progreso; a la derecha, el detalle.
+#
+# Las tareas viven en un struct (Agenda): así las funciones las reciben
+# prestadas, en vez de llevarse la lista (capítulo 8).
+
+use "gui"
+
+struct Tarea {
+    titulo: str
+    hecha: bool
+}
+
+struct Agenda {
+    tareas: Vec<Tarea>
+}
+
+fn hechas(a: Agenda) -> i32 {
+    let mut n = 0
+    for i in 0..a.tareas.len() {
+        match a.tareas.get(i) {
+            Some(t) => {
+                if t.hecha {
+                    n = n + 1
+                }
+            }
+            None => {}
+        }
+    }
+    return n
+}
+
+fn borrar(a: Agenda, k: i32) {
+    let resto: Vec<Tarea> = vec_new()
+    for i in 0..a.tareas.len() {
+        if i != k {
+            match a.tareas.get(i) {
+                Some(t) => resto.push(t)
+                None => {}
+            }
+        }
+    }
+    a.tareas = resto
+}
+
+fn llenar(lista: gui.List, a: Agenda) {
+    gui.list_clear(lista)
+    for i in 0..a.tareas.len() {
+        match a.tareas.get(i) {
+            Some(t) => {
+                let marca = if t.hecha { "[x] " } else { "[ ] " }
+                gui.list_add(lista, marca + t.titulo)
+            }
+            None => {}
+        }
+    }
+}
+
+fn main() {
+    let ui = gui.window("Tareas", 640, 460)
+    let agenda = Agenda { tareas: vec_new() }
+    agenda.tareas.push(Tarea { titulo: "Instalar SCAR", hecha: true })
+    agenda.tareas.push(Tarea { titulo: "Leer el capítulo 15", hecha: false })
+    let lista = gui.list_new()
+    let mut nueva = ""
+    let mut elegida = -1
+    let mut oscuro = false
+
+    while gui.is_open(ui) {
+        gui.heading(ui, "Mis tareas")
+        let total = agenda.tareas.len()
+        let listas = hechas(agenda)
+        let fraccion = if total == 0 { 0.0 } else { to_f64(listas) / to_f64(total) }
+        gui.progress_bar(ui, fraccion)
+        gui.label_dim(ui, to_str(listas) + " de " + to_str(total) + " hechas")
+
+        llenar(lista, agenda)
+        gui.column(ui, 360)
+        elegida = gui.list_box(ui, lista, elegida, 8)
+        gui.column(ui, 0)
+        gui.subheading(ui, "Tarea")
+        match agenda.tareas.get(elegida) {
+            Some(t) => {
+                gui.paragraph(ui, t.titulo)
+                let accion = if t.hecha { "Marcar pendiente" } else { "Marcar hecha" }
+                if gui.button(ui, accion) {
+                    agenda.tareas.set(elegida, Tarea { titulo: t.titulo, hecha: not t.hecha })
+                }
+                if gui.button(ui, "Borrar") {
+                    borrar(agenda, elegida)
+                    elegida = -1
+                }
+            }
+            None => gui.label_dim(ui, "Elige una tarea de la lista.")
+        }
+        gui.end_columns(ui)
+
+        gui.separator(ui)
+        gui.row(ui)
+        nueva = gui.text_field(ui, "Nueva", nueva)
+        if gui.button(ui, "Agregar") and len(nueva) > 0 {
+            agenda.tareas.push(Tarea { titulo: nueva, hecha: false })
+            nueva = ""
+        }
+        gui.end_row(ui)
+        oscuro = gui.checkbox(ui, "Tema oscuro", oscuro)
+        if oscuro {
+            gui.dark_theme(ui)
+        } else {
+            gui.light_theme(ui)
+        }
+    }
+    print("quedaron", agenda.tareas.len(), "tareas")
+}

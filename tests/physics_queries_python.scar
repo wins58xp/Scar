@@ -1,0 +1,101 @@
+# lib/physics (rayos, puntos, contactos, impulso) para tests/test_physics_queries_python.py: arma mundos al
+# azar, y escribe los cuerpos, las preguntas y las respuestas, una por línea.
+use "math"
+use "physics"
+
+fn main() {
+    let g = math.rng(77)
+    for k in 0..10 {
+        let m = physics.world(0.0, 0.0)
+        print("MUNDO", k)
+        let n = math.rng_int(g, 3, 9)
+        for i in 0..n {
+            let forma = math.rng_int(g, 0, 1)
+            let px = math.rng_range(g, 0.0 - 8.0, 8.0)
+            let py = math.rng_range(g, 0.0 - 8.0, 8.0)
+            let s1 = math.rng_range(g, 0.4, 3.0)
+            let s2 = math.rng_range(g, 0.4, 3.0)
+            let masa = math.rng_range(g, 0.5, 4.0)
+            if forma == 0 {
+                physics.circle(m, px, py, s1, masa)
+            } else {
+                physics.box(m, px, py, s1, s2, masa)
+            }
+            print("CUERPO", forma, px, py, s1, s2, masa)
+        }
+        for q in 0..60 {
+            let mut ox = math.rng_range(g, 0.0 - 12.0, 12.0)
+            let mut oy = math.rng_range(g, 0.0 - 12.0, 12.0)
+            let mut dx = math.rng_range(g, 0.0 - 1.0, 1.0)
+            let mut dy = math.rng_range(g, 0.0 - 1.0, 1.0)
+            let tipo = q % 6
+            if tipo == 1 {
+                dx = 0.0
+            }
+            if tipo == 2 {
+                dy = 0.0
+            }
+            if tipo == 3 {
+                let c = math.rng_int(g, 0, n - 1)
+                dx = physics.x(m, c) - ox
+                dy = physics.y(m, c) - oy
+            }
+            if tipo == 5 {
+                # casi tangente a un círculo (o rozando el borde de una caja): a r * 0,995 o r * 1,005 del centro
+                let c = math.rng_int(g, 0, n - 1)
+                let rr = if m.shape.get(c).unwrap_or(0) == 0 { m.r.get(c).unwrap_or(1.0) } else { m.b.get(c).unwrap_or(1.0) }
+                let k = if math.rng_int(g, 0, 1) == 0 { 0.995 } else { 1.005 }
+                ox = physics.x(m, c) - 15.0
+                oy = physics.y(m, c) + rr * k
+                dx = 1.0
+                dy = 0.0
+            }
+            if tipo == 4 {
+                let c = math.rng_int(g, 0, n - 1)
+                ox = physics.x(m, c) + math.rng_range(g, 0.0 - 0.1, 0.1)
+                oy = physics.y(m, c) + math.rng_range(g, 0.0 - 0.1, 0.1)
+            }
+            let maximo = math.rng_range(g, 2.0, 30.0)
+            let r = physics.raycast(m, ox, oy, dx, dy, maximo)
+            print("RAYO", ox, oy, dx, dy, maximo, r.body, r.t, r.x, r.y, r.nx, r.ny)
+        }
+        let nada = physics.raycast(m, 0.0, 0.0, 0.0, 0.0, 10.0)
+        print("RAYO0", nada.body)
+        for q in 0..40 {
+            let px = math.rng_range(g, 0.0 - 10.0, 10.0)
+            let py = math.rng_range(g, 0.0 - 10.0, 10.0)
+            print("PUNTO", px, py, physics.body_at(m, px, py))
+        }
+        # puntos pegados al borde de cada cuerpo, adentro (0,95) y afuera (1,05)
+        for c in 0..n {
+            let cx = physics.x(m, c)
+            let cy = physics.y(m, c)
+            for lado in 0..2 {
+                let k = if lado == 0 { 0.95 } else { 1.05 }
+                if m.shape.get(c).unwrap_or(0) == 0 {
+                    let r = m.r.get(c).unwrap_or(1.0)
+                    print("PUNTO", cx + r * k * 0.70710678, cy + r * k * 0.70710678, physics.body_at(m, cx + r * k * 0.70710678, cy + r * k * 0.70710678))
+                    print("PUNTO", cx - r * k, cy, physics.body_at(m, cx - r * k, cy))
+                } else {
+                    let a = m.a.get(c).unwrap_or(1.0)
+                    let b = m.b.get(c).unwrap_or(1.0)
+                    print("PUNTO", cx + a * k, cy + b * 0.5, physics.body_at(m, cx + a * k, cy + b * 0.5))
+                    print("PUNTO", cx - a * 0.5, cy - b * k, physics.body_at(m, cx - a * 0.5, cy - b * k))
+                }
+            }
+        }
+        for c in 0..n {
+            let l = physics.contacts_of(m, c)
+            let mut s = ""
+            for i in 0..l.len() {
+                s = s + " " + to_str(l.get(i).unwrap_or(0 - 1))
+            }
+            print("CONTACTOS", c, l.len(), s)
+        }
+        let jx = math.rng_range(g, 0.0 - 5.0, 5.0)
+        let jy = math.rng_range(g, 0.0 - 5.0, 5.0)
+        physics.set_velocity(m, 0, 1.0, 2.0)
+        physics.impulse(m, 0, jx, jy)
+        print("IMPULSO", jx, jy, physics.vx(m, 0), physics.vy(m, 0))
+    }
+}

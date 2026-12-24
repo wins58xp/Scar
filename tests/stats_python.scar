@@ -1,0 +1,108 @@
+# lib/stats contra statistics y numpy: lo corre tests/test_stats_python.py.
+# Lee "casos.json" (en la carpeta donde corre): cada caso trae datos x (y, si es de
+# a pares), los percentiles pedidos, las cajas del histograma, el ancho de la
+# ventana móvil y el grado del polinomio. Escribe cada resultado en una línea
+# "nombre valores..." con los f64 en su forma más corta que vuelve idéntica (como
+# repr de Python), para comparar bit a bit o con tolerancia.
+
+use "json"
+use "text"
+use "stats"
+
+fn num(d: json.Doc, ruta: str) -> f64 {
+    match text.parse_f64(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            return 0.0 / 0.0
+        }
+    }
+    return 0.0
+}
+
+fn vector(d: json.Doc, ruta: str) -> stats.Series {
+    let s = stats.new()
+    for i in 0..json.length(d, ruta) {
+        stats.push(s, num(d, ruta + "." + to_str(i)))
+    }
+    return s
+}
+
+fn linea(nombre: str, s: stats.Series) {
+    let mut t = nombre
+    for i in 0..stats.count(s) {
+        t = t + " " + to_str(stats.get(s, i))
+    }
+    print(t)
+}
+
+fn uno(nombre: str, x: f64) {
+    print(nombre, to_str(x))
+}
+
+fn caso(d: json.Doc, k: i32) {
+    let r = "casos." + to_str(k)
+    let x = vector(d, r + ".x")
+    print("CASO", k)
+    uno("media", stats.mean(x))
+    uno("mediana", stats.median(x))
+    uno("moda", stats.mode(x))
+    uno("varianza", stats.variance(x))
+    uno("varpob", stats.pvariance(x))
+    uno("desviacion", stats.stdev(x))
+    uno("despob", stats.pstdev(x))
+    uno("minimo", stats.minimum(x))
+    uno("maximo", stats.maximum(x))
+    uno("iqr", stats.iqr(x))
+    uno("mad", stats.mad(x))
+    let ps = vector(d, r + ".ps")
+    let mut pc = "PERC"
+    for i in 0..stats.count(ps) {
+        pc = pc + " " + to_str(stats.percentile(x, stats.get(ps, i)))
+    }
+    print(pc)
+    let cajas = to_i32(json.get_int(d, r + ".cajas"))
+    let hc = stats.histogram(x, cajas)
+    let mut ht = "HIST"
+    for i in 0..hc.len() {
+        ht = ht + " " + to_str(hc.get(i).unwrap_or(0))
+    }
+    print(ht)
+    linea("BORDES", stats.bin_edges(x, cajas))
+    let w = to_i32(json.get_int(d, r + ".ancho"))
+    linea("MMEDIA", stats.rolling_mean(x, w))
+    linea("MMEDIANA", stats.rolling_median(x, w))
+    linea("MP90", stats.rolling_percentile(x, w, 90.0))
+    linea("MDESV", stats.rolling_stdev(x, w))
+    linea("ZSCORE", stats.zscore(x))
+    linea("ACUM", stats.cumsum(x))
+    linea("NORM", stats.normalize(x))
+    linea("RANGOS", stats.ranks(x))
+    if json.has(d, r + ".y") {
+        let y = vector(d, r + ".y")
+        uno("cov", stats.covariance(x, y))
+        uno("corr", stats.correlation(x, y))
+        uno("spearman", stats.spearman(x, y))
+        let rec = stats.linear_regression(x, y)
+        print("RECTA", to_str(rec.slope), to_str(rec.intercept), to_str(rec.r2))
+        let g = to_i32(json.get_int(d, r + ".grado"))
+        linea("POLI", stats.polyfit(x, y, g))
+    }
+}
+
+fn correr() -> Result<i32> {
+    let d = json.read_file("casos.json")?
+    let n = json.length(d, "casos")
+    for k in 0..n {
+        caso(d, k)
+    }
+    return Ok(n)
+}
+
+fn main() {
+    let r = correr()
+    if r.is_err() {
+        print("ERROR", r.err())
+    }
+}

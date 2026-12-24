@@ -1,22 +1,22 @@
-// scarsdl.c — la capa delgada sobre SDL2 que usan las librerías gráficas y de
-// sonido de SCAR (lib/gui, lib/pantalla, lib/parlante...). SCAR solo ve
-// funciones extern "C" con firmas planas: enteros, str, y un puntero opaco
-// para la ventana (`extern type SDLWindow`). Ningún struct de SDL cruza por
-// valor: SDL_Event o SDL_Rect quedan enteros de este lado.
+// scarsdl.c — the thin layer over SDL2 used by SCAR's graphics and sound
+// libraries (lib/gui, lib/screen, lib/speaker...). SCAR only sees
+// extern "C" functions with flat signatures: integers, str, and an opaque pointer
+// for the window (`extern type SDLWindow`). No SDL struct crosses by
+// value: SDL_Event or SDL_Rect stay whole on this side.
 //
-// Botones: scar_sdl_on_click() registra un rectángulo y un valor fn de SCAR
-// (fn(i32, i32)) que C llama directo cuando un click cae adentro. El
-// hit-test vive en scar_sdl_poll_event(): un click fuera de todo botón
-// registrado sigue devolviendo el código 1, para el programa que hace su
-// propio hit-test.
+// Buttons: scar_sdl_on_click() registers a rectangle and a SCAR fn value
+// (fn(i32, i32)) that C calls directly when a click lands inside. The
+// hit-test lives in scar_sdl_poll_event(): a click outside every registered
+// button still returns code 1, for the program that does its
+// own hit-test.
 //
-// Una sola ventana viva a la vez: la ventana y el renderer son estáticos del
-// módulo. Para varias, el handle opaco tendría que apuntar a un struct propio
-// {SDL_Window*, SDL_Renderer*} en vez de ser el SDL_Window* mismo.
+// A single live window at a time: the window and the renderer are statics of the
+// module. For several, the opaque handle would have to point to a struct of its own
+// {SDL_Window*, SDL_Renderer*} instead of being the SDL_Window* itself.
 
 #ifdef _WIN32
-// En Windows el `main` lo pone el C generado por SCAR, no la SDL2main: sin esto
-// SDL redefine `main` a `SDL_main` y pide enlazar -lSDL2main.
+// On Windows `main` is provided by the C SCAR generates, not by SDL2main: without this
+// SDL redefines `main` as `SDL_main` and asks to link -lSDL2main.
 #define SDL_MAIN_HANDLED
 #endif
 #include <SDL2/SDL.h>
@@ -26,25 +26,47 @@
 #include "scarfuente.h"
 #include "scarfuente_mono.h"
 
-// Corridas sin nadie mirando (CI, pruebas) -- ningún programa
-// cambia por esto, todo se controla con variables de entorno:
-//   SDL_VIDEODRIVER=dummy  (de SDL) ventana sin pantalla; el renderer cae
-//                          al de software (ver scar_sdl_create_window).
-//   DBUS_SESSION_BUS_ADDRESS=disabled: y DBUS_SYSTEM_BUS_ADDRESS=disabled:
-//                          (de libdbus) SDL_Init no se conecta a los buses
-//                          del escritorio; las pruebas no hablan con nada de
-//                          afuera (ver scripts/ci.py).
-//   SCAR_SDL_MAX_FRAMES=N  después de N scar_sdl_present(), poll_event()
-//                          devuelve 2 (cierre de ventana) una vez por frame
-//                          y 0 hasta el próximo present: el programa termina
-//                          solo, por su camino normal, y un loop que drena
-//                          eventos hasta el 0 no queda girando para siempre.
-//   SCAR_SDL_CAPTURE=a.bmp el frame N se guarda en a.bmp antes de
-//                          mostrarse (para verificar lo que se dibujó).
-static long g_max_frames = -1;   // -1 = sin límite
+/* Language of the messages (SCAR's i18n.py): SCAR_LANG=es or =en when running;
+   if it is not set, SCAR_LANG_DEFAULT_ES, which build_natives.py sets the same as
+   i18n.DEFAULT. It is read once. */
+#ifndef SCAR_LANG_DEFAULT_ES
+#define SCAR_LANG_DEFAULT_ES 0  /* same as i18n.DEFAULT (checked by scripts/test_runtime_c.py) */
+#endif
+static int scarlib_lang_cache = -1;
+static int scarlib_lang_es(void) {
+    int v = __atomic_load_n(&scarlib_lang_cache, __ATOMIC_RELAXED);
+    if (v < 0) {
+        const char *l = getenv("SCAR_LANG");
+        v = SCAR_LANG_DEFAULT_ES;
+        if (l && (l[0] == 'e' || l[0] == 'E')) {
+            if (l[1] == 's' || l[1] == 'S') v = 1;
+            else if (l[1] == 'n' || l[1] == 'N') v = 0;
+        }
+        __atomic_store_n(&scarlib_lang_cache, v, __ATOMIC_RELAXED);
+    }
+    return v;
+}
+#define SCAR_TR(en, es) (scarlib_lang_es() ? (es) : (en))
+
+// Runs with nobody watching (CI, tests) -- no program
+// changes because of this, everything is controlled with environment variables:
+//   SDL_VIDEODRIVER=dummy  (SDL's) a window without a screen; the renderer falls back
+//                          to the software one (see scar_sdl_create_window).
+//   DBUS_SESSION_BUS_ADDRESS=disabled: and DBUS_SYSTEM_BUS_ADDRESS=disabled:
+//                          (libdbus's) SDL_Init does not connect to the desktop's
+//                          buses; the tests do not talk to anything
+//                          outside (see scripts/ci.py).
+//   SCAR_SDL_MAX_FRAMES=N  after N scar_sdl_present(), poll_event()
+//                          returns 2 (window close) once per frame
+//                          and 0 until the next present: the program ends
+//                          by itself, along its normal path, and a loop that drains
+//                          events until 0 does not keep spinning forever.
+//   SCAR_SDL_CAPTURE=a.bmp frame N is saved to a.bmp before
+//                          being shown (to check what was drawn).
+static long g_max_frames = -1;   // -1 = no limit
 static long g_frames = 0;
 static const char *g_captura = NULL;
-static int g_cierre_entregado = 0;  // ya se devolvió el 2 de este frame
+static int g_cierre_entregado = 0;  // the 2 of this frame was already returned
 
 static void cargar_guion(const char *ruta);
 
@@ -62,17 +84,17 @@ static int limite_alcanzado(void) {
     return g_max_frames >= 0 && g_frames >= g_max_frames;
 }
 
-// El tipo C exacto que emite el compilador (_fn_c_type) para
-// `fn(i32, i32) -> void` del lado de SCAR -- mismo layout, así que un
-// puntero recibido acá se puede invocar tal cual, sin ningún cast ni
-// wrapper de por medio (C ya resuelve la aplicación de un puntero a
-// función igual que la de un nombre de función).
+// The exact C type the compiler emits (_fn_c_type) for
+// `fn(i32, i32) -> void` on SCAR's side -- same layout, so a
+// pointer received here can be invoked as is, without any cast or
+// wrapper in between (C already resolves applying a function
+// pointer the same as a function name).
 typedef void (*ScarClickHandler)(int, int);
 
-// Registro fijo de botones: cada uno es un rectángulo + el handler a
-// invocar cuando un click cae adentro. Capacidad chica a propósito, como
-// "una sola ventana viva": la disposición de muchos controles la hace
-// lib/gui en SCAR, no este registro.
+// Fixed registry of buttons: each one is a rectangle + the handler to
+// invoke when a click lands inside. Small capacity on purpose, like
+// "a single live window": the layout of many controls is done by
+// lib/gui in SCAR, not by this registry.
 #define SCAR_MAX_BUTTONS 8
 static struct {
     int x, y, w, h;
@@ -80,10 +102,10 @@ static struct {
 } g_buttons[SCAR_MAX_BUTTONS];
 static int g_n_buttons = 0;
 
-// scar_sdl_on_click(x, y, w, h, handler) -> i32 (0 = registrado ok,
-// 1 = registro lleno). Debe llamarse ANTES de entrar al loop de eventos
-// (una vez por botón, no por frame) -- scar_sdl_poll_event() consulta
-// este registro en cada click que detecta.
+// scar_sdl_on_click(x, y, w, h, handler) -> i32 (0 = registered ok,
+// 1 = registry full). Must be called BEFORE entering the event loop
+// (once per button, not per frame) -- scar_sdl_poll_event() checks
+// this registry on each click it detects.
 int scar_sdl_on_click(int x, int y, int w, int h, ScarClickHandler handler) {
     if (g_n_buttons >= SCAR_MAX_BUTTONS) return 1;
     g_buttons[g_n_buttons].x = x;
@@ -97,9 +119,9 @@ int scar_sdl_on_click(int x, int y, int w, int h, ScarClickHandler handler) {
 
 static SDL_Window   *g_win = NULL;
 static SDL_Renderer *g_ren = NULL;
-static SDL_Texture *g_tex_px = NULL;    // la de scar_sdl_pixeles (al final)
+static SDL_Texture *g_tex_px = NULL;    // the one of scar_sdl_pixeles (at the end)
 static int g_tex_w = 0, g_tex_h = 0;
-static SDL_AudioDeviceID g_audio = 0;   // el de scar_sdl_sonar (al final)
+static SDL_AudioDeviceID g_audio = 0;   // the one of scar_sdl_sonar (at the end)
 static int g_audio_canales = 0, g_audio_tasa = 0;
 
 static void soltar_audio(void) {
@@ -107,29 +129,29 @@ static void soltar_audio(void) {
     g_audio_canales = g_audio_tasa = 0;
 }
 
-// scar_sdl_init() -> i32 (0 = ok, !=0 = error; el detalle de SDL_GetError()
-// va a stderr).
+// scar_sdl_init() -> i32 (0 = ok, !=0 = error; the detail from SDL_GetError()
+// goes to stderr).
 int scar_sdl_init(void) {
 #ifdef _WIN32
-    SDL_SetMainReady();   // con SDL_MAIN_HANDLED: avisamos que el main ya corre
+    SDL_SetMainReady();   // with SDL_MAIN_HANDLED: we tell it main is already running
 #endif
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         fprintf(stderr, "scar_sdl_init: %s\n", SDL_GetError());
         return 1;
     }
     leer_entorno();
-    g_n_buttons = 0;  // Limpia el registro de botones de una
-                       // corrida anterior en el mismo proceso (defensivo,
-                       // el milestone mínimo nunca llama scar_sdl_init()
-                       // dos veces en la práctica).
+    g_n_buttons = 0;  // Clears the button registry of a
+                       // previous run in the same process (defensive,
+                       // the minimal milestone never calls scar_sdl_init()
+                       // twice in practice).
     return 0;
 }
 
-// scar_sdl_create_window(w, h) -> SDLWindow (void* opaco en SCAR).
-// Devuelve NULL en error -- el chequeo de NULL queda del lado de SCAR
-// igual que gzopen()/Result<GzFile> (ver test_ffi_gzip.scar), aunque acá
-// todavía devolvemos el puntero crudo, no Result<SDLWindow>: el milestone
-// mínimo no lo necesita, se puede sumar después con el mismo patrón.
+// scar_sdl_create_window(w, h) -> SDLWindow (opaque void* in SCAR).
+// Returns NULL on error -- the NULL check stays on SCAR's side
+// like gzopen()/Result<GzFile> (see test_ffi_gzip.scar), although here
+// we still return the raw pointer, not Result<SDLWindow>: the minimal
+// milestone does not need it, it can be added later with the same pattern.
 void *scar_sdl_create_window(int w, int h) {
     g_win = SDL_CreateWindow("SCAR GUI", SDL_WINDOWPOS_CENTERED,
                              SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_SHOWN);
@@ -137,16 +159,16 @@ void *scar_sdl_create_window(int w, int h) {
         fprintf(stderr, "scar_sdl_create_window: %s\n", SDL_GetError());
         return NULL;
     }
-    SDL_StartTextInput();  // lo que se escribe llega como texto (scar_sdl_escrito)
+    SDL_StartTextInput();  // what is typed arrives as text (scar_sdl_escrito)
     Uint32 flags_ren = SDL_RENDERER_ACCELERATED;
-    if (getenv("SCAR_SDL_VSYNC")) flags_ren |= SDL_RENDERER_PRESENTVSYNC;  // opt-in: evita tearing
+    if (getenv("SCAR_SDL_VSYNC")) flags_ren |= SDL_RENDERER_PRESENTVSYNC;  // opt-in: avoids tearing
     g_ren = SDL_CreateRenderer(g_win, -1, flags_ren);
     if (!g_ren) {
-        // sin aceleración (SDL_VIDEODRIVER=dummy, escritorio remoto...):
-        // el renderer de software dibuja exactamente lo mismo
+        // without acceleration (SDL_VIDEODRIVER=dummy, remote desktop...):
+        // the software renderer draws exactly the same
         g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
     }
-    if (g_ren) SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);  // el alfa de los colores se respeta
+    if (g_ren) SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);  // the alpha of the colors is respected
     if (!g_ren) {
         fprintf(stderr, "scar_sdl_create_window (renderer): %s\n", SDL_GetError());
         SDL_DestroyWindow(g_win);
@@ -156,27 +178,27 @@ void *scar_sdl_create_window(int w, int h) {
     return (void *)g_win;
 }
 
-// Ultimo click registrado -- consultado por scar_sdl_mouse_x()/_y() luego
-// de que scar_sdl_poll_event() devuelva 1. Estado simple a proposito: el
-// milestone minimo no necesita mas que "donde fue el ultimo click".
+// Last registered click -- read by scar_sdl_mouse_x()/_y() after
+// scar_sdl_poll_event() returns 1. Simple state on purpose: the
+// minimal milestone needs no more than "where the last click was".
 static int g_last_x = 0;
 static int g_last_y = 0;
 
-// scar_sdl_poll_event() -> i32: drena UN evento de la cola de SDL por
-// llamada (igual que SDL_PollEvent) y lo traduce a un codigo chico:
-//   0 = no hay nada pendiente (llamar de nuevo el proximo frame)
-//   1 = click de mouse SIN botón registrado en esas coordenadas --
-//       coords en _mouse_x()/_mouse_y(), mismo camino que siempre para
-//       quien quiera seguir haciendo su propio hit-test en SCAR (ver
-//       62_gui_boton.scar)
-//   2 = pedido de cierre de ventana (SDL_QUIT, o click en la X)
-//   3 = cualquier otro evento (tecla, resize, etc. -- ignorado por ahora)
-//   4 = click de mouse que SÍ cayó dentro de un botón registrado con
-//       scar_sdl_on_click() -- el handler YA fue invocado acá adentro,
-//       antes de devolver el código (callback real, no
-//       polling); SCAR no tiene que hacer nada más con este evento.
-// SCAR drena la cola llamando esto en loop hasta que devuelva 0, dentro
-// de su propio loop de frame -- sin necesitar SDL_Event como tipo.
+// scar_sdl_poll_event() -> i32: drains ONE event from SDL's queue per
+// call (like SDL_PollEvent) and translates it into a small code:
+//   0 = nothing pending (call again next frame)
+//   1 = mouse click WITHOUT a registered button at those coordinates --
+//       coords in _mouse_x()/_mouse_y(), the same path as always for
+//       whoever wants to keep doing their own hit-test in SCAR (see
+//       62_gui_button.scar)
+//   2 = request to close the window (SDL_QUIT, or a click on the X)
+//   3 = any other event (key, resize, etc. -- ignored for now)
+//   4 = mouse click that DID land inside a button registered with
+//       scar_sdl_on_click() -- the handler was ALREADY invoked in here,
+//       before returning the code (a real callback, not
+//       polling); SCAR does not have to do anything else with this event.
+// SCAR drains the queue by calling this in a loop until it returns 0, inside
+// its own frame loop -- without needing SDL_Event as a type.
 int scar_sdl_poll_event(void) {
     SDL_Event e;
     if (limite_alcanzado()) {
@@ -189,13 +211,13 @@ int scar_sdl_poll_event(void) {
     if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
         g_last_x = e.button.x;
         g_last_y = e.button.y;
-        // hit-test contra el registro de botones ANTES de
-        // devolver el código de siempre -- si cae adentro de alguno,
-        // invocar su handler acá mismo (callback real, ver typedef
-        // ScarClickHandler más arriba) y devolver 4 en vez de 1. Se
-        // prueba en orden de registro y se para en el primer match
-        // (mismo criterio simple que ya usaba SCAR a mano en
-        // 62_gui_boton.scar, solo que ahora lo hace C).
+        // hit-test against the button registry BEFORE
+        // returning the usual code -- if it lands inside one,
+        // invoke its handler right here (a real callback, see the typedef
+        // ScarClickHandler further above) and return 4 instead of 1. They are
+        // tried in registration order and it stops at the first match
+        // (the same simple approach SCAR already used by hand in
+        // 62_gui_button.scar, only now C does it).
         for (int i = 0; i < g_n_buttons; i++) {
             if (g_last_x >= g_buttons[i].x && g_last_x <= g_buttons[i].x + g_buttons[i].w &&
                 g_last_y >= g_buttons[i].y && g_last_y <= g_buttons[i].y + g_buttons[i].h) {
@@ -208,15 +230,15 @@ int scar_sdl_poll_event(void) {
     return 3;
 }
 
-// scar_sdl_key_down(scancode) -> i32: 1 si la tecla esta apretada ahora
-// mismo, 0 si no. Nueva (Pong): consulta el estado del teclado de SDL en
-// vez de traducir eventos, asi SCAR puede preguntar "esta apretada la W?"
-// cada cuadro sin llevar la cuenta de los eventos de subir/bajar tecla.
-// `scancode` es un SDL_Scancode (W=26, S=22, flecha arriba=82, abajo=81,
-// P=19, R=21, 1=30, 2=31, espacio=44, ESC=41). El estado se actualiza
-// cuando se drenan los eventos con scar_sdl_poll_event(), asi que SCAR
-// debe llamar a poll_event() en cada cuadro (como ya hace).
-static unsigned char g_abajo_guion[SDL_NUM_SCANCODES];  // teclas que el guion mantiene apretadas
+// scar_sdl_key_down(scancode) -> i32: 1 if the key is pressed right
+// now, 0 if not. New (Pong): reads SDL's keyboard state instead of
+// translating events, so SCAR can ask "is W pressed?"
+// every frame without keeping count of the key up/down events.
+// `scancode` is an SDL_Scancode (W=26, S=22, up arrow=82, down=81,
+// P=19, R=21, 1=30, 2=31, space=44, ESC=41). The state is updated
+// when the events are drained with scar_sdl_poll_event(), so SCAR
+// must call poll_event() every frame (as it already does).
+static unsigned char g_abajo_guion[SDL_NUM_SCANCODES];  // keys the script keeps pressed
 int scar_sdl_key_down(int scancode) {
     int n = 0;
     const Uint8 *k = SDL_GetKeyboardState(&n);
@@ -225,28 +247,28 @@ int scar_sdl_key_down(int scancode) {
     return k[scancode] ? 1 : 0;
 }
 
-// scar_sdl_ticks() -> i32: milisegundos desde que arrancó SDL (da la vuelta a los ~24 días; quien
-// la usa resta dos lecturas, que sigue andando con la vuelta). Para el bucle a paso fijo de lib/juego.
+// scar_sdl_ticks() -> i32: milliseconds since SDL started (wraps around at ~24 days; whoever
+// uses it subtracts two readings, which keeps working across the wrap). For lib/game's fixed step loop.
 int scar_sdl_ticks(void) { return (int)(SDL_GetTicks() & 0x7fffffffu); }
 
 int scar_sdl_mouse_x(void) { return g_last_x; }
 int scar_sdl_mouse_y(void) { return g_last_y; }
 
-// Color de fondo para scar_sdl_clear(): gris (30,30,30,255) hasta que
-// alguien llame a scar_sdl_set_clear_color().
+// Background color for scar_sdl_clear(): gray (30,30,30,255) until
+// someone calls scar_sdl_set_clear_color().
 static Uint8 g_clear_r = 30, g_clear_g = 30, g_clear_b = 30, g_clear_a = 255;
 
-// scar_sdl_clear() -> i32: limpia el frame al color de fondo configurado
-// (gris por defecto, ver g_clear_* arriba).
+// scar_sdl_clear() -> i32: clears the frame to the configured background color
+// (gray by default, see g_clear_* above).
 int scar_sdl_clear(void) {
-    if (!g_ren) return 0;  // la ventana ya se cerró (un programa que cierra en medio del cuadro)
+    if (!g_ren) return 0;  // the window was already closed (a program that closes in the middle of the frame)
     SDL_SetRenderDrawColor(g_ren, g_clear_r, g_clear_g, g_clear_b, g_clear_a);
     SDL_RenderClear(g_ren);
     return 0;
 }
 
-// scar_sdl_set_clear_color(r, g, b, a) -> i32: cambia el color que usa
-// scar_sdl_clear() en las llamadas siguientes. Sin llamarla, el gris.
+// scar_sdl_set_clear_color(r, g, b, a) -> i32: changes the color
+// scar_sdl_clear() uses in the following calls. Without calling it, gray.
 int scar_sdl_set_clear_color(int r, int g, int b, int a) {
     g_clear_r = (Uint8)r;
     g_clear_g = (Uint8)g;
@@ -255,10 +277,10 @@ int scar_sdl_set_clear_color(int r, int g, int b, int a) {
     return 0;
 }
 
-// scar_sdl_draw_rect(x, y, w, h) -> i32: el "boton" es esto -- un
-// rectangulo solido. SCAR es dueno de decidir donde y compara contra
-// mouse_x()/mouse_y() para saber si el click cayo adentro; no hay
-// concepto de "widget" del lado de C. El color es fijo (azul acero).
+// scar_sdl_draw_rect(x, y, w, h) -> i32: the "button" is this -- a
+// solid rectangle. SCAR owns the decision of where and compares against
+// mouse_x()/mouse_y() to know whether the click landed inside; there is no
+// "widget" concept on C's side. The color is fixed (steel blue).
 int scar_sdl_draw_rect(int x, int y, int w, int h) {
     if (!g_ren) return 0;
     SDL_Rect r = { x, y, w, h };
@@ -267,8 +289,8 @@ int scar_sdl_draw_rect(int x, int y, int w, int h) {
     return 0;
 }
 
-// scar_sdl_draw_rect_color(x, y, w, h, r, g, b, a) -> i32: como draw_rect(),
-// con el color de cada llamada (no toca g_clear_*).
+// scar_sdl_draw_rect_color(x, y, w, h, r, g, b, a) -> i32: like draw_rect(),
+// with the color of each call (does not touch g_clear_*).
 int scar_sdl_draw_rect_color(int x, int y, int w, int h,
                               int r, int g, int b, int a) {
     if (!g_ren) return 0;
@@ -278,8 +300,8 @@ int scar_sdl_draw_rect_color(int x, int y, int w, int h,
     return 0;
 }
 
-// Guarda lo dibujado en el frame actual (antes de present: después, el
-// contenido del buffer queda indefinido para SDL).
+// Saves what was drawn in the current frame (before present: afterwards, the
+// content of the buffer is undefined for SDL).
 static void capturar_frame(const char *ruta) {
     int w = 0, h = 0;
     if (!g_ren || SDL_GetRendererOutputSize(g_ren, &w, &h) != 0 || w <= 0 || h <= 0) return;
@@ -287,9 +309,9 @@ static void capturar_frame(const char *ruta) {
     if (!s) return;
     if (SDL_RenderReadPixels(g_ren, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0) {
         if (SDL_SaveBMP(s, ruta) != 0)
-            fprintf(stderr, "scar_sdl: no se pudo guardar %s: %s\n", ruta, SDL_GetError());
+            fprintf(stderr, SCAR_TR("scar_sdl: could not save %s: %s\n", "scar_sdl: no se pudo guardar %s: %s\n"), ruta, SDL_GetError());
     } else {
-        fprintf(stderr, "scar_sdl: no se pudo leer el frame: %s\n", SDL_GetError());
+        fprintf(stderr, SCAR_TR("scar_sdl: could not read the frame: %s\n", "scar_sdl: no se pudo leer el frame: %s\n"), SDL_GetError());
     }
     SDL_FreeSurface(s);
 }
@@ -302,23 +324,23 @@ int scar_sdl_present(void) {
     return 0;
 }
 
-// scar_sdl_delay(ms) -> i32: sleep de frame (evita el loop de polling a
-// 100% CPU). No es parte de SDL_Delay expuesto sin envolver por las
-// mismas razones que el resto de esta lista: mantener a SCAR sin ver
-// ningun tipo de SDL, ni siquiera uno tan chico como Uint32.
+// scar_sdl_delay(ms) -> i32: frame sleep (avoids the polling loop at
+// 100% CPU). SDL_Delay is not exposed unwrapped for the
+// same reasons as the rest of this list: keeping SCAR from seeing
+// any SDL type, not even one as small as Uint32.
 int scar_sdl_delay(int ms) {
     SDL_Delay((Uint32)ms);
     return 0;
 }
 
-// scar_sdl_destroy_window(win) -> i32: contraparte de create_window, para
-// usar con `own SDLWindow` en la firma extern (mismo patron que
-// gzclose(own GzFile) en test_ffi_gzip.scar) -- SCAR no puede volver a
-// usar el handle despues de esto, el checker ya lo exige.
+// scar_sdl_destroy_window(win) -> i32: counterpart of create_window, to
+// use with `own SDLWindow` in the extern signature (same pattern as
+// gzclose(own GzFile) in test_ffi_gzip.scar) -- SCAR cannot use
+// the handle again after this, the checker already enforces it.
 static void soltar_atlas(void);
 
 int scar_sdl_destroy_window(void *win) {
-    (void)win; // hoy es siempre g_win (una sola ventana viva, ver arriba)
+    (void)win; // today it is always g_win (a single live window, see above)
     soltar_atlas();
     if (g_tex_px) { SDL_DestroyTexture(g_tex_px); g_tex_px = NULL; g_tex_w = g_tex_h = 0; }
     if (g_ren) { SDL_DestroyRenderer(g_ren); g_ren = NULL; }
@@ -334,24 +356,24 @@ int scar_sdl_quit(void) {
 
 
 // ===========================================================================
-// Texto, dibujo y entrada por cuadro, para la
-// librería gráfica de SCAR (lib/gui.scar). Todo con firmas planas (i32 y
-// str), como el resto de este archivo. Las funciones de arriba siguen
-// iguales: los juegos y los ejemplos 62/88/89/95 no cambian.
+// Text, drawing and per-frame input, for SCAR's
+// graphics library (lib/gui.scar). All with flat signatures (i32 and
+// str), like the rest of this file. The functions above stay
+// the same: the games and examples 62/88/89/95 do not change.
 // ===========================================================================
 
-// ---- texto -----------------------------------------------------------------
-// La fuente viene rasterizada en scarfuente.h (pruebas/gen_fuente.py): no hace
-// falta SDL_ttf ni una fuente instalada. Por tamaño se arma, la primera vez que
-// se dibuja, una textura con todos los glifos en blanco y su alfa; cada letra
-// es un pedazo de esa textura pintado con el color pedido.
+// ---- text -----------------------------------------------------------------
+// The font comes rasterized in scarfuente.h (tests/gen_font.py): no
+// SDL_ttf and no installed font are needed. Per size, the first time it
+// is drawn, a texture is built with all the glyphs in white with their alpha; each letter
+// is a piece of that texture painted with the requested color.
 
 static SDL_Texture *g_atlas[SCAR_FUENTE_NTAMANOS];
 static int g_atlas_x[SCAR_FUENTE_NTAMANOS][SCAR_FUENTE_NGLIFOS];
-// la fuente de ancho fijo (scarfuente_mono.h), para el texto de los editores de código
+// the fixed-width font (scarfuente_mono.h), for the text of code editors
 static SDL_Texture *g_atlas_m[SCAR_MONO_NTAMANOS];
 static int g_atlas_x_m[SCAR_MONO_NTAMANOS][SCAR_FUENTE_NGLIFOS];
-static int g_indice[256];      // código < 256 -> glifo (-1 si no hay)
+static int g_indice[256];      // code < 256 -> glyph (-1 if there is none)
 static int g_indice_listo = 0;
 
 static void armar_indice(void) {
@@ -366,15 +388,15 @@ static void armar_indice(void) {
 static int glifo_de(uint32_t cp) {
     armar_indice();
     if (cp < 256 && g_indice[cp] >= 0) return g_indice[cp];
-    if (cp >= 256) {  // los pocos de más allá de Latin-1 (€, –, “...), después de los 256
+    if (cp >= 256) {  // the few beyond Latin-1 (€, –, “...), after the 256
         for (int i = 0; i < SCAR_FUENTE_NGLIFOS; i++)
             if (scar_fuentes[0].glifos[i].cp == cp) return i;
     }
     return g_indice['?'];
 }
 
-// El siguiente carácter de un texto UTF-8; avanza *p. Un byte que no forma un
-// carácter válido cuenta como uno y se dibuja como '?'.
+// The next character of a UTF-8 text; advances *p. A byte that does not form a
+// valid character counts as one and is drawn as '?'.
 static uint32_t siguiente_cp(const unsigned char **p) {
     const unsigned char *s = *p;
     uint32_t c = s[0];
@@ -390,7 +412,7 @@ static uint32_t siguiente_cp(const unsigned char **p) {
     return cp;
 }
 
-// Una fuente (la normal o la de ancho fijo): sus tamaños, y su textura de glifos por tamaño.
+// A font (the normal one or the fixed-width one): its sizes, and its glyph texture per size.
 typedef struct {
     const ScarFuente *f;
     int n;
@@ -408,7 +430,7 @@ static Fuente fuente_mono(void) {
     return r;
 }
 
-static int tamano_en(const Fuente *fu, int tam) {  // el tamaño disponible más cercano
+static int tamano_en(const Fuente *fu, int tam) {  // the closest available size
     int mejor = 0;
     for (int i = 1; i < fu->n; i++)
         if (abs(fu->f[i].tam - tam) < abs(fu->f[mejor].tam - tam)) mejor = i;
@@ -481,51 +503,51 @@ static int texto_en(const Fuente *fu, int x, int y, const char *s, int tam, int 
     return cx - x;
 }
 
-// scar_sdl_texto_ancho(s, tam) -> i32: cuántos píxeles ocupa `s` a lo ancho.
-int scar_sdl_texto_ancho(const char *s, int tam) {
+// scar_sdl_text_width(s, size) -> i32: how many pixels wide `s` is.
+int scar_sdl_text_width(const char *s, int tam) {
     Fuente fu = fuente_normal();
     return ancho_en(&fu, s, tam);
 }
 
-// scar_sdl_texto_alto(tam) -> i32: el alto de una línea de texto.
-int scar_sdl_texto_alto(int tam) {
+// scar_sdl_text_height(size) -> i32: the height of a line of text.
+int scar_sdl_text_height(int tam) {
     Fuente fu = fuente_normal();
     return fu.f[tamano_en(&fu, tam)].alto;
 }
 
-// scar_sdl_texto(x, y, s, tam, r, g, b, a) -> i32: dibuja `s` con la esquina
-// de arriba a la izquierda de la línea en (x, y); devuelve el ancho dibujado.
-// Un '\n' no cambia de línea (eso lo decide quien dibuja).
-int scar_sdl_texto(int x, int y, const char *s, int tam, int r, int g, int b, int a) {
+// scar_sdl_text(x, y, s, size, r, g, b, a) -> i32: draws `s` with the top-left
+// corner of the line at (x, y); returns the drawn width.
+// A '\n' does not change lines (that is up to whoever draws).
+int scar_sdl_text(int x, int y, const char *s, int tam, int r, int g, int b, int a) {
     Fuente fu = fuente_normal();
     return texto_en(&fu, x, y, s, tam, r, g, b, a);
 }
 
-// Lo mismo con la fuente de ancho fijo (tamaños 13, 16 y 20): cada carácter ocupa el mismo ancho,
-// para que las columnas de un texto de código queden alineadas.
-int scar_sdl_texto_mono_ancho(const char *s, int tam) {
+// The same with the fixed-width font (sizes 13, 16 and 20): each character takes the same width,
+// so the columns of a code text stay aligned.
+int scar_sdl_text_mono_width(const char *s, int tam) {
     Fuente fu = fuente_mono();
     return ancho_en(&fu, s, tam);
 }
 
-int scar_sdl_texto_mono_alto(int tam) {
+int scar_sdl_text_mono_height(int tam) {
     Fuente fu = fuente_mono();
     return fu.f[tamano_en(&fu, tam)].alto;
 }
 
-int scar_sdl_texto_mono(int x, int y, const char *s, int tam, int r, int g, int b, int a) {
+int scar_sdl_text_mono(int x, int y, const char *s, int tam, int r, int g, int b, int a) {
     Fuente fu = fuente_mono();
     return texto_en(&fu, x, y, s, tam, r, g, b, a);
 }
 
-// ---- dibujo ------------------------------------------------------------------
+// ---- drawing ------------------------------------------------------------------
 
 int scar_sdl_titulo(const char *t) {
     if (g_win) SDL_SetWindowTitle(g_win, t ? t : "");
     return 0;
 }
 
-// Un rectángulo sin relleno, de `grosor` píxeles hacia adentro.
+// An unfilled rectangle, `thickness` pixels inward.
 int scar_sdl_borde(int x, int y, int w, int h, int grosor, int r, int g, int b, int a) {
     if (!g_ren || w <= 0 || h <= 0) return 0;
     SDL_SetRenderDrawColor(g_ren, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a);
@@ -543,7 +565,7 @@ int scar_sdl_linea(int x1, int y1, int x2, int y2, int r, int g, int b, int a) {
     return 0;
 }
 
-// Un círculo relleno (para casillas redondas, puntos de un gráfico).
+// A filled circle (for round cells, points of a chart).
 int scar_sdl_circulo(int cx, int cy, int radio, int r, int g, int b, int a) {
     if (!g_ren || radio <= 0) return 0;
     SDL_SetRenderDrawColor(g_ren, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a);
@@ -555,8 +577,8 @@ int scar_sdl_circulo(int cx, int cy, int radio, int r, int g, int b, int a) {
     return 0;
 }
 
-// Lo que se dibuje después queda adentro de este rectángulo (una lista que se
-// desplaza). scar_sdl_sin_recorte() vuelve a toda la ventana.
+// What is drawn afterwards stays inside this rectangle (a list that
+// scrolls). scar_sdl_no_clip() goes back to the whole window.
 int scar_sdl_recorte(int x, int y, int w, int h) {
     if (!g_ren) return 0;
     SDL_Rect rc = { x, y, w < 0 ? 0 : w, h < 0 ? 0 : h };
@@ -564,22 +586,22 @@ int scar_sdl_recorte(int x, int y, int w, int h) {
     return 0;
 }
 
-int scar_sdl_sin_recorte(void) {
+int scar_sdl_no_clip(void) {
     if (g_ren) SDL_RenderSetClipRect(g_ren, NULL);
     return 0;
 }
 
-// ---- entrada por cuadro ------------------------------------------------------
-// scar_sdl_eventos() procesa TODO lo que pasó desde el cuadro anterior y deja
-// el estado para consultarlo durante el cuadro: dónde está el ratón, si se
-// apretó o soltó su botón en este cuadro, la rueda, qué teclas se pulsaron y
-// qué texto se escribió. Así un programa pregunta "¿se hizo clic acá?" sin
-// llevar la cuenta de los eventos.
+// ---- per-frame input ------------------------------------------------------
+// scar_sdl_eventos() processes EVERYTHING that happened since the previous frame and leaves
+// the state to be read during the frame: where the mouse is, whether its button was
+// pressed or released in this frame, the wheel, which keys were pressed and
+// what text was typed. That way a program asks "was there a click here?" without
+// keeping count of the events.
 
 static int g_rx = 0, g_ry = 0, g_r_abajo = 0, g_r_clic = 0, g_r_soltado = 0, g_rueda = 0;
-// Cuánto se movió el ratón en este cuadro (para mirar en primera
-// persona): suma de los xrel/yrel de los eventos, sirve también con el cursor
-// atrapado (scar_sdl_raton_atrapar), donde la posición absoluta no cambia.
+// How much the mouse moved in this frame (for first person
+// looking): sum of the events' xrel/yrel, it also works with the cursor
+// captured (scar_sdl_raton_atrapar), where the absolute position does not change.
 static int g_dx = 0, g_dy = 0;
 static unsigned char g_pulsadas[SDL_NUM_SCANCODES];
 static char g_escrito[512];
@@ -589,36 +611,36 @@ static void agregar_escrito(const char *t) {
     if (n + m < sizeof g_escrito) memcpy(g_escrito + n, t, m + 1);
 }
 
-// Guion de entrada (SCAR_SDL_GUION=archivo), para probar una interfaz sin
-// nadie que la use: cada línea es "CUADRO acción ...", y la acción pasa en
-// ese cuadro (el número de scar_sdl_present() hechos antes). Acciones:
-//   mover X Y      el ratón va a (X, Y)
-//   clic X Y       va a (X, Y), aprieta y suelta el botón en ese cuadro
-//   apretar X Y    va a (X, Y) y aprieta (sin soltar: para arrastrar)
-//   soltar         suelta el botón
-//   escribe TEXTO  lo que sigue al espacio (hasta el fin de la línea, con
-//                  sus espacios) se escribió
-//   tecla N        se pulsó la tecla de scancode N (Enter=40, Borrar=42,
-//                  Tab=43, Esc=41, flechas: der=79 izq=80 abajo=81 arriba=82)
-//   rueda N        la rueda se movió N (positivo = hacia arriba)
-//   mirar DX DY    el ratón se movió DX, DY en este cuadro (scar_sdl_raton_dx/dy)
-//   tamano W H     la ventana pasa a medir W x H (como si la persona la
-//                  agrandara o achicara con el borde)
-//   abajo N       el guion mantiene apretada la tecla de scancode N (la ve scar_sdl_key_down)
-//   arriba N      y la suelta
-//   mods N         quedan apretadas las teclas modificadoras N (1 Mayús, 2 Ctrl, 4 Alt, sumadas)
-//                  hasta otro `mods`; con `mods 0` se sueltan
-//   cerrar         se pidió cerrar la ventana
-// Las líneas vacías y las que empiezan con '#' no cuentan.
+// Input script (SCAR_SDL_GUION=file), to test an interface with
+// nobody using it: each line is "FRAME action ...", and the action happens in
+// that frame (the number of scar_sdl_present() done before). Actions:
+//   mover X Y      the mouse goes to (X, Y)
+//   clic X Y       goes to (X, Y), presses and releases the button in that frame
+//   apretar X Y    goes to (X, Y) and presses (without releasing: for dragging)
+//   soltar         releases the button
+//   escribe TEXT   what follows the space (up to the end of the line, with
+//                  its spaces) was typed
+//   tecla N        the key with scancode N was pressed (Enter=40, Backspace=42,
+//                  Tab=43, Esc=41, arrows: right=79 left=80 down=81 up=82)
+//   rueda N        the wheel moved N (positive = up)
+//   mirar DX DY    the mouse moved DX, DY in this frame (scar_sdl_raton_dx/dy)
+//   tamano W H     the window becomes W x H (as if the person
+//                  enlarged or shrank it by its border)
+//   abajo N       the script keeps the key with scancode N pressed (scar_sdl_key_down sees it)
+//   arriba N      and releases it
+//   mods N         the modifier keys N stay pressed (1 Shift, 2 Ctrl, 4 Alt, added up)
+//                  until another `mods`; with `mods 0` they are released
+//   cerrar         closing the window was requested
+// Empty lines and the ones starting with '#' do not count.
 #define SCAR_MAX_GUION 512
 static struct { long cuadro; char accion[16]; int a, b; char texto[128]; } g_guion[SCAR_MAX_GUION];
 static int g_n_guion = 0;
-static int g_mods_guion = 0;  // modificadoras que el guion mantiene apretadas
+static int g_mods_guion = 0;  // modifiers the script keeps pressed
 
 static void cargar_guion(const char *ruta) {
     FILE *f = fopen(ruta, "r");
     g_n_guion = 0;
-    if (!f) { fprintf(stderr, "scar_sdl: no se pudo abrir el guion %s\n", ruta); return; }
+    if (!f) { fprintf(stderr, SCAR_TR("scar_sdl: could not open the script %s\n", "scar_sdl: no se pudo abrir el guion %s\n"), ruta); return; }
     char linea[256];
     while (fgets(linea, sizeof linea, f) && g_n_guion < SCAR_MAX_GUION) {
         linea[strcspn(linea, "\r\n")] = 0;
@@ -627,14 +649,14 @@ static void cargar_guion(const char *ruta) {
         if (!*p || *p == '#') continue;
         long cuadro; char accion[16]; int usados = 0;
         if (sscanf(p, "%ld %15s%n", &cuadro, accion, &usados) < 2) {
-            fprintf(stderr, "scar_sdl: línea de guion mal escrita: %s\n", linea);
+            fprintf(stderr, SCAR_TR("scar_sdl: badly written script line: %s\n", "scar_sdl: línea de guion mal escrita: %s\n"), linea);
             continue;
         }
         g_guion[g_n_guion].cuadro = cuadro;
         snprintf(g_guion[g_n_guion].accion, sizeof g_guion[g_n_guion].accion, "%s", accion);
         g_guion[g_n_guion].a = g_guion[g_n_guion].b = 0;
         g_guion[g_n_guion].texto[0] = 0;
-        if (p[usados] == ' ') usados++;  // un solo espacio separa: el resto es el texto, tal cual
+        if (p[usados] == ' ') usados++;  // a single space separates: the rest is the text, as is
         if (strcmp(accion, "escribe") == 0)
             snprintf(g_guion[g_n_guion].texto, sizeof g_guion[g_n_guion].texto, "%s", p + usados);
         else
@@ -644,7 +666,7 @@ static void cargar_guion(const char *ruta) {
     fclose(f);
 }
 
-static int aplicar_guion(void) {  // devuelve 1 si el guion pide cerrar
+static int aplicar_guion(void) {  // returns 1 if the script asks to close
     int cerrar = 0;
     for (int i = 0; i < g_n_guion; i++) {
         if (g_guion[i].cuadro != g_frames) continue;
@@ -659,10 +681,10 @@ static int aplicar_guion(void) {  // devuelve 1 si el guion pide cerrar
         else if (!strcmp(ac, "tecla")) {
             if (g_guion[i].a >= 0 && g_guion[i].a < SDL_NUM_SCANCODES) g_pulsadas[g_guion[i].a] = 1;
         }
-        else if (!strcmp(ac, "abajo")) {      // el guion mantiene apretada la tecla `a`
+        else if (!strcmp(ac, "abajo")) {      // the script keeps key `a` pressed
             if (g_guion[i].a >= 0 && g_guion[i].a < SDL_NUM_SCANCODES) g_abajo_guion[g_guion[i].a] = 1;
         }
-        else if (!strcmp(ac, "arriba")) {     // y la suelta
+        else if (!strcmp(ac, "arriba")) {     // and releases it
             if (g_guion[i].a >= 0 && g_guion[i].a < SDL_NUM_SCANCODES) g_abajo_guion[g_guion[i].a] = 0;
         }
         else if (!strcmp(ac, "rueda")) g_rueda += g_guion[i].a;
@@ -676,10 +698,10 @@ static int aplicar_guion(void) {  // devuelve 1 si el guion pide cerrar
     return cerrar;
 }
 
-// scar_sdl_eventos() -> i32: 0 si no pasó nada que cierre; 2 si la persona pidió cerrar la ventana
-// (la X, o la acción "cerrar" del guion: el programa todavía puede preguntar si guardar); 1 si se
-// llegó a SCAR_SDL_MAX_FRAMES (un cierre forzado: no hay a quién preguntar). Se llama una vez al
-// principio de cada cuadro.
+// scar_sdl_eventos() -> i32: 0 if nothing that closes happened; 2 if the person asked to close the window
+// (the X, or the script's "cerrar" action: the program can still ask whether to save); 1 if
+// SCAR_SDL_MAX_FRAMES was reached (a forced close: there is nobody to ask). It is called once at the
+// start of each frame.
 int scar_sdl_eventos(void) {
     g_r_clic = g_r_soltado = 0;
     g_rueda = 0;
@@ -720,28 +742,28 @@ int scar_sdl_eventos(void) {
 
 int scar_sdl_raton_x(void) { return g_rx; }
 int scar_sdl_raton_y(void) { return g_ry; }
-int scar_sdl_raton_abajo(void) { return g_r_abajo; }      // el botón está apretado
-int scar_sdl_raton_clic(void) { return g_r_clic; }        // se apretó en este cuadro
-int scar_sdl_raton_soltado(void) { return g_r_soltado; }  // se soltó en este cuadro
+int scar_sdl_raton_abajo(void) { return g_r_abajo; }      // the button is pressed
+int scar_sdl_raton_clic(void) { return g_r_clic; }        // it was pressed in this frame
+int scar_sdl_raton_soltado(void) { return g_r_soltado; }  // it was released in this frame
 int scar_sdl_rueda(void) { return g_rueda; }
-int scar_sdl_raton_dx(void) { return g_dx; }              // cuánto se movió en este cuadro
+int scar_sdl_raton_dx(void) { return g_dx; }              // how much it moved in this frame
 int scar_sdl_raton_dy(void) { return g_dy; }
-// scar_sdl_raton_atrapar(1): el cursor se oculta y queda atrapado en la ventana, y el
-// ratón solo informa movimiento relativo (scar_sdl_raton_dx/dy), como en un juego en
-// primera persona; scar_sdl_raton_atrapar(0) lo suelta. Devuelve 0 si se pudo.
+// scar_sdl_raton_atrapar(1): the cursor is hidden and captured in the window, and the
+// mouse only reports relative movement (scar_sdl_raton_dx/dy), as in a first person
+// game; scar_sdl_raton_atrapar(0) releases it. Returns 0 if it worked.
 int scar_sdl_raton_atrapar(int si) {
     return SDL_SetRelativeMouseMode(si ? SDL_TRUE : SDL_FALSE);
 }
 
-// ---- mouse-look manual y robusto (sirve donde el modo relativo "crudo" falla) ---
-// El modo relativo de SDL es poco fiable en WSLg / escritorios remotos: o el cursor
-// se frena en el borde (xrel deja de llegar) o el recentrado por warp mete un delta
-// residual y la vista gira sola. Este camino no usa modo relativo: oculta el cursor,
-// confina la ventana y centra el puntero; cada cuadro scar_sdl_mirar_dx() devuelve
-// el desplazamiento en X desde el centro y vuelve a centrar. Si el ratón no se mueve,
-// el delta es 0: no hay giro espurio.
+// ---- manual and robust mouse-look (works where the "raw" relative mode fails) ---
+// SDL's relative mode is unreliable on WSLg / remote desktops: either the cursor
+// stops at the border (xrel stops arriving) or the recentering by warp adds a
+// residual delta and the view turns by itself. This path does not use relative mode: it hides the cursor,
+// confines the window and centers the pointer; each frame scar_sdl_mirar_dx() returns
+// the X offset from the center and recenters. If the mouse does not move,
+// the delta is 0: there is no spurious turning.
 //
-// scar_sdl_mirar_on(si) -> i32: 1 activa (oculta cursor, confina, centra); 0 libera.
+// scar_sdl_mirar_on(on) -> i32: 1 enables (hides cursor, confines, centers); 0 releases.
 int scar_sdl_mirar_on(int si) {
     if (!g_win) return 1;
     SDL_ShowCursor(si ? SDL_DISABLE : SDL_ENABLE);
@@ -754,8 +776,8 @@ int scar_sdl_mirar_on(int si) {
     return 0;
 }
 
-// scar_sdl_mirar_dx() -> i32: píxeles que se movió el cursor en X desde el centro de
-// la ventana en este cuadro; además lo recentra. (Con scar_sdl_mirar_on(1) activo.)
+// scar_sdl_mirar_dx() -> i32: pixels the cursor moved in X from the center of
+// the window in this frame; it also recenters it. (With scar_sdl_mirar_on(1) active.)
 static int g_mirar_dy = 0;
 int scar_sdl_mirar_dx(void) {
     if (!g_win) return 0;
@@ -769,20 +791,20 @@ int scar_sdl_mirar_dx(void) {
     return dx;
 }
 
-// scar_sdl_mirar_dy() -> i32: lo mismo en Y (negativo = hacia arriba), medido en la
-// última llamada a scar_sdl_mirar_dx(), que es la que recentra: se llama después de ella.
+// scar_sdl_mirar_dy() -> i32: the same in Y (negative = up), measured in the
+// last call to scar_sdl_mirar_dx(), which is the one that recenters: it is called after it.
 int scar_sdl_mirar_dy(void) {
     int dy = g_mirar_dy;
     g_mirar_dy = 0;
     return dy;
 }
-int scar_sdl_tecla(int scancode) {                        // se pulsó en este cuadro
+int scar_sdl_tecla(int scancode) {                        // it was pressed in this frame
     return (scancode >= 0 && scancode < SDL_NUM_SCANCODES) ? g_pulsadas[scancode] : 0;
 }
-const char *scar_sdl_escrito(void) { return g_escrito; }  // texto escrito en este cuadro
+const char *scar_sdl_escrito(void) { return g_escrito; }  // text typed in this frame
 
-// scar_sdl_mods() -> i32: las teclas modificadoras apretadas ahora, sumadas: 1 Mayús, 2 Ctrl, 4 Alt
-// (para Mayús+flecha, Ctrl+C...). Con un guion, se suman las que el guion mantiene (`mods N`).
+// scar_sdl_mods() -> i32: the modifier keys pressed now, added up: 1 Shift, 2 Ctrl, 4 Alt
+// (for Shift+arrow, Ctrl+C...). With a script, the ones the script keeps pressed are added (`mods N`).
 int scar_sdl_mods(void) {
     int m = SDL_GetModState(), r = g_mods_guion;
     if (m & KMOD_SHIFT) r |= 1;
@@ -791,7 +813,7 @@ int scar_sdl_mods(void) {
     return r;
 }
 
-// scar_sdl_portapapeles() -> str: el texto del portapapeles del sistema ("" si no hay).
+// scar_sdl_portapapeles() -> str: the text of the system clipboard ("" if there is none).
 const char *scar_sdl_portapapeles(void) {
     static char *buf = NULL;
     if (buf) SDL_free(buf);
@@ -799,18 +821,18 @@ const char *scar_sdl_portapapeles(void) {
     return buf ? buf : "";
 }
 
-// scar_sdl_copiar(texto) -> i32: deja `texto` en el portapapeles del sistema (0 si pudo).
-int scar_sdl_copiar(const char *t) {
+// scar_sdl_copy(text) -> i32: leaves `text` in the system clipboard (0 if it worked).
+int scar_sdl_copy(const char *t) {
     return SDL_SetClipboardText(t ? t : "") == 0 ? 0 : 1;
 }
 
-// ---- ventana sin handle --------------------------------------------
-// La librería gráfica (lib/gui.scar) no guarda el handle de la ventana: hay
-// una sola viva a la vez (ver arriba), así que abrir y cerrar son dos llamadas.
+// ---- window without a handle --------------------------------------------
+// The graphics library (lib/gui.scar) does not keep the window's handle: there is
+// a single live one at a time (see above), so opening and closing are two calls.
 
-// scar_sdl_abrir(ancho, alto, titulo) -> i32: 0 si la ventana quedó abierta.
-// La ventana se puede agrandar y achicar con el borde: la
-// librería pregunta cada cuadro cuánto mide (scar_sdl_ancho / scar_sdl_alto).
+// scar_sdl_abrir(width, height, title) -> i32: 0 if the window was left open.
+// The window can be enlarged and shrunk by its border: the
+// library asks every frame how big it is (scar_sdl_ancho / scar_sdl_alto).
 int scar_sdl_abrir(int ancho, int alto, const char *titulo) {
     if (scar_sdl_init() != 0) return 1;
     if (!scar_sdl_create_window(ancho, alto)) { SDL_Quit(); return 1; }
@@ -820,8 +842,8 @@ int scar_sdl_abrir(int ancho, int alto, const char *titulo) {
     return 0;
 }
 
-// scar_sdl_ancho() / scar_sdl_alto() -> i32: lo que mide ahora el área de
-// dibujo, en píxeles (cambia si la persona agranda la ventana).
+// scar_sdl_ancho() / scar_sdl_alto() -> i32: the current size of the drawing
+// area, in pixels (it changes if the person enlarges the window).
 int scar_sdl_ancho(void) {
     int w = 0, h = 0;
     if (!g_ren || SDL_GetRendererOutputSize(g_ren, &w, &h) != 0) return 0;
@@ -834,15 +856,15 @@ int scar_sdl_alto(void) {
     return h;
 }
 
-// scar_sdl_pantalla_completa(si) -> i32: con 1 la ventana ocupa toda la pantalla (sin cambiar la
-// resolución del monitor, así entra y sale al instante); con 0 vuelve a ser una ventana. 0 si se
-// pudo. El tamaño nuevo se lee como siempre con scar_sdl_ancho/alto.
+// scar_sdl_pantalla_completa(on) -> i32: with 1 the window takes the whole screen (without changing the
+// monitor's resolution, so it goes in and out instantly); with 0 it is a window again. 0 if it
+// worked. The new size is read as always with scar_sdl_ancho/alto.
 int scar_sdl_pantalla_completa(int si) {
     if (!g_win) return 1;
     return SDL_SetWindowFullscreen(g_win, si ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0 ? 0 : 1;
 }
 
-// scar_sdl_cerrar() -> i32: cierra la ventana y SDL.
+// scar_sdl_cerrar() -> i32: closes the window and SDL.
 int scar_sdl_cerrar(void) {
     scar_sdl_destroy_window(g_win);
     soltar_audio();
@@ -850,15 +872,15 @@ int scar_sdl_cerrar(void) {
     return 0;
 }
 
-// ---- píxeles de SCAR ---------------------------------------------------------
-// scar_sdl_pixeles(datos, n, ancho, alto, x, y, escala) -> i32: dibuja un
-// buffer de ancho x alto píxeles ARGB (un int32 por píxel, 0xAARRGGBB, fila por
-// fila: el Vec<i32> de un lib/lienzo) con la esquina en (x, y), cada píxel
-// como un cuadrado de escala x escala, mezclado por su alfa. En SCAR el Vec es
-// un solo parámetro (`datos: Vec<i32>`): llega como puntero + largo, prestado
-// durante la llamada. Usa una textura que se guarda entre cuadros y se rehace
-// si cambia el tamaño. 0 si dibujó; 1 si el buffer es más chico que ancho x
-// alto, o no hay ventana.
+// ---- SCAR pixels ---------------------------------------------------------
+// scar_sdl_pixeles(data, n, width, height, x, y, scale) -> i32: draws a
+// buffer of width x height ARGB pixels (one int32 per pixel, 0xAARRGGBB, row by
+// row: the Vec<i32> of a lib/canvas) with its corner at (x, y), each pixel
+// as a scale x scale square, blended by its alpha. In SCAR the Vec is
+// a single parameter (`data: Vec<i32>`): it arrives as pointer + length, borrowed
+// for the duration of the call. It uses a texture kept between frames and rebuilt
+// if the size changes. 0 if it drew; 1 if the buffer is smaller than width x
+// height, or there is no window.
 int scar_sdl_pixeles(const int32_t *datos, int64_t n, int ancho, int alto, int x, int y, int escala) {
     if (!g_ren || ancho <= 0 || alto <= 0 || n < (int64_t)ancho * (int64_t)alto) return 1;
     if (escala < 1) escala = 1;
@@ -875,10 +897,10 @@ int scar_sdl_pixeles(const int32_t *datos, int64_t n, int ancho, int alto, int x
     return SDL_RenderCopy(g_ren, g_tex_px, NULL, &dst) == 0 ? 0 : 1;
 }
 
-// scar_sdl_pixeles_ajustado(datos, n, ancho, alto, x, y, w, h) -> i32: como scar_sdl_pixeles, pero
-// el buffer se estira a w x h píxeles de la ventana (cualquier tamaño, no solo múltiplos enteros):
-// para que un juego llene la ventana o la pantalla completa sin cortarse. Agrandando se ve con
-// píxeles nítidos; achicando, suavizado. 0 si dibujó.
+// scar_sdl_pixeles_ajustado(data, n, width, height, x, y, w, h) -> i32: like scar_sdl_pixeles, but
+// the buffer is stretched to w x h window pixels (any size, not only integer multiples):
+// so a game fills the window or the full screen without being cut. Enlarging shows
+// sharp pixels; shrinking, smoothed. 0 if it drew.
 int scar_sdl_pixeles_ajustado(const int32_t *datos, int64_t n, int ancho, int alto, int x, int y, int w, int h) {
     if (!g_ren || ancho <= 0 || alto <= 0 || w <= 0 || h <= 0 || n < (int64_t)ancho * (int64_t)alto) return 1;
     if (!g_tex_px || g_tex_w != ancho || g_tex_h != alto) {
@@ -897,15 +919,15 @@ int scar_sdl_pixeles_ajustado(const int32_t *datos, int64_t n, int ancho, int al
     return SDL_RenderCopy(g_ren, g_tex_px, NULL, &dst) == 0 ? 0 : 1;
 }
 
-// ---- sonido de SCAR ----------------------------------------------------------
-// scar_sdl_sonar(muestras, n, canales, tasa) -> i32: pone en la cola del
-// parlante n muestras f64 entre -1 y 1 (los canales intercalados: el Vec<f64>
-// de un audio.Sonido) y vuelve enseguida; suenan mientras el programa sigue.
-// Abre el parlante la primera vez (y otra vez si cambian los canales o la
-// tasa). 0 si quedó en la cola; 1 si no hay parlante (sin SDL de audio, o en
-// una máquina sin sonido).
+// ---- SCAR sound ----------------------------------------------------------
+// scar_sdl_sonar(samples, n, channels, rate) -> i32: queues n f64 samples
+// between -1 and 1 for the speaker (the channels interleaved: the Vec<f64>
+// of an audio.Sound) and returns right away; they play while the program goes on.
+// It opens the speaker the first time (and again if the channels or the
+// rate change). 0 if it was queued; 1 if there is no speaker (no SDL audio, or on
+// a machine without sound).
 int scar_sdl_sonar(const double *m, int64_t n, int canales, int tasa) {
-    static int sin_parlante = 0;   // si no se pudo abrir una vez, no se insiste
+    static int sin_parlante = 0;   // if it could not be opened once, it does not insist
     if (canales < 1 || canales > 8 || tasa < 1000 || n < 0 || sin_parlante) return 1;
     if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { sin_parlante = 1; return 1; }
     if (g_audio == 0 || g_audio_canales != canales || g_audio_tasa != tasa) {
@@ -915,7 +937,7 @@ int scar_sdl_sonar(const double *m, int64_t n, int canales, int tasa) {
         quiero.freq = tasa;
         quiero.format = AUDIO_F32SYS;
         quiero.channels = (Uint8)canales;
-        quiero.samples = 1024;   // buffer corto: menos retardo (importa para el piano)
+        quiero.samples = 1024;   // short buffer: less latency (it matters for the piano)
         g_audio = SDL_OpenAudioDevice(NULL, 0, &quiero, NULL, 0);
         if (g_audio == 0) { sin_parlante = 1; return 1; }
         g_audio_canales = canales;
@@ -935,14 +957,14 @@ int scar_sdl_sonar(const double *m, int64_t n, int canales, int tasa) {
     return 0;
 }
 
-// scar_sdl_sonando() -> i32: cuántas muestras quedan por sonar (0 si ya
-// terminó, o si no hay parlante).
+// scar_sdl_sonando() -> i32: how many samples are left to play (0 if it already
+// ended, or if there is no speaker).
 int scar_sdl_sonando(void) {
     if (g_audio == 0) return 0;
     return (int)(SDL_GetQueuedAudioSize(g_audio) / sizeof(float));
 }
 
-// scar_sdl_callar() -> i32: corta lo que está sonando y vacía la cola.
+// scar_sdl_callar() -> i32: cuts what is playing and empties the queue.
 int scar_sdl_callar(void) {
     if (g_audio != 0) SDL_ClearQueuedAudio(g_audio);
     return 0;

@@ -41,7 +41,7 @@ sudo apt install libsdl2-dev libcurl4-openssl-dev
 
 ## 1.2 Hola, SCAR
 
-Guarda esto en un archivo `hola.scar`:
+Guarda esto en un archivo `hello.scar`:
 
 ```scar
 fn main() {
@@ -52,7 +52,7 @@ fn main() {
 Y córrelo:
 
 ```
-scar run hola.scar
+scar run hello.scar
 ```
 
 ```
@@ -98,13 +98,13 @@ fn main() {
 SCAR tiene un **intérprete** y un **compilador**. Los dos corren todo el
 lenguaje y dan la misma salida.
 
-- `scar run hola.scar` usa el intérprete: corre al instante, sin pasos
+- `scar run hello.scar` usa el intérprete: corre al instante, sin pasos
   intermedios. Es lo que vas a usar casi siempre mientras aprendes.
-- `scar build hola.scar` traduce el programa a C y lo compila a un binario
+- `scar build hello.scar` traduce el programa a C y lo compila a un binario
   nativo, que corre mucho más rápido (capítulo 12):
 
 ```
-scar build hola.scar -o hola
+scar build hello.scar -o hola
 ./hola
 ```
 
@@ -115,11 +115,11 @@ Hola, SCAR
 Y un tercer comando, `scar check`, solo revisa el programa sin correrlo:
 
 ```
-scar check hola.scar
+scar check hello.scar
 ```
 
 ```
-hola.scar: sin errores de tipo
+hello.scar: sin errores de tipo
 ```
 
 ## 1.5 El primer error, a propósito
@@ -136,12 +136,12 @@ fn main() {
 ```
 
 ```
-hola.scar: ERROR DE TIPO: 'n': se anotó i32 pero el valor es de tipo str (línea 3)
+hello.scar: ERROR DE TIPO: 'n': se anotó i32 pero el valor es de tipo str (línea 3)
     2 |     print("esto nunca se imprime")
   > 3 |     let n: i32 = "esto no es un número"
             ^
     4 |     print(n)
------ 1 error(es) de tipo en hola.scar. No se ejecuta. -----
+----- 1 error(es) de tipo en hello.scar. No se ejecuta. -----
 ```
 
 El primer `print` no llega a imprimirse: el programa no se ejecuta. Es un
@@ -190,7 +190,7 @@ cualquier otro número, "algo falló".
 
 ## 1.7 Ejercicios
 
-1. Haz que `hola.scar` salude con tu nombre usando un segundo argumento de
+1. Haz que `hello.scar` salude con tu nombre usando un segundo argumento de
    `print`.
 2. Escribe un programa que imprima el resultado de `+`, `-` y `*` sobre dos
    números, en tres líneas.
@@ -199,4 +199,4 @@ cualquier otro número, "algo falló".
 4. Corre `saludo.scar` sin argumentos y mira el código de salida con
    `echo $?`.
 
-El programa completo de este capítulo está en `ejemplos/01_hola.scar`.
+El programa completo de este capítulo está en `tutorial/01_hello.scar`.

@@ -1,0 +1,197 @@
+# lib/math: vectores, matrices 4x4, cuaterniones, trigonometría y
+# azar con semilla, probados con lib/testing.
+#
+# Propiedades que tienen que cumplirse (A·A⁻¹ = I, |q| = 1, una rotación de
+# 90° lleva x a y, la proyección lleva los planos de recorte a -1 y 1...) y
+# los primeros números de xorshift32, calculados aparte en Python. La
+# comparación número a número contra numpy está en
+# tests/test_math_numpy.py.
+
+use "testing"
+use "math"
+
+fn cerca_v3(t: testing.Test, a: math.Vec3, b: math.Vec3, que: str) {
+    testing.check(t, math.v3_distance(a, b) < 1e-12, que)
+    if math.v3_distance(a, b) >= 1e-12 {
+        print("    obtenido:", a.x, a.y, a.z, "esperado:", b.x, b.y, b.z)
+    }
+}
+
+fn cerca_m4(t: testing.Test, a: math.Mat4, b: math.Mat4, tol: f64, que: str) {
+    let mut peor = 0.0
+    for f in 0..4 {
+        for c in 0..4 {
+            peor = max(peor, abs(math.m4_get(a, f, c) - math.m4_get(b, f, c)))
+        }
+    }
+    testing.check_near(t, peor, 0.0, tol, que)
+}
+
+fn escalares(t: testing.Test) {
+    testing.section(t, "escalares")
+    testing.check_near(t, math.degrees(math.pi()), 180.0, 1e-12, "grados(pi)")
+    testing.check_near(t, math.radians(90.0), math.pi() / 2.0, 1e-15, "radianes(90)")
+    testing.check_eq_f64(t, math.clamp(5.0, 0.0, 1.0), 1.0, "recortar arriba")
+    testing.check_eq_f64(t, math.clamp(0.0 - 5.0, 0.0, 1.0), 0.0, "recortar abajo")
+    testing.check_eq_f64(t, math.lerp(2.0, 4.0, 0.25), 2.5, "interpolar")
+    testing.check_eq_f64(t, math.sign(0.0 - 3.0), 0.0 - 1.0, "signo")
+    let p = math.pi()
+    testing.check_near(t, math.atan2(1.0, 1.0), p / 4.0, 1e-15, "atan2 primer cuadrante")
+    testing.check_near(t, math.atan2(1.0, 0.0 - 1.0), 3.0 * p / 4.0, 1e-15, "atan2 segundo")
+    testing.check_near(t, math.atan2(0.0 - 1.0, 0.0 - 1.0), 0.0 - 3.0 * p / 4.0, 1e-15, "atan2 tercero")
+    testing.check_near(t, math.atan2(0.0 - 1.0, 0.0), 0.0 - p / 2.0, 1e-15, "atan2 eje y negativo")
+    testing.check_near(t, math.acos(0.5), p / 3.0, 1e-15, "acos(0,5)")
+    testing.check_near(t, math.asin(0.5), p / 6.0, 1e-15, "asin(0,5)")
+    testing.check_near(t, math.acos(0.0 - 1.0), p, 1e-15, "acos(-1)")
+}
+
+fn vectores(t: testing.Test) {
+    testing.section(t, "vectores")
+    let x = math.v3(1.0, 0.0, 0.0)
+    let y = math.v3(0.0, 1.0, 0.0)
+    cerca_v3(t, math.v3_cross(x, y), math.v3(0.0, 0.0, 1.0), "x × y = z")
+    let a = math.v3(1.0, 2.0, 3.0)
+    let b = math.v3(0.0 - 4.0, 5.0, 0.5)
+    testing.check_eq_f64(t, math.v3_dot(a, b), 7.5, "punto")
+    testing.check_near(t, math.v3_dot(math.v3_cross(a, b), a), 0.0, 1e-12, "a × b es perpendicular a a")
+    testing.check_near(t, math.v3_len(math.v3_normalize(b)), 1.0, 1e-15, "normalizar da largo 1")
+    cerca_v3(t, math.v3_normalize(math.v3(0.0, 0.0, 0.0)), math.v3(0.0, 0.0, 0.0), "normalizar el cero")
+    cerca_v3(t, math.v3_lerp(a, b, 0.5), math.v3(0.0 - 1.5, 3.5, 1.75), "interpolar")
+    testing.check_near(t, math.v2_cross(math.v2(1.0, 0.0), math.v2(0.0, 1.0)), 1.0, 0.0, "v2_cruz")
+    let r = math.v2_rotate(math.v2(1.0, 0.0), math.radians(90.0))
+    testing.check_near(t, r.x, 0.0, 1e-15, "v2_rotar x")
+    testing.check_near(t, r.y, 1.0, 1e-15, "v2_rotar y")
+    let h = math.v4_to_v3(math.v4(2.0, 4.0, 6.0, 2.0))
+    cerca_v3(t, h, math.v3(1.0, 2.0, 3.0), "v4_a_v3 divide por w")
+}
+
+fn inversa_ok(t: testing.Test, a: math.Mat4, b: math.Mat4, i: math.Mat4) {
+    cerca_m4(t, math.m4_mul(a, b), i, 1e-12, "A·A⁻¹ = I")
+    cerca_m4(t, math.m4_mul(b, a), i, 1e-12, "A⁻¹·A = I")
+}
+
+fn matrices(t: testing.Test) {
+    testing.section(t, "matrices")
+    let i = math.m4_identity()
+    let a = math.m4_from_rows(2.0, 0.0, 1.0, 3.0, 1.0, 1.0, 0.0, 2.0, 0.0, 4.0, 1.0, 1.0, 1.0, 3.0, 2.0, 1.0)
+    cerca_m4(t, math.m4_mul(a, i), a, 0.0, "A·I = A")
+    cerca_m4(t, math.m4_transpose(math.m4_transpose(a)), a, 0.0, "transpuesta dos veces")
+    testing.check_near(t, math.m4_determinant(a), 0.0 - 6.0, 1e-12, "determinante (numpy: -6)")
+    match math.m4_inverse(a) {
+        Some(b) => inversa_ok(t, a, b, i)
+        None => testing.check(t, false, "A tiene inversa")
+    }
+    let singular = math.m4_from_rows(1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    match math.m4_inverse(singular) {
+        Some(b) => testing.check(t, false, "una singular no tiene inversa")
+        None => testing.check(t, true, "una singular no tiene inversa")
+    }
+
+    let p = math.v3(1.0, 2.0, 3.0)
+    cerca_v3(t, math.m4_point(math.m4_translation(10.0, 0.0, 0.0 - 1.0), p), math.v3(11.0, 2.0, 2.0), "traslación de un punto")
+    cerca_v3(t, math.m4_direction(math.m4_translation(10.0, 0.0, 0.0 - 1.0), p), p, "una dirección no se traslada")
+    cerca_v3(t, math.m4_point(math.m4_scale(2.0, 3.0, 4.0), p), math.v3(2.0, 6.0, 12.0), "escala")
+    let rz = math.m4_rotation_z(math.radians(90.0))
+    cerca_v3(t, math.m4_point(rz, math.v3(1.0, 0.0, 0.0)), math.v3(0.0, 1.0, 0.0), "rotación z de 90: x va a y")
+    cerca_m4(t, math.m4_rotation(math.v3(0.0, 0.0, 2.0), math.radians(90.0)), rz, 1e-15, "rotación por eje = rotación z")
+    cerca_m4(t, math.m4_rotation(math.v3(1.0, 0.0, 0.0), 0.7), math.m4_rotation_x(0.7), 1e-15, "rotación por eje = rotación x")
+    cerca_m4(t, math.m4_rotation(math.v3(0.0, 1.0, 0.0), 0.7), math.m4_rotation_y(0.7), 1e-15, "rotación por eje = rotación y")
+    let r = math.m4_rotation(math.v3(1.0, 1.0, 1.0), 1.1)
+    cerca_m4(t, math.m4_mul(r, math.m4_transpose(r)), i, 1e-15, "una rotación es ortogonal")
+    testing.check_near(t, math.m4_determinant(r), 1.0, 1e-15, "y su determinante es 1")
+    # componer: primero trasladar, después rotar
+    let compuesta = math.m4_mul(rz, math.m4_translation(1.0, 0.0, 0.0))
+    cerca_v3(t, math.m4_point(compuesta, math.v3(0.0, 0.0, 0.0)), math.v3(0.0, 1.0, 0.0), "producto(B, A): primero A")
+}
+
+fn camara(t: testing.Test) {
+    testing.section(t, "cámara")
+    let pr = math.m4_perspective(math.radians(60.0), 16.0 / 9.0, 0.5, 100.0)
+    testing.check_near(t, math.m4_point(pr, math.v3(0.0, 0.0, 0.0 - 0.5)).z, 0.0 - 1.0, 1e-12, "el plano cerca va a z = -1")
+    testing.check_near(t, math.m4_point(pr, math.v3(0.0, 0.0, 0.0 - 100.0)).z, 1.0, 1e-12, "el plano lejos va a z = 1")
+    let borde = math.m4_point(pr, math.v3(0.0, 10.0 * tan(math.radians(30.0)), 0.0 - 10.0))
+    testing.check_near(t, borde.y, 1.0, 1e-12, "el borde de arriba del campo va a y = 1")
+    let v = math.m4_look_at(math.v3(3.0, 4.0, 5.0), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0))
+    cerca_v3(t, math.m4_point(v, math.v3(3.0, 4.0, 5.0)), math.v3(0.0, 0.0, 0.0), "mirar_a lleva el ojo al origen")
+    let c = math.m4_point(v, math.v3(0.0, 0.0, 0.0))
+    testing.check_near(t, c.x, 0.0, 1e-12, "el centro queda en el eje (x)")
+    testing.check_near(t, c.y, 0.0, 1e-12, "el centro queda en el eje (y)")
+    testing.check_near(t, c.z, 0.0 - sqrt(50.0), 1e-12, "y hacia -z, a la distancia")
+    let o = math.m4_orthographic(0.0 - 2.0, 2.0, 0.0 - 1.0, 1.0, 1.0, 11.0)
+    cerca_v3(t, math.m4_point(o, math.v3(2.0, 1.0, 0.0 - 11.0)), math.v3(1.0, 1.0, 1.0), "ortográfica: esquina lejana")
+}
+
+fn cuaterniones(t: testing.Test) {
+    testing.section(t, "cuaterniones")
+    let eje = math.v3(1.0, 2.0, 0.5)
+    let q = math.q_from_axis_angle(eje, 0.9)
+    testing.check_near(t, math.q_len(q), 1.0, 1e-15, "|q| = 1")
+    cerca_m4(t, math.q_to_m4(q), math.m4_rotation(eje, 0.9), 1e-15, "c_a_m4 = m4_rotacion")
+    let p = math.v3(0.3, 0.0 - 2.0, 4.0)
+    cerca_v3(t, math.q_rotate_v3(q, p), math.m4_point(math.m4_rotation(eje, 0.9), p), "c_rotar_v3 = la matriz")
+    let q2 = math.q_from_axis_angle(math.v3(0.0, 0.0, 1.0), 0.4)
+    let qq = math.q_mul(q2, q)
+    cerca_m4(t, math.q_to_m4(qq), math.m4_mul(math.q_to_m4(q2), math.q_to_m4(q)), 1e-14, "producto = componer las matrices")
+    let id = math.q_mul(q, math.q_conjugate(q))
+    testing.check_near(t, id.w, 1.0, 1e-15, "q·q* = 1")
+    let a = math.q_from_axis_angle(math.v3(0.0, 0.0, 1.0), 0.0)
+    let b = math.q_from_axis_angle(math.v3(0.0, 0.0, 1.0), 2.0)
+    let m = math.q_slerp(a, b, 0.5)
+    cerca_m4(t, math.q_to_m4(m), math.q_to_m4(math.q_from_axis_angle(math.v3(0.0, 0.0, 1.0), 1.0)), 1e-15, "slerp a la mitad: la mitad del ángulo")
+    cerca_m4(t, math.q_to_m4(math.q_slerp(a, b, 1.0)), math.q_to_m4(b), 1e-14, "slerp en 1 da b")
+    let menos_b = math.quat(0.0 - b.w, 0.0 - b.x, 0.0 - b.y, 0.0 - b.z)
+    cerca_m4(t, math.q_to_m4(math.q_slerp(a, menos_b, 0.5)), math.q_to_m4(m), 1e-15, "slerp toma el camino corto")
+}
+
+fn azar(t: testing.Test) {
+    testing.section(t, "azar")
+    let g = math.rng(1)
+    testing.check_eq_i32(t, math.rng_next(g), 270369, "xorshift32(1), 1°")
+    testing.check_eq_i32(t, math.rng_next(g), 67634689, "2°")
+    testing.check_eq_i32(t, math.rng_next(g), 0 - 1647531835, "3°")
+    testing.check_eq_i32(t, math.rng_next(g), 307599695, "4°")
+    testing.check_eq_i32(t, math.rng_next(g), 0 - 1896278063, "5°")
+    let g0 = math.rng(0)
+    testing.check_eq_i32(t, math.rng_next(g0), 723471715, "la semilla 0 se cambia por 2463534242")
+    let u = math.rng(12345)
+    testing.check_eq_f64(t, math.rng_uniform(u), 0.776938705239445, "uniforme, 1°")
+    testing.check_eq_f64(t, math.rng_uniform(u), 0.3951726963277906, "uniforme, 2°")
+    let h = math.rng(7)
+    let mut suma = 0.0
+    let mut fuera = 0
+    let mut minimo = 100
+    let mut maximo = 0 - 100
+    let mut suma_n = 0.0
+    let mut suma_n2 = 0.0
+    let n = 4000
+    for k in 0..n {
+        suma = suma + math.rng_uniform(h)
+        let e = math.rng_int(h, 0 - 3, 3)
+        if e < 0 - 3 or e > 3 {
+            fuera = fuera + 1
+        }
+        minimo = min(minimo, e)
+        maximo = max(maximo, e)
+        let z = math.rng_normal(h, 10.0, 2.0)
+        suma_n = suma_n + z
+        suma_n2 = suma_n2 + z * z
+    }
+    testing.check_near(t, suma / to_f64(n), 0.5, 0.02, "la media de la uniforme")
+    testing.check_eq_i32(t, fuera, 0, "azar_entero no se sale del rango")
+    testing.check_eq_i32(t, minimo, 0 - 3, "llega al mínimo")
+    testing.check_eq_i32(t, maximo, 3, "llega al máximo")
+    let media = suma_n / to_f64(n)
+    testing.check_near(t, media, 10.0, 0.15, "la media de la normal")
+    testing.check_near(t, sqrt(suma_n2 / to_f64(n) - media * media), 2.0, 0.15, "su desviación")
+}
+
+fn main() -> i32 {
+    let t = testing.new("mate")
+    escalares(t)
+    vectores(t)
+    matrices(t)
+    camara(t)
+    cuaterniones(t)
+    azar(t)
+    return testing.finish(t)
+}

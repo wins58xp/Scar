@@ -1,9 +1,9 @@
 """Backend de C: SCAR -> C -> gcc -> binario nativo.
 
 Entrada: Codegen(programa).generate(); el build completo (módulos, checker,
-gcc) es compile_file(), de codegen/compilar.py. El C que genera tiene que
+gcc) es compile_file(), de codegen/compiler.py. El C que genera tiene que
 hacer lo mismo que el intérprete (interpreter.py): la CI lo compara programa
-por programa (paridad) y la foto del C (scripts/foto_c.py) fija el C de todo
+por programa (paridad) y la foto del C (scripts/c_snapshot.py) fija el C de todo
 el corpus.
 
 Cómo se representa cada tipo en C:
@@ -14,6 +14,8 @@ Cómo se representa cada tipo en C:
 - struct de usuario: puntero (se comparte por referencia, como en el
   intérprete), reservado en el heap con scar_blk_heap, con o sin tasks
   (la arena de la tarea no se usa).
+- enum: puntero a una unión con tag, en el heap como un struct; solo existen
+  los datos de la variante activa (codegen/enums.py).
 - Option<T>/Result<T>: struct por valor {tag, value, err}, monomorfizado al
   primer uso (c_type()). Nunca se muta en sitio.
 - Vec<T>: struct por valor {data, len, cap}. Map<K,V>: puntero a una tabla.
@@ -29,7 +31,7 @@ Propiedad (quién libera cada valor), las reglas que el codegen cumple:
 - Lo que el análisis no puede probar se resuelve en el C con un flag de
   propiedad, nunca con un free a ciegas.
 - Los análisis que deciden esto viven aparte: fresh_owned.py (parámetros
-  que una fn consume) y lugares.py (campos que una fn puede reasignar).
+  que una fn consume) y places.py (campos que una fn puede reasignar).
 
 Tareas: una task es un pthread con su TaskContext (cancelación, registro
 de dueñas vivas). Un panic cancela a las hermanas, suelta lo vivo y
@@ -39,14 +41,14 @@ helpers usan scar_panic_main en vez de scar_panic.
 
 Dónde está cada cosa:
 - El paquete codegen/ (paso C6): este archivo tiene la clase Codegen;
-  comun.py, las tablas, CodegenError, BUILTIN_SIGS y los helpers que no
-  dependen de un Codegen; compilar.py, el build (gcc, flags, workers de FFI
+  common.py, las tablas, CodegenError, BUILTIN_SIGS y los helpers que no
+  dependen de un Codegen; compiler.py, el build (gcc, flags, workers de FFI
   aislado). Codegen se arma con mixins, uno por archivo, que aportan
   métodos: el estado vive todo en self, y `import codegen` trae lo mismo
-  que antes. `python3 -m codegen archivo.scar salida` compila.
+  que antes. `python3 -m codegen archive.scar salida` compila.
 - El runtime fijo de C (panic, vivas, rand, tareas, red, archivos, FFI...)
-  está en native/runtime/ y se pega con runtime_c.texto() (codegen/runtime.py).
-- Los nombres del usuario pasan a C con un prefijo (nombres_c.py), así no
+  está en native/runtime/ y se pega con runtime_c.template_text() (codegen/runtime.py).
+- Los nombres del usuario pasan a C con un prefijo (c_names.py), así no
   chocan con libc ni con el runtime.
 - `?` se baja a sentencias con una temporal: por eso gen_expr recibe `out`
   y `pad`, para poder emitir antes del punto de uso.
@@ -54,27 +56,30 @@ Dónde está cada cosa:
 
 import re
 
-from .comun import BUILTIN_SIGS, CodegenError, _rand_runtime_c
-from .estado import Estado
-from .programa import Programa
-from .sentencias import Sentencias
-from .expresiones import Expresiones
-from .propiedad import Propiedad
-from .frescura import Frescura
-from .tipos_c import TiposC
-from .plantillas_c import Plantillas
-from .metodos import Metodos
-from .impresion import Impresion
-from .tareas import Tareas
+from .common import BUILTIN_SIGS, CodegenError, _rand_runtime_c
+from .state import State
+from .program import ProgramGen
+from .statements import Statements
+from .expressions import Expressions
+from .ownership import Ownership
+from .freshness import Freshness
+from .c_types import CTypes
+from .c_templates import Templates
+from .methods import Methods
+from .printing import Printing
+from .tasks import Tasks
 from .ffi import FFI
+from .recursive import Recursive
+from .enums import EnumsGen
+from .repr import Repr
 
 
-class Codegen(Estado, Programa, Sentencias, Expresiones, Propiedad, Frescura, TiposC,
-              Plantillas, Metodos, Impresion, Tareas, FFI):
+class Codegen(State, ProgramGen, Statements, Expressions, Ownership, Freshness, CTypes,
+              Templates, Methods, Printing, Tasks, FFI, Recursive, EnumsGen, Repr):
     # un nombre de C (lo usan varios mixins para saber si un código ya es una
     # variable y no hace falta una temporal)
     _RE_C_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 # el build nativo (módulos, checker, gcc): `import codegen` lo sigue trayendo
-from .compilar import compile_file, flags_semantica_f64, _cc_command  # noqa: E402
+from .compiler import compile_file, f64_semantics_flags, _cc_command  # noqa: E402

@@ -1,15 +1,15 @@
 static inline char* scar_str_index(const char* s, int32_t i) {
-    ScarStrc* e = scar_strc_medir(s);
+    ScarStrc* e = scar_strc_measure(s);
     int32_t len = e->len;
     if (i < 0 || i >= len) {
-        @@PANIC@@("índice fuera de rango: %d (longitud %d)", i, len);
+        @@PANIC@@(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), i, len);
     }
     const unsigned char* p;
     size_t n = 1;
     if (e->ascii) {
         p = (const unsigned char*)s + i;
     } else {
-        // desde el último carácter visitado si i va hacia adelante
+        // from the last visited character if i goes forward
         int32_t k = e->ci;
         size_t b = e->bi;
         if (i < k) { k = 0; b = e->b0; }

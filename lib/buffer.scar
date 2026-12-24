@@ -6,11 +6,11 @@
 #
 #     use "buffer"
 #
-#     let b = buffer.nuevo("fn main() {\n}\n")
-#     buffer.insertar(b, "x")            # escribe en el cursor (o reemplaza la selección)
+#     let b = buffer.new("fn main() {\n}\n")
+#     buffer.insert(b, "x")            # escribe en el cursor (o reemplaza la selección)
 #     buffer.enter(b)                    # salto de línea con la sangría de la línea
-#     buffer.deshacer(b)
-#     let t = buffer.contenido(b)
+#     buffer.undo(b)
+#     let t = buffer.content(b)
 #
 # Cursor y selección: el cursor está en (fila, col); la selección va desde el ancla (af, ac)
 # hasta el cursor. Sin selección, el ancla es el cursor. Los movimientos (izquierda, derecha,
@@ -21,36 +21,36 @@
 # otro", y deshacer es hacer lo contrario. Lo que se escribe seguido (o se borra seguido, con
 # Retroceso o Supr) se junta en un solo paso.
 #
-# Colores: buffer.clases(linea) da, por cada carácter, una clase: 0 común, 1 palabra clave de
+# Colores: buffer.char_classes(linea) da, por cada carácter, una clase: 0 común, 1 palabra clave de
 # SCAR, 2 tipo, 3 texto entre comillas, 4 número, 5 comentario (#), 6 nombre de función.
 
-use "texto"
+use "text"
 
 struct Buffer {
-    lineas: Vec<str>
-    fila: i32
+    lines: Vec<str>
+    row: i32
     col: i32
-    af: i32
-    ac: i32
+    anchor_row: i32
+    anchor_col: i32
     # la columna a la que vuelve el cursor al subir o bajar por líneas más cortas
     ideal: i32
-    sucio: bool
-    cambios: i32
+    dirty: bool
+    changes: i32
     # el cursor se movió desde la última vez que la vista lo miró (para mostrarlo)
-    mover: bool
+    moved: bool
     # qué fue lo último que se hizo: 0 otra cosa, 1 escribir, 2 Retroceso, 3 Supr
-    tipo: i32
+    last_op: i32
     # pila de deshacer (u...) y de rehacer (r...): posición, texto sacado, texto puesto
-    uf: Vec<i32>
-    uc: Vec<i32>
+    u_row: Vec<i32>
+    u_col: Vec<i32>
     udel: Vec<str>
     uins: Vec<str>
-    rf: Vec<i32>
-    rc: Vec<i32>
+    r_row: Vec<i32>
+    r_col: Vec<i32>
     rdel: Vec<str>
     rins: Vec<str>
-    # cerrar solo paréntesis, corchetes, llaves y comillas al escribirlos (buffer.cerrar_pares)
-    pares: bool
+    # cerrar solo paréntesis, corchetes, llaves y comillas al escribirlos (buffer.auto_pairs)
+    auto_pairs: bool
 }
 
 # ---- texto: partir y juntar -------------------------------------------------------------
@@ -125,15 +125,15 @@ fn _fin_c(c: i32, t: str) -> i32 {
 
 # ---- las líneas ------------------------------------------------------------------------------
 
-fn n_lineas(b: Buffer) -> i32 {
-    return b.lineas.len()
+fn line_count(b: Buffer) -> i32 {
+    return b.lines.len()
 }
 
-# buffer.linea(b, i) -> str: la línea i ("" si no existe).
-fn linea(b: Buffer, i: i32) -> str {
+# buffer.line(b, i) -> str: la línea i ("" si no existe).
+fn line(b: Buffer, i: i32) -> str {
     let mut r = ""
-    if i >= 0 and i < b.lineas.len() {
-        let mut o = b.lineas.get(i)
+    if i >= 0 and i < b.lines.len() {
+        let mut o = b.lines.get(i)
         while let Some(s) = o {
             r = s + ""
             o = None
@@ -143,67 +143,67 @@ fn linea(b: Buffer, i: i32) -> str {
 }
 
 fn _largo(b: Buffer, i: i32) -> i32 {
-    return len(linea(b, i))
+    return len(line(b, i))
 }
 
-# buffer.contenido(b) -> str: todo el texto, con \n entre líneas.
-fn contenido(b: Buffer) -> str {
-    let n = b.lineas.len()
+# buffer.content(b) -> str: todo el texto, con \n entre líneas.
+fn content(b: Buffer) -> str {
+    let n = b.lines.len()
     let mut r = ""
     for i in 0..n {
         if i > 0 {
             r = r + "\n"
         }
-        r = r + linea(b, i)
+        r = r + line(b, i)
     }
     return r
 }
 
-# buffer.nuevo(texto) -> Buffer
-fn nuevo(t: str) -> Buffer {
+# buffer.new(texto) -> Buffer
+fn new(t: str) -> Buffer {
     let b = Buffer {
-        lineas: _partir(t),
-        fila: 0,
+        lines: _partir(t),
+        row: 0,
         col: 0,
-        af: 0,
-        ac: 0,
+        anchor_row: 0,
+        anchor_col: 0,
         ideal: 0,
-        sucio: false,
-        cambios: 0,
-        mover: true,
-        tipo: 0,
-        uf: vec_new(),
-        uc: vec_new(),
+        dirty: false,
+        changes: 0,
+        moved: true,
+        last_op: 0,
+        u_row: vec_new(),
+        u_col: vec_new(),
         udel: vec_new(),
         uins: vec_new(),
-        rf: vec_new(),
-        rc: vec_new(),
+        r_row: vec_new(),
+        r_col: vec_new(),
         rdel: vec_new(),
         rins: vec_new(),
-        pares: false,
+        auto_pairs: false,
     }
     return b
 }
 
-# buffer.poner(b, texto): cambia todo el texto (sin poder deshacer), cursor al principio.
-fn poner(b: Buffer, t: str) {
-    b.lineas = _partir(t)
-    b.fila = 0
+# buffer.set_text(b, texto): cambia todo el texto (sin poder deshacer), cursor al principio.
+fn set_text(b: Buffer, t: str) {
+    b.lines = _partir(t)
+    b.row = 0
     b.col = 0
-    b.af = 0
-    b.ac = 0
+    b.anchor_row = 0
+    b.anchor_col = 0
     b.ideal = 0
-    b.sucio = false
-    b.cambios = b.cambios + 1
-    b.mover = true
-    b.tipo = 0
+    b.dirty = false
+    b.changes = b.changes + 1
+    b.moved = true
+    b.last_op = 0
     _vaciar_pila(b, 0)
     _vaciar_pila(b, 1)
 }
 
-# buffer.marcar_guardado(b): el texto de ahora es el del archivo.
-fn marcar_guardado(b: Buffer) {
-    b.sucio = false
+# buffer.mark_saved(b): el texto de ahora es el del archivo.
+fn mark_saved(b: Buffer) {
+    b.dirty = false
 }
 
 # ---- pilas de deshacer y rehacer ---------------------------------------------------------------
@@ -211,16 +211,16 @@ fn marcar_guardado(b: Buffer) {
 
 fn _pn(b: Buffer, w: i32) -> i32 {
     if w == 0 {
-        return b.uf.len()
+        return b.u_row.len()
     }
-    return b.rf.len()
+    return b.r_row.len()
 }
 
 fn _pf(b: Buffer, w: i32, i: i32) -> i32 {
     let mut r = 0
-    let mut o = b.rf.get(i)
+    let mut o = b.r_row.get(i)
     if w == 0 {
-        o = b.uf.get(i)
+        o = b.u_row.get(i)
     }
     while let Some(x) = o {
         r = x
@@ -231,9 +231,9 @@ fn _pf(b: Buffer, w: i32, i: i32) -> i32 {
 
 fn _pc(b: Buffer, w: i32, i: i32) -> i32 {
     let mut r = 0
-    let mut o = b.rc.get(i)
+    let mut o = b.r_col.get(i)
     if w == 0 {
-        o = b.uc.get(i)
+        o = b.u_col.get(i)
     }
     while let Some(x) = o {
         r = x
@@ -270,13 +270,13 @@ fn _pins(b: Buffer, w: i32, i: i32) -> str {
 
 fn _pempujar(b: Buffer, w: i32, f: i32, c: i32, d: str, i: str) {
     if w == 0 {
-        b.uf.push(f)
-        b.uc.push(c)
+        b.u_row.push(f)
+        b.u_col.push(c)
         b.udel.push(d)
         b.uins.push(i)
     } else {
-        b.rf.push(f)
-        b.rc.push(c)
+        b.r_row.push(f)
+        b.r_col.push(c)
         b.rdel.push(d)
         b.rins.push(i)
     }
@@ -284,13 +284,13 @@ fn _pempujar(b: Buffer, w: i32, f: i32, c: i32, d: str, i: str) {
 
 fn _pquitar(b: Buffer, w: i32) {
     if w == 0 {
-        let a = b.uf.pop()
-        let c = b.uc.pop()
+        let a = b.u_row.pop()
+        let c = b.u_col.pop()
         let d = b.udel.pop()
         let e = b.uins.pop()
     } else {
-        let a = b.rf.pop()
-        let c = b.rc.pop()
+        let a = b.r_row.pop()
+        let c = b.r_col.pop()
         let d = b.rdel.pop()
         let e = b.rins.pop()
     }
@@ -304,78 +304,78 @@ fn _vaciar_pila(b: Buffer, w: i32) {
 
 # ---- selección ---------------------------------------------------------------------------------
 
-# buffer.hay_sel(b) -> bool: hay texto seleccionado.
-fn hay_sel(b: Buffer) -> bool {
-    return b.af != b.fila or b.ac != b.col
+# buffer.has_sel(b) -> bool: hay texto seleccionado.
+fn has_sel(b: Buffer) -> bool {
+    return b.anchor_row != b.row or b.anchor_col != b.col
 }
 
 fn _ancla_antes(b: Buffer) -> bool {
-    return b.af < b.fila or (b.af == b.fila and b.ac <= b.col)
+    return b.anchor_row < b.row or (b.anchor_row == b.row and b.anchor_col <= b.col)
 }
 
 # El principio (f1, c1) y el fin (f2, c2) de la selección; sin selección, los dos son el cursor.
-fn sel_f1(b: Buffer) -> i32 {
+fn sel_row1(b: Buffer) -> i32 {
     if _ancla_antes(b) {
-        return b.af
+        return b.anchor_row
     }
-    return b.fila
+    return b.row
 }
 
-fn sel_c1(b: Buffer) -> i32 {
+fn sel_col1(b: Buffer) -> i32 {
     if _ancla_antes(b) {
-        return b.ac
+        return b.anchor_col
     }
     return b.col
 }
 
-fn sel_f2(b: Buffer) -> i32 {
+fn sel_row2(b: Buffer) -> i32 {
     if _ancla_antes(b) {
-        return b.fila
+        return b.row
     }
-    return b.af
+    return b.anchor_row
 }
 
-fn sel_c2(b: Buffer) -> i32 {
+fn sel_col2(b: Buffer) -> i32 {
     if _ancla_antes(b) {
         return b.col
     }
-    return b.ac
+    return b.anchor_col
 }
 
 # El texto entre dos posiciones (con \n entre líneas).
 fn _extraer(b: Buffer, f1: i32, c1: i32, f2: i32, c2: i32) -> str {
     if f1 == f2 {
-        return texto.subtexto(linea(b, f1), c1, c2)
+        return text.substr(line(b, f1), c1, c2)
     }
-    let primera = linea(b, f1)
-    let mut r = texto.subtexto(primera, c1, len(primera))
+    let primera = line(b, f1)
+    let mut r = text.substr(primera, c1, len(primera))
     let mut k = f1 + 1
     while k < f2 {
-        r = r + "\n" + linea(b, k)
+        r = r + "\n" + line(b, k)
         k = k + 1
     }
-    return r + "\n" + texto.subtexto(linea(b, f2), 0, c2)
+    return r + "\n" + text.substr(line(b, f2), 0, c2)
 }
 
-# buffer.sel_texto(b) -> str: lo seleccionado ("" si no hay).
-fn sel_texto(b: Buffer) -> str {
-    return _extraer(b, sel_f1(b), sel_c1(b), sel_f2(b), sel_c2(b))
+# buffer.sel_text(b) -> str: lo seleccionado ("" si no hay).
+fn sel_text(b: Buffer) -> str {
+    return _extraer(b, sel_row1(b), sel_col1(b), sel_row2(b), sel_col2(b))
 }
 
 # ---- editar --------------------------------------------------------------------------------------
 
 # Cambia lo que hay entre (f1, c1) y (f2, c2) por `nuevo`, sin anotar nada ni mover el cursor.
 fn _sustituir(b: Buffer, f1: i32, c1: i32, f2: i32, c2: i32, nuevo: str) {
-    let primera = linea(b, f1)
-    let ultima = linea(b, f2)
-    let junto = texto.subtexto(primera, 0, c1) + nuevo + texto.subtexto(ultima, c2, len(ultima))
+    let primera = line(b, f1)
+    let ultima = line(b, f2)
+    let junto = text.substr(primera, 0, c1) + nuevo + text.substr(ultima, c2, len(ultima))
     if f1 == f2 and not _tiene_salto(nuevo) {
-        b.lineas.set(f1, junto)
+        b.lines.set(f1, junto)
     } else {
         let piezas = _partir(junto)
         let r: Vec<str> = vec_new()
         for i in 0..f1 {
-            r.push(linea(b, i))
+            r.push(line(b, i))
         }
         let k = piezas.len()
         for i in 0..k {
@@ -385,23 +385,23 @@ fn _sustituir(b: Buffer, f1: i32, c1: i32, f2: i32, c2: i32, nuevo: str) {
                 o = None
             }
         }
-        let n = b.lineas.len()
+        let n = b.lines.len()
         for i in (f2 + 1)..n {
-            r.push(linea(b, i))
+            r.push(line(b, i))
         }
-        b.lineas = r
+        b.lines = r
     }
 }
 
 fn _pponer(b: Buffer, w: i32, i: i32, f: i32, c: i32, d: str, ins: str) {
     if w == 0 {
-        b.uf.set(i, f)
-        b.uc.set(i, c)
+        b.u_row.set(i, f)
+        b.u_col.set(i, c)
         b.udel.set(i, d)
         b.uins.set(i, ins)
     } else {
-        b.rf.set(i, f)
-        b.rc.set(i, c)
+        b.r_row.set(i, f)
+        b.r_col.set(i, c)
         b.rdel.set(i, d)
         b.rins.set(i, ins)
     }
@@ -415,7 +415,7 @@ fn _editar(b: Buffer, f1: i32, c1: i32, f2: i32, c2: i32, nuevo: str, tipo: i32)
     if len(del) > 0 or len(nuevo) > 0 {
         let n = _pn(b, 0)
         let mut juntado = false
-        if n > 0 and b.tipo == tipo and tipo != 0 {
+        if n > 0 and b.last_op == tipo and tipo != 0 {
             let lf = _pf(b, 0, n - 1)
             let lc = _pc(b, 0, n - 1)
             let ld = _pdel(b, 0, n - 1)
@@ -446,33 +446,33 @@ fn _editar(b: Buffer, f1: i32, c1: i32, f2: i32, c2: i32, nuevo: str, tipo: i32)
         _sustituir(b, f1, c1, f2, c2, nuevo)
         let nf = _fin_f(f1, nuevo)
         let nc = _fin_c(c1, nuevo)
-        b.fila = nf
+        b.row = nf
         b.col = nc
-        b.af = nf
-        b.ac = nc
+        b.anchor_row = nf
+        b.anchor_col = nc
         b.ideal = nc
-        b.mover = true
-        b.tipo = tipo
-        b.sucio = true
-        b.cambios = b.cambios + 1
+        b.moved = true
+        b.last_op = tipo
+        b.dirty = true
+        b.changes = b.changes + 1
     }
 }
 
 # ---- mover el cursor -----------------------------------------------------------------------------
 
-# buffer.mover_a(b, fila, col, extender): lleva el cursor a esa posición (ajustada al texto).
-fn mover_a(b: Buffer, f: i32, c: i32, extender: bool) {
-    let nf = max(0, min(f, b.lineas.len() - 1))
+# buffer.move_to(b, fila, col, extender): lleva el cursor a esa posición (ajustada al texto).
+fn move_to(b: Buffer, f: i32, c: i32, extender: bool) {
+    let nf = max(0, min(f, b.lines.len() - 1))
     let nc = max(0, min(c, _largo(b, nf)))
-    b.fila = nf
+    b.row = nf
     b.col = nc
     if not extender {
-        b.af = nf
-        b.ac = nc
+        b.anchor_row = nf
+        b.anchor_col = nc
     }
     b.ideal = nc
-    b.mover = true
-    b.tipo = 0
+    b.moved = true
+    b.last_op = 0
 }
 
 fn _car(l: str, i: i32) -> i32 {
@@ -493,14 +493,14 @@ fn _clase_car(c: i32) -> i32 {
     return 2
 }
 
-fn izquierda(b: Buffer, extender: bool, palabra: bool) {
-    if hay_sel(b) and not extender {
-        mover_a(b, sel_f1(b), sel_c1(b), false)
+fn left(b: Buffer, extender: bool, palabra: bool) {
+    if has_sel(b) and not extender {
+        move_to(b, sel_row1(b), sel_col1(b), false)
     } else {
-        let l = linea(b, b.fila)
+        let l = line(b, b.row)
         if b.col == 0 {
-            if b.fila > 0 {
-                mover_a(b, b.fila - 1, _largo(b, b.fila - 1), extender)
+            if b.row > 0 {
+                move_to(b, b.row - 1, _largo(b, b.row - 1), extender)
             }
         } else {
             let mut c = b.col - 1
@@ -513,20 +513,20 @@ fn izquierda(b: Buffer, extender: bool, palabra: bool) {
                     c = c - 1
                 }
             }
-            mover_a(b, b.fila, c, extender)
+            move_to(b, b.row, c, extender)
         }
     }
 }
 
-fn derecha(b: Buffer, extender: bool, palabra: bool) {
-    if hay_sel(b) and not extender {
-        mover_a(b, sel_f2(b), sel_c2(b), false)
+fn right(b: Buffer, extender: bool, palabra: bool) {
+    if has_sel(b) and not extender {
+        move_to(b, sel_row2(b), sel_col2(b), false)
     } else {
-        let l = linea(b, b.fila)
+        let l = line(b, b.row)
         let n = len(l)
         if b.col >= n {
-            if b.fila < b.lineas.len() - 1 {
-                mover_a(b, b.fila + 1, 0, extender)
+            if b.row < b.lines.len() - 1 {
+                move_to(b, b.row + 1, 0, extender)
             }
         } else {
             let mut c = b.col + 1
@@ -542,45 +542,45 @@ fn derecha(b: Buffer, extender: bool, palabra: bool) {
                     }
                 }
             }
-            mover_a(b, b.fila, c, extender)
+            move_to(b, b.row, c, extender)
         }
     }
 }
 
-fn arriba(b: Buffer, extender: bool) {
+fn up(b: Buffer, extender: bool) {
     let ideal = b.ideal
-    if b.fila > 0 {
-        mover_a(b, b.fila - 1, ideal, extender)
+    if b.row > 0 {
+        move_to(b, b.row - 1, ideal, extender)
         b.ideal = ideal
     } else {
-        mover_a(b, 0, 0, extender)
+        move_to(b, 0, 0, extender)
     }
 }
 
-fn abajo(b: Buffer, extender: bool) {
+fn down(b: Buffer, extender: bool) {
     let ideal = b.ideal
-    if b.fila < b.lineas.len() - 1 {
-        mover_a(b, b.fila + 1, ideal, extender)
+    if b.row < b.lines.len() - 1 {
+        move_to(b, b.row + 1, ideal, extender)
         b.ideal = ideal
     } else {
-        mover_a(b, b.fila, _largo(b, b.fila), extender)
+        move_to(b, b.row, _largo(b, b.row), extender)
     }
 }
 
-# buffer.pagina(b, delta, extender): sube o baja `delta` líneas (RePág / AvPág).
-fn pagina(b: Buffer, delta: i32, extender: bool) {
+# buffer.page(b, delta, extender): sube o baja `delta` líneas (RePág / AvPág).
+fn page(b: Buffer, delta: i32, extender: bool) {
     let ideal = b.ideal
-    mover_a(b, b.fila + delta, ideal, extender)
+    move_to(b, b.row + delta, ideal, extender)
     b.ideal = ideal
 }
 
 # Inicio: al primer carácter que no es espacio; otra vez, al principio de la línea. Con `doc`,
 # al principio del texto.
-fn inicio(b: Buffer, extender: bool, doc: bool) {
+fn home(b: Buffer, extender: bool, doc: bool) {
     if doc {
-        mover_a(b, 0, 0, extender)
+        move_to(b, 0, 0, extender)
     } else {
-        let l = linea(b, b.fila)
+        let l = line(b, b.row)
         let mut k = 0
         while k < len(l) and ord(l[k]) == 32 {
             k = k + 1
@@ -588,29 +588,29 @@ fn inicio(b: Buffer, extender: bool, doc: bool) {
         if b.col == k {
             k = 0
         }
-        mover_a(b, b.fila, k, extender)
+        move_to(b, b.row, k, extender)
     }
 }
 
 # Fin: al final de la línea; con `doc`, al final del texto.
-fn fin(b: Buffer, extender: bool, doc: bool) {
+fn end(b: Buffer, extender: bool, doc: bool) {
     if doc {
-        let u = b.lineas.len() - 1
-        mover_a(b, u, _largo(b, u), extender)
+        let u = b.lines.len() - 1
+        move_to(b, u, _largo(b, u), extender)
     } else {
-        mover_a(b, b.fila, _largo(b, b.fila), extender)
+        move_to(b, b.row, _largo(b, b.row), extender)
     }
 }
 
-fn seleccionar_todo(b: Buffer) {
-    let u = b.lineas.len() - 1
-    mover_a(b, 0, 0, false)
-    mover_a(b, u, _largo(b, u), true)
+fn select_all(b: Buffer) {
+    let u = b.lines.len() - 1
+    move_to(b, 0, 0, false)
+    move_to(b, u, _largo(b, u), true)
 }
 
-# buffer.seleccionar_palabra(b): selecciona la palabra (o el signo) donde está el cursor.
-fn seleccionar_palabra(b: Buffer) {
-    let l = linea(b, b.fila)
+# buffer.select_word(b): selecciona la palabra (o el signo) donde está el cursor.
+fn select_word(b: Buffer) {
+    let l = line(b, b.row)
     let n = len(l)
     let mut a = b.col
     let mut z = b.col
@@ -628,28 +628,28 @@ fn seleccionar_palabra(b: Buffer) {
             z = z + 1
         }
     }
-    mover_a(b, b.fila, a, false)
-    mover_a(b, b.fila, z, true)
+    move_to(b, b.row, a, false)
+    move_to(b, b.row, z, true)
 }
 
 # ---- escribir y borrar -------------------------------------------------------------------------------
 
-# buffer.insertar(b, s): escribe s en el cursor (reemplaza la selección).
-fn insertar(b: Buffer, s: str) {
-    _editar(b, sel_f1(b), sel_c1(b), sel_f2(b), sel_c2(b), s, 1)
+# buffer.insert(b, s): escribe s en el cursor (reemplaza la selección).
+fn insert(b: Buffer, s: str) {
+    _editar(b, sel_row1(b), sel_col1(b), sel_row2(b), sel_col2(b), s, 1)
 }
 
-# buffer.escribir(b, s): lo que escribe la persona con el teclado. Igual que insertar, salvo que una
+# buffer.type_text(b, s): lo que escribe la persona con el teclado. Igual que insertar, salvo que una
 # } escrita en una línea que solo tiene espacios antes se corre 4 lugares a la izquierda.
-fn escribir(b: Buffer, s: str) {
-    if b.pares and not hay_sel(b) and len(s) == 1 {
+fn type_text(b: Buffer, s: str) {
+    if b.auto_pairs and not has_sel(b) and len(s) == 1 {
         if _escribir_par(b, s) {
             return
         }
     }
-    let mut solo_espacios = b.col >= 4 and not hay_sel(b)
+    let mut solo_espacios = b.col >= 4 and not has_sel(b)
     if solo_espacios {
-        let l = linea(b, b.fila)
+        let l = line(b, b.row)
         for i in 0..b.col {
             if _car(l, i) != 32 {
                 solo_espacios = false
@@ -657,9 +657,9 @@ fn escribir(b: Buffer, s: str) {
         }
     }
     if s == "}" and solo_espacios {
-        _editar(b, b.fila, b.col - 4, b.fila, b.col, "}", 1)
+        _editar(b, b.row, b.col - 4, b.row, b.col, "}", 1)
     } else {
-        insertar(b, s)
+        insert(b, s)
     }
 }
 
@@ -679,25 +679,25 @@ fn _limpio(t: str) -> str {
     return r
 }
 
-# buffer.pegar(b, s): como insertar, para un texto que viene del portapapeles (varias líneas,
+# buffer.paste(b, s): como insertar, para un texto que viene del portapapeles (varias líneas,
 # tabuladores, \r\n); es un solo paso para deshacer.
-fn pegar(b: Buffer, s: str) {
-    _editar(b, sel_f1(b), sel_c1(b), sel_f2(b), sel_c2(b), _limpio(s), 0)
+fn paste(b: Buffer, s: str) {
+    _editar(b, sel_row1(b), sel_col1(b), sel_row2(b), sel_col2(b), _limpio(s), 0)
 }
 
-# buffer.borrar_sel(b): borra lo seleccionado.
-fn borrar_sel(b: Buffer) {
-    _editar(b, sel_f1(b), sel_c1(b), sel_f2(b), sel_c2(b), "", 0)
+# buffer.delete_sel(b): borra lo seleccionado.
+fn delete_sel(b: Buffer) {
+    _editar(b, sel_row1(b), sel_col1(b), sel_row2(b), sel_col2(b), "", 0)
 }
 
 # buffer.enter(b): salto de línea con la sangría de la línea; después de una { suma 4 espacios, y
 # entre { y } deja la } en su propia línea.
 fn enter(b: Buffer) {
-    let f1 = sel_f1(b)
-    let c1 = sel_c1(b)
-    let f2 = sel_f2(b)
-    let c2 = sel_c2(b)
-    let l = linea(b, f1)
+    let f1 = sel_row1(b)
+    let c1 = sel_col1(b)
+    let f2 = sel_row2(b)
+    let c2 = sel_col2(b)
+    let l = line(b, f1)
     let mut ind = 0
     while ind < c1 and _car(l, ind) == 32 {
         ind = ind + 1
@@ -707,10 +707,10 @@ fn enter(b: Buffer) {
         k = k - 1
     }
     let abre = _car(l, k) == 123
-    let cierra = _car(linea(b, f2), c2) == 125
+    let cierra = _car(line(b, f2), c2) == 125
     if abre and cierra {
         _editar(b, f1, c1, f2, c2, "\n" + _espacios(ind + 4) + "\n" + _espacios(ind), 0)
-        mover_a(b, f1 + 1, ind + 4, false)
+        move_to(b, f1 + 1, ind + 4, false)
     } else {
         let mut extra = 0
         if abre {
@@ -722,21 +722,21 @@ fn enter(b: Buffer) {
 
 # Sangra (o quita la sangría de) las líneas de la selección, y las deja seleccionadas.
 fn _sangrar_lineas(b: Buffer, atras: bool) {
-    let f1 = sel_f1(b)
-    let mut f2 = sel_f2(b)
-    if sel_c2(b) == 0 and f2 > f1 {
+    let f1 = sel_row1(b)
+    let mut f2 = sel_row2(b)
+    if sel_col2(b) == 0 and f2 > f1 {
         f2 = f2 - 1
     }
     let mut nuevo = ""
     for k in f1..(f2 + 1) {
-        let l = linea(b, k)
+        let l = line(b, k)
         let mut s = l + ""
         if atras {
             let mut q = 0
             while q < 4 and _car(l, q) == 32 {
                 q = q + 1
             }
-            s = texto.subtexto(l, q, len(l))
+            s = text.substr(l, q, len(l))
         } else {
             if len(l) > 0 {
                 s = "    " + l
@@ -748,82 +748,82 @@ fn _sangrar_lineas(b: Buffer, atras: bool) {
         nuevo = nuevo + s
     }
     _editar(b, f1, 0, f2, _largo(b, f2), nuevo, 0)
-    b.af = f1
-    b.ac = 0
-    b.fila = f2
+    b.anchor_row = f1
+    b.anchor_col = 0
+    b.row = f2
     b.col = _largo(b, f2)
 }
 
 # buffer.tab(b, atras): Tab pone espacios hasta la próxima columna múltiplo de 4; con varias líneas
 # seleccionadas las sangra; con atras (Mayús + Tab) quita la sangría.
 fn tab(b: Buffer, atras: bool) {
-    if hay_sel(b) and b.af != b.fila {
+    if has_sel(b) and b.anchor_row != b.row {
         _sangrar_lineas(b, atras)
     } else {
         if atras {
-            let l = linea(b, b.fila)
+            let l = line(b, b.row)
             let mut q = 0
             while q < 4 and _car(l, q) == 32 {
                 q = q + 1
             }
             let c = b.col
-            _editar(b, b.fila, 0, b.fila, q, "", 0)
-            mover_a(b, b.fila, max(0, c - q), false)
+            _editar(b, b.row, 0, b.row, q, "", 0)
+            move_to(b, b.row, max(0, c - q), false)
         } else {
-            let c = sel_c1(b)
-            insertar(b, _espacios(4 - c % 4))
+            let c = sel_col1(b)
+            insert(b, _espacios(4 - c % 4))
         }
     }
 }
 
-# buffer.borrar_atras(b, palabra): Retroceso (con Ctrl, borra la palabra de atrás).
-fn borrar_atras(b: Buffer, palabra: bool) {
-    if b.pares and not hay_sel(b) and not palabra and b.col > 0 {
-        let l = linea(b, b.fila)
+# buffer.backspace(b, palabra): Retroceso (con Ctrl, borra la palabra de atrás).
+fn backspace(b: Buffer, palabra: bool) {
+    if b.auto_pairs and not has_sel(b) and not palabra and b.col > 0 {
+        let l = line(b, b.row)
         if _cierre_de(_car(l, b.col - 1)) == _car(l, b.col) and _cierre_de(_car(l, b.col - 1)) > 0 {
             # entre un par recién abierto, ( | ), Retroceso borra los dos
-            _editar(b, b.fila, b.col - 1, b.fila, b.col + 1, "", 2)
+            _editar(b, b.row, b.col - 1, b.row, b.col + 1, "", 2)
             return
         }
     }
-    if hay_sel(b) {
-        borrar_sel(b)
+    if has_sel(b) {
+        delete_sel(b)
     } else {
         if b.col > 0 {
             if palabra {
-                let f = b.fila
+                let f = b.row
                 let c = b.col
-                izquierda(b, true, true)
+                left(b, true, true)
                 _editar(b, f, b.col, f, c, "", 0)
             } else {
-                _editar(b, b.fila, b.col - 1, b.fila, b.col, "", 2)
+                _editar(b, b.row, b.col - 1, b.row, b.col, "", 2)
             }
         } else {
-            if b.fila > 0 {
-                _editar(b, b.fila - 1, _largo(b, b.fila - 1), b.fila, 0, "", 0)
+            if b.row > 0 {
+                _editar(b, b.row - 1, _largo(b, b.row - 1), b.row, 0, "", 0)
             }
         }
     }
 }
 
-# buffer.borrar_adelante(b, palabra): Supr (con Ctrl, borra la palabra que sigue).
-fn borrar_adelante(b: Buffer, palabra: bool) {
-    if hay_sel(b) {
-        borrar_sel(b)
+# buffer.delete_forward(b, palabra): Supr (con Ctrl, borra la palabra que sigue).
+fn delete_forward(b: Buffer, palabra: bool) {
+    if has_sel(b) {
+        delete_sel(b)
     } else {
-        let n = _largo(b, b.fila)
+        let n = _largo(b, b.row)
         if b.col < n {
             if palabra {
-                let f = b.fila
+                let f = b.row
                 let c = b.col
-                derecha(b, true, true)
+                right(b, true, true)
                 _editar(b, f, c, f, b.col, "", 0)
             } else {
-                _editar(b, b.fila, b.col, b.fila, b.col + 1, "", 3)
+                _editar(b, b.row, b.col, b.row, b.col + 1, "", 3)
             }
         } else {
-            if b.fila < b.lineas.len() - 1 {
-                _editar(b, b.fila, n, b.fila + 1, 0, "", 0)
+            if b.row < b.lines.len() - 1 {
+                _editar(b, b.row, n, b.row + 1, 0, "", 0)
             }
         }
     }
@@ -831,8 +831,8 @@ fn borrar_adelante(b: Buffer, palabra: bool) {
 
 # ---- deshacer y rehacer ------------------------------------------------------------------------------
 
-# buffer.deshacer(b) -> bool: deshace el último paso (false si no hay nada que deshacer).
-fn deshacer(b: Buffer) -> bool {
+# buffer.undo(b) -> bool: deshace el último paso (false si no hay nada que deshacer).
+fn undo(b: Buffer) -> bool {
     let n = _pn(b, 0)
     if n == 0 {
         return false
@@ -844,20 +844,20 @@ fn deshacer(b: Buffer) -> bool {
     _sustituir(b, f, c, _fin_f(f, i), _fin_c(c, i), d)
     _pquitar(b, 0)
     _pempujar(b, 1, f, c, d, i)
-    b.fila = _fin_f(f, d)
+    b.row = _fin_f(f, d)
     b.col = _fin_c(c, d)
-    b.af = b.fila
-    b.ac = b.col
+    b.anchor_row = b.row
+    b.anchor_col = b.col
     b.ideal = b.col
-    b.mover = true
-    b.tipo = 0
-    b.sucio = true
-    b.cambios = b.cambios + 1
+    b.moved = true
+    b.last_op = 0
+    b.dirty = true
+    b.changes = b.changes + 1
     return true
 }
 
-# buffer.rehacer(b) -> bool: vuelve a hacer lo último que se deshizo.
-fn rehacer(b: Buffer) -> bool {
+# buffer.redo(b) -> bool: vuelve a hacer lo último que se deshizo.
+fn redo(b: Buffer) -> bool {
     let n = _pn(b, 1)
     if n == 0 {
         return false
@@ -869,15 +869,15 @@ fn rehacer(b: Buffer) -> bool {
     _sustituir(b, f, c, _fin_f(f, d), _fin_c(c, d), i)
     _pquitar(b, 1)
     _pempujar(b, 0, f, c, d, i)
-    b.fila = _fin_f(f, i)
+    b.row = _fin_f(f, i)
     b.col = _fin_c(c, i)
-    b.af = b.fila
-    b.ac = b.col
+    b.anchor_row = b.row
+    b.anchor_col = b.col
     b.ideal = b.col
-    b.mover = true
-    b.tipo = 0
-    b.sucio = true
-    b.cambios = b.cambios + 1
+    b.moved = true
+    b.last_op = 0
+    b.dirty = true
+    b.changes = b.changes + 1
     return true
 }
 
@@ -887,61 +887,61 @@ fn _bajar(s: str, sensible: bool) -> str {
     if sensible {
         return s
     }
-    return texto.minusculas(s)
+    return text.lower(s)
 }
 
-# buffer.buscar(b, aguja, adelante, sensible) -> bool: selecciona la próxima aparición de `aguja`
+# buffer.find(b, aguja, adelante, sensible) -> bool: selecciona la próxima aparición de `aguja`
 # (después de la selección, o antes si adelante es false), dando la vuelta al texto. false si no
 # hay ninguna. `sensible`: distingue mayúsculas de minúsculas.
-fn buscar(b: Buffer, aguja: str, adelante: bool, sensible: bool) -> bool {
+fn find(b: Buffer, aguja: str, adelante: bool, sensible: bool) -> bool {
     let m = len(aguja)
     if m == 0 {
         return false
     }
     let a = _bajar(aguja, sensible)
-    let n = b.lineas.len()
+    let n = b.lines.len()
     if adelante {
-        let f0 = sel_f2(b)
-        let c0 = sel_c2(b)
+        let f0 = sel_row2(b)
+        let c0 = sel_col2(b)
         for paso in 0..(n + 1) {
             let f = (f0 + paso) % n
-            let l = _bajar(linea(b, f), sensible)
+            let l = _bajar(line(b, f), sensible)
             let mut desde = 0
             if paso == 0 {
                 desde = c0
             }
-            let k = texto.buscar_desde(l, a, desde)
+            let k = text.find_from(l, a, desde)
             let valido = k >= 0 and (paso < n or k < c0)
             if valido {
-                b.af = f
-                b.ac = k
-                b.fila = f
+                b.anchor_row = f
+                b.anchor_col = k
+                b.row = f
                 b.col = k + m
                 b.ideal = b.col
-                b.mover = true
-                b.tipo = 0
+                b.moved = true
+                b.last_op = 0
                 return true
             }
         }
     } else {
-        let f0 = sel_f1(b)
-        let c0 = sel_c1(b)
+        let f0 = sel_row1(b)
+        let c0 = sel_col1(b)
         for paso in 0..(n + 1) {
             let f = (f0 - paso + n * 2) % n
-            let mut l = _bajar(linea(b, f), sensible)
+            let mut l = _bajar(line(b, f), sensible)
             if paso == 0 {
-                l = texto.subtexto(l, 0, c0)
+                l = text.substr(l, 0, c0)
             }
-            let k = texto.buscar_ultimo(l, a)
+            let k = text.rfind(l, a)
             let valido = k >= 0 and (paso < n or k + m > c0)
             if valido {
-                b.af = f
-                b.ac = k
-                b.fila = f
+                b.anchor_row = f
+                b.anchor_col = k
+                b.row = f
                 b.col = k + m
                 b.ideal = b.col
-                b.mover = true
-                b.tipo = 0
+                b.moved = true
+                b.last_op = 0
                 return true
             }
         }
@@ -949,26 +949,26 @@ fn buscar(b: Buffer, aguja: str, adelante: bool, sensible: bool) -> bool {
     return false
 }
 
-# buffer.reemplazar_todo(b, aguja, nuevo) -> i32: cambia todas las apariciones (distinguiendo
+# buffer.replace_all(b, aguja, nuevo) -> i32: cambia todas las apariciones (distinguiendo
 # mayúsculas) y dice cuántas eran. Es un solo paso para deshacer.
-fn reemplazar_todo(b: Buffer, aguja: str, nuevo: str) -> i32 {
+fn replace_all(b: Buffer, aguja: str, nuevo: str) -> i32 {
     let m = len(aguja)
-    let n = b.lineas.len()
+    let n = b.lines.len()
     let mut cuantas = 0
     if m > 0 {
         let mut todo = ""
         for f in 0..n {
-            let l = linea(b, f)
+            let l = line(b, f)
             let mut desde = 0
-            let mut k = texto.buscar_desde(l, aguja, 0)
+            let mut k = text.find_from(l, aguja, 0)
             let mut s = ""
             while k >= 0 {
-                s = s + texto.subtexto(l, desde, k) + nuevo
+                s = s + text.substr(l, desde, k) + nuevo
                 desde = k + m
                 cuantas = cuantas + 1
-                k = texto.buscar_desde(l, aguja, desde)
+                k = text.find_from(l, aguja, desde)
             }
-            s = s + texto.subtexto(l, desde, len(l))
+            s = s + text.substr(l, desde, len(l))
             if f > 0 {
                 todo = todo + "\n"
             }
@@ -976,53 +976,53 @@ fn reemplazar_todo(b: Buffer, aguja: str, nuevo: str) -> i32 {
         }
         if cuantas > 0 {
             _editar(b, 0, 0, n - 1, _largo(b, n - 1), todo, 0)
-            mover_a(b, 0, 0, false)
+            move_to(b, 0, 0, false)
         }
     }
     return cuantas
 }
 
-# buffer.ajustar(b, cols): parte las líneas de más de `cols` caracteres en varias, y cada continuación
+# buffer.wrap(b, cols): parte las líneas de más de `cols` caracteres en varias, y cada continuación
 # empieza con "… " (para mostrar una salida larga sin que se corte). Borra el historial de deshacer y
 # deja el cursor al principio: es para textos que solo se miran.
-fn ajustar(b: Buffer, cols: i32) {
+fn wrap(b: Buffer, cols: i32) {
     let c = max(cols, 8)
     let r: Vec<str> = vec_new()
-    for i in 0..b.lineas.len() {
-        let l = linea(b, i)
+    for i in 0..b.lines.len() {
+        let l = line(b, i)
         let n = len(l)
         if n <= c {
             r.push(l)
         } else {
-            r.push(texto.subtexto(l, 0, c))
+            r.push(text.substr(l, 0, c))
             let mut k = c
             while k < n {
-                r.push("… " + texto.subtexto(l, k, k + c - 2))
+                r.push("… " + text.substr(l, k, k + c - 2))
                 k = k + c - 2
             }
         }
     }
-    b.lineas = r
-    b.fila = 0
+    b.lines = r
+    b.row = 0
     b.col = 0
-    b.af = 0
-    b.ac = 0
+    b.anchor_row = 0
+    b.anchor_col = 0
     b.ideal = 0
-    b.mover = true
-    b.tipo = 0
+    b.moved = true
+    b.last_op = 0
     _vaciar_pila(b, 0)
     _vaciar_pila(b, 1)
 }
 
-# buffer.ir_a_linea(b, n): el cursor al principio de la línea n (se cuenta desde 1).
-fn ir_a_linea(b: Buffer, n: i32) {
-    mover_a(b, n - 1, 0, false)
+# buffer.goto_line(b, n): el cursor al principio de la línea n (se cuenta desde 1).
+fn goto_line(b: Buffer, n: i32) {
+    move_to(b, n - 1, 0, false)
 }
 
 # ---- colores ------------------------------------------------------------------------------------------------
 
 fn _en_lista(lista: str, w: str) -> bool {
-    return texto.buscar(lista, " " + w + " ") >= 0
+    return text.find(lista, " " + w + " ") >= 0
 }
 
 fn _es_letra(c: i32) -> bool {
@@ -1038,10 +1038,10 @@ fn _es_hex(c: i32) -> bool {
     return _es_cifra(c) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
 }
 
-# buffer.clases(linea) -> Vec<i32>: la clase de cada carácter (0 común, 1 palabra clave, 2 tipo,
+# buffer.char_classes(linea) -> Vec<i32>: la clase de cada carácter (0 común, 1 palabra clave, 2 tipo,
 # 3 texto entre comillas, 4 número, 5 comentario, 6 nombre de función).
-fn clases(s: str) -> Vec<i32> {
-    let claves = " fn task spawn let mut return if else while for in struct true false and or not Ok Err Result Chan Some None print extern from type own accepts break enum match use export continue "
+fn char_classes(s: str) -> Vec<i32> {
+    let claves = " fn task spawn let mut return if else while for in struct true false and or not Ok Err Result Chan Some None print eprint extern from type own accepts break enum match use export continue "
     let tipos = " i32 i64 i16 u8 u32 u64 f32 f64 str bool Vec Option Map Result Chan String "
     let n = len(s)
     let r: Vec<i32> = vec_new()
@@ -1077,7 +1077,7 @@ fn clases(s: str) -> Vec<i32> {
                     while i < n and (_es_letra(ord(s[i])) or _es_cifra(ord(s[i]))) {
                         i = i + 1
                     }
-                    let w = texto.subtexto(s, a, i)
+                    let w = text.substr(s, a, i)
                     let mut cl = 0
                     if _en_lista(claves, w) {
                         cl = 1
@@ -1217,32 +1217,32 @@ fn _lineas_de_bytes(bytes: Bytes) -> Vec<str> {
     return r
 }
 
-# buffer.poner_bytes(b, bytes): lo mismo que poner(b, texto) con el contenido de un archivo
-# (los bytes que da json.bytes_de_archivo).
-fn poner_bytes(b: Buffer, bytes: Vec<i32>) {
+# buffer.set_bytes(b, bytes): lo mismo que set_text(b, texto) con el contenido de un archivo
+# (los bytes que da json.file_bytes).
+fn set_bytes(b: Buffer, bytes: Vec<i32>) {
     let w = Bytes { v: bytes }
-    b.lineas = _lineas_de_bytes(w)
-    b.fila = 0
+    b.lines = _lineas_de_bytes(w)
+    b.row = 0
     b.col = 0
-    b.af = 0
-    b.ac = 0
+    b.anchor_row = 0
+    b.anchor_col = 0
     b.ideal = 0
-    b.sucio = false
-    b.cambios = b.cambios + 1
-    b.mover = true
-    b.tipo = 0
+    b.dirty = false
+    b.changes = b.changes + 1
+    b.moved = true
+    b.last_op = 0
     _vaciar_pila(b, 0)
     _vaciar_pila(b, 1)
 }
 
 # ---- código: pares, comentar, duplicar, la llave pareja, el historial ----------------------------------
 
-# buffer.cerrar_pares(b, si): con true, escribir ( [ { o " pone también el que cierra y deja el cursor en
+# buffer.auto_pairs(b, si): con true, escribir ( [ { o " pone también el que cierra y deja el cursor en
 # el medio (si lo que sigue es un espacio, el final de la línea o algo que cierra; las comillas, además,
 # si lo de antes no es parte de una palabra ni otra comilla); escribir el que cierra justo delante de
 # uno igual solo lo saltea; y Retroceso entre un par vacío borra los dos. Apagado de entrada.
-fn cerrar_pares(b: Buffer, si: bool) {
-    b.pares = si
+fn auto_pairs(b: Buffer, si: bool) {
+    b.auto_pairs = si
 }
 
 # el código del que cierra para uno que abre (0 si no abre nada)
@@ -1269,25 +1269,25 @@ fn _deja_cerrar(c: i32) -> bool {
 
 # escribir con pares: true si ya se hizo
 fn _escribir_par(b: Buffer, s: str) -> bool {
-    let l = linea(b, b.fila)
+    let l = line(b, b.row)
     let c = ord(s)
     let sig = _car(l, b.col)
     let ant = _car(l, b.col - 1)
     if (c == 41 or c == 93 or c == 125 or c == 34) and sig == c {
-        mover_a(b, b.fila, b.col + 1, false)
+        move_to(b, b.row, b.col + 1, false)
         return true
     }
     if c == 40 or c == 91 or c == 123 {
         if _deja_cerrar(sig) {
-            insertar(b, s + chr(_cierre_de(c)))
-            mover_a(b, b.fila, b.col - 1, false)
+            insert(b, s + chr(_cierre_de(c)))
+            move_to(b, b.row, b.col - 1, false)
             return true
         }
     }
     if c == 34 {
         if _deja_cerrar(sig) and _clase_car(ant) != 1 and ant != 34 and ant != 92 {
-            insertar(b, "\"\"")
-            mover_a(b, b.fila, b.col - 1, false)
+            insert(b, "\"\"")
+            move_to(b, b.row, b.col - 1, false)
             return true
         }
     }
@@ -1297,8 +1297,8 @@ fn _escribir_par(b: Buffer, s: str) -> bool {
 # la última fila de la selección que cuenta para las operaciones por líneas (si la selección termina al
 # principio de una línea, esa no)
 fn _ultima_fila(b: Buffer) -> i32 {
-    let mut f2 = sel_f2(b)
-    if sel_c2(b) == 0 and f2 > sel_f1(b) {
+    let mut f2 = sel_row2(b)
+    if sel_col2(b) == 0 and f2 > sel_row1(b) {
         f2 = f2 - 1
     }
     return f2
@@ -1312,18 +1312,18 @@ fn _sangria(l: str) -> i32 {
     return i
 }
 
-# buffer.comentar(b): pone o saca "# " en las líneas de la selección (o en la del cursor). Si todas
+# buffer.toggle_comment(b): pone o saca "# " en las líneas de la selección (o en la del cursor). Si todas
 # las que no están en blanco ya empiezan con #, se los saca (con el espacio que siga); si no, pone "# "
 # en la sangría más chica. Las líneas en blanco no se tocan. Es un solo paso para deshacer.
-fn comentar(b: Buffer) {
-    let f1 = sel_f1(b)
+fn toggle_comment(b: Buffer) {
+    let f1 = sel_row1(b)
     let f2 = _ultima_fila(b)
-    let varias = hay_sel(b) and b.af != b.fila
+    let varias = has_sel(b) and b.anchor_row != b.row
     let mut todas = true
     let mut alguna = false
     let mut menor = 1000000
     for k in f1..(f2 + 1) {
-        let l = linea(b, k)
+        let l = line(b, k)
         let ind = _sangria(l)
         if ind < len(l) {
             alguna = true
@@ -1336,13 +1336,13 @@ fn comentar(b: Buffer) {
     if not alguna {
         return
     }
-    let fila = b.fila
+    let fila = b.row
     let col = b.col
     let viejo = _largo(b, fila)
     let mut lugar = 0
     let mut nuevo = ""
     for k in f1..(f2 + 1) {
-        let l = linea(b, k)
+        let l = line(b, k)
         let ind = _sangria(l)
         let mut t = l + ""
         if ind < len(l) {
@@ -1351,12 +1351,12 @@ fn comentar(b: Buffer) {
                 if _car(l, ind + 1) == 32 {
                     q = 2
                 }
-                t = texto.subtexto(l, 0, ind) + texto.subtexto(l, ind + q, len(l))
+                t = text.substr(l, 0, ind) + text.substr(l, ind + q, len(l))
                 if k == fila {
                     lugar = ind
                 }
             } else {
-                t = texto.subtexto(l, 0, menor) + "# " + texto.subtexto(l, menor, len(l))
+                t = text.substr(l, 0, menor) + "# " + text.substr(l, menor, len(l))
                 if k == fila {
                     lugar = menor
                 }
@@ -1369,9 +1369,9 @@ fn comentar(b: Buffer) {
     }
     _editar(b, f1, 0, f2, _largo(b, f2), nuevo, 0)
     if varias {
-        b.af = f1
-        b.ac = 0
-        b.fila = f2
+        b.anchor_row = f1
+        b.anchor_col = 0
+        b.row = f2
         b.col = _largo(b, f2)
         b.ideal = b.col
     } else {
@@ -1389,47 +1389,47 @@ fn comentar(b: Buffer) {
                 }
             }
         }
-        b.fila = fila
+        b.row = fila
         b.col = nc
-        b.af = fila
-        b.ac = nc
+        b.anchor_row = fila
+        b.anchor_col = nc
         b.ideal = nc
     }
 }
 
-# buffer.duplicar(b): copia las líneas de la selección (o la del cursor) justo debajo, y lleva el cursor
+# buffer.duplicate(b): copia las líneas de la selección (o la del cursor) justo debajo, y lleva el cursor
 # (y la selección) a la copia. Es un solo paso para deshacer.
-fn duplicar(b: Buffer) {
-    let f1 = sel_f1(b)
+fn duplicate(b: Buffer) {
+    let f1 = sel_row1(b)
     let f2 = _ultima_fila(b)
     let mut bloque = ""
     for k in f1..(f2 + 1) {
-        bloque = bloque + "\n" + linea(b, k)
+        bloque = bloque + "\n" + line(b, k)
     }
     let n = f2 - f1 + 1
-    let fila = b.fila
+    let fila = b.row
     let col = b.col
-    let af = b.af
-    let ac = b.ac
+    let af = b.anchor_row
+    let ac = b.anchor_col
     _editar(b, f2, _largo(b, f2), f2, _largo(b, f2), bloque, 0)
-    b.fila = fila + n
+    b.row = fila + n
     b.col = col
-    b.af = af + n
-    b.ac = ac
+    b.anchor_row = af + n
+    b.anchor_col = ac
     b.ideal = col
 }
 
-# El resultado de buffer.pareja: si hay una llave (o paréntesis o corchete) junto al cursor, dónde está
+# El resultado de buffer.matching_pair: si hay una llave (o paréntesis o corchete) junto al cursor, dónde está
 # (f0, c0) y dónde está la que le hace pareja (f1, c1); hay es false si no hay o no tiene pareja.
-struct Pareja {
-    hay: bool
-    f0: i32
-    c0: i32
-    f1: i32
-    c1: i32
+struct Pair {
+    found: bool
+    row0: i32
+    col0: i32
+    row1: i32
+    col1: i32
 }
 
-# una clase de buffer.clases que es código (no un texto entre comillas ni un comentario)
+# una clase de buffer.char_classes que es código (no un texto entre comillas ni un comentario)
 fn _clase_codigo(k: i32) -> bool {
     return k != 3 and k != 5
 }
@@ -1447,12 +1447,12 @@ fn _abre_de(c: i32) -> i32 {
     return 0
 }
 
-# buffer.pareja(b) -> Pareja: la pareja de la llave que está en el cursor o, si no hay, justo antes.
+# buffer.matching_pair(b) -> Pair: la pareja de la llave que está en el cursor o, si no hay, justo antes.
 # Las que están dentro de textos y comentarios no cuentan.
-fn pareja(b: Buffer) -> Pareja {
-    let nada = Pareja { hay: false, f0: 0, c0: 0, f1: 0, c1: 0 }
-    let l = linea(b, b.fila)
-    let cl = clases(l)
+fn matching_pair(b: Buffer) -> Pair {
+    let nada = Pair { found: false, row0: 0, col0: 0, row1: 0, col1: 0 }
+    let l = line(b, b.row)
+    let cl = char_classes(l)
     let mut c0 = 0 - 1
     let a = _car(l, b.col)
     if (_cierre_de(a) > 0 and a != 34 or _abre_de(a) > 0) and _clase_codigo(cl.get(b.col).unwrap_or(0)) {
@@ -1473,11 +1473,11 @@ fn pareja(b: Buffer) -> Pareja {
         busco = _abre_de(ch)
     }
     let mut prof = 0
-    let mut f = b.fila
+    let mut f = b.row
     let mut c = c0
-    let n = b.lineas.len()
+    let n = b.lines.len()
     let mut lin = l + ""
-    let mut cls = clases(lin)
+    let mut cls = char_classes(lin)
     while f >= 0 and f < n {
         let largo = len(lin)
         let mut seguir = true
@@ -1496,7 +1496,7 @@ fn pareja(b: Buffer) -> Pareja {
                 }
                 if x == busco {
                     if prof == 0 {
-                        return Pareja { hay: true, f0: b.fila, c0: c0, f1: f, c1: c }
+                        return Pair { found: true, row0: b.row, col0: c0, row1: f, col1: c }
                     }
                     prof = prof - 1
                 }
@@ -1508,8 +1508,8 @@ fn pareja(b: Buffer) -> Pareja {
             f = f - 1
         }
         if f >= 0 and f < n {
-            lin = linea(b, f)
-            cls = clases(lin)
+            lin = line(b, f)
+            cls = char_classes(lin)
             if adelante {
                 c = 0 - 1
             } else {
@@ -1522,29 +1522,29 @@ fn pareja(b: Buffer) -> Pareja {
 
 # Las pilas de deshacer y rehacer, para guardarlas aparte (un editor con varias pestañas: cada archivo
 # con su historial).
-struct Historial {
-    uf: Vec<i32>
-    uc: Vec<i32>
+struct History {
+    u_row: Vec<i32>
+    u_col: Vec<i32>
     udel: Vec<str>
     uins: Vec<str>
-    rf: Vec<i32>
-    rc: Vec<i32>
+    r_row: Vec<i32>
+    r_col: Vec<i32>
     rdel: Vec<str>
     rins: Vec<str>
 }
 
-fn historial_vacio() -> Historial {
-    return Historial { uf: vec_new(), uc: vec_new(), udel: vec_new(), uins: vec_new(), rf: vec_new(), rc: vec_new(), rdel: vec_new(), rins: vec_new() }
+fn empty_history() -> History {
+    return History { u_row: vec_new(), u_col: vec_new(), udel: vec_new(), uins: vec_new(), r_row: vec_new(), r_col: vec_new(), rdel: vec_new(), rins: vec_new() }
 }
 
-# buffer.historial(b) -> Historial: una copia de lo que hay para deshacer y rehacer.
+# buffer.history(b) -> History: una copia de lo que hay para deshacer y rehacer.
 # (Las listas se copian elemento por elemento acá mismo: pasar un campo a otra función lo
 # entregaría.)
-fn historial(b: Buffer) -> Historial {
-    let h = historial_vacio()
-    for i in 0..b.uf.len() {
-        h.uf.push(b.uf.get(i).unwrap_or(0))
-        h.uc.push(b.uc.get(i).unwrap_or(0))
+fn history(b: Buffer) -> History {
+    let h = empty_history()
+    for i in 0..b.u_row.len() {
+        h.u_row.push(b.u_row.get(i).unwrap_or(0))
+        h.u_col.push(b.u_col.get(i).unwrap_or(0))
         let mut o = b.udel.get(i)
         while let Some(x) = o {
             h.udel.push(x + "")
@@ -1556,9 +1556,9 @@ fn historial(b: Buffer) -> Historial {
             o2 = None
         }
     }
-    for i in 0..b.rf.len() {
-        h.rf.push(b.rf.get(i).unwrap_or(0))
-        h.rc.push(b.rc.get(i).unwrap_or(0))
+    for i in 0..b.r_row.len() {
+        h.r_row.push(b.r_row.get(i).unwrap_or(0))
+        h.r_col.push(b.r_col.get(i).unwrap_or(0))
         let mut o = b.rdel.get(i)
         while let Some(x) = o {
             h.rdel.push(x + "")
@@ -1573,14 +1573,14 @@ fn historial(b: Buffer) -> Historial {
     return h
 }
 
-# buffer.poner_historial(b, h): cambia lo que hay para deshacer y rehacer por una copia de h (que tiene
-# que ser del mismo texto que tiene b: se usa después de buffer.poner con ese texto).
-fn poner_historial(b: Buffer, h: Historial) {
+# buffer.set_history(b, h): cambia lo que hay para deshacer y rehacer por una copia de h (que tiene
+# que ser del mismo texto que tiene b: se usa después de buffer.set_text con ese texto).
+fn set_history(b: Buffer, h: History) {
     _vaciar_pila(b, 0)
     _vaciar_pila(b, 1)
-    for i in 0..h.uf.len() {
-        b.uf.push(h.uf.get(i).unwrap_or(0))
-        b.uc.push(h.uc.get(i).unwrap_or(0))
+    for i in 0..h.u_row.len() {
+        b.u_row.push(h.u_row.get(i).unwrap_or(0))
+        b.u_col.push(h.u_col.get(i).unwrap_or(0))
         let mut o = h.udel.get(i)
         while let Some(x) = o {
             b.udel.push(x + "")
@@ -1592,9 +1592,9 @@ fn poner_historial(b: Buffer, h: Historial) {
             o2 = None
         }
     }
-    for i in 0..h.rf.len() {
-        b.rf.push(h.rf.get(i).unwrap_or(0))
-        b.rc.push(h.rc.get(i).unwrap_or(0))
+    for i in 0..h.r_row.len() {
+        b.r_row.push(h.r_row.get(i).unwrap_or(0))
+        b.r_col.push(h.r_col.get(i).unwrap_or(0))
         let mut o = h.rdel.get(i)
         while let Some(x) = o {
             b.rdel.push(x + "")
@@ -1606,6 +1606,6 @@ fn poner_historial(b: Buffer, h: Historial) {
             o2 = None
         }
     }
-    b.tipo = 0
+    b.last_op = 0
 }
 

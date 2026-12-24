@@ -1,0 +1,8 @@
+# espera: después de haber sido movida
+# unwrap_or() returns one of its two parameters, so it keeps both: an Option
+# with an owner is moved by it (Paso 6c.4), and using it after is an error.
+fn main() {
+    let o: Option<Vec<i32>> = Some([1, 2])
+    let v = o.unwrap_or(vec_new())
+    print(v, o)
+}

@@ -1,0 +1,116 @@
+# lib/date contra datetime y zoneinfo de Python: lo corre
+# tests/test_date_python.py. Escribe, para días, instantes y fechas
+# locales al azar (y los de alrededor de cada cambio de hora de Chile), lo que
+# calcula fecha, para que Python lo compare.
+
+use "math"
+use "date"
+
+fn campos(f: date.Date) -> str {
+    return to_str(f.year) + " " + to_str(f.month) + " " + to_str(f.day) + " " + to_str(f.hour) + " "
+        + to_str(f.minute) + " " + to_str(f.second)
+}
+
+fn main() {
+    let g = math.rng(1970)
+    # días: del año 1 al 9999
+    for k in 0..400 {
+        let d = to_i64(math.rng_int(g, 0 - 719162, 2932896))
+        let f = date.civil_from_days(d)
+        print("DIA", d, campos(f), date.weekday(f), date.day_of_year(f), date.days_from_civil(f.year, f.month, f.day))
+    }
+    # instantes en UTC, con ISO y formato
+    for k in 0..300 {
+        let s = to_i64(math.rng_int(g, 0 - 1000000000, 1000000000)) * 62
+        let f = date.from_seconds(s)
+        print("SEG", s, campos(f), date.to_seconds(f), date.iso(s))
+        print("FMT", s, date.format(f, "%A|%a|%d|%B|%b|%Y|%m|%H:%M:%S|%j|%%"))
+    }
+    # Chile y Pascua: al azar entre 2019 y 2040, y alrededor de cada cambio
+    let zonas = [date.chile(), date.easter_island(), date.magallanes(), date.fixed(330), date.utc()]
+    let desde = date.to_seconds(date.new(2019, 1, 1, 0, 0, 0))
+    let hasta = date.to_seconds(date.new(2040, 12, 31, 0, 0, 0))
+    let mut instantes: Vec<i64> = vec_new()
+    for k in 0..300 {
+        instantes.push(desde + to_i64(math.rng_int(g, 0, to_i32((hasta - desde) / 60))) * 60)
+    }
+    for anio in 2019..2041 {
+        for c in 0..2 {
+            let base = date.to_seconds(date.new(anio, if c == 0 { 4 } else { 9 }, 1, 0, 0, 0))
+            # cada media hora durante 16 días: cruza el domingo del cambio
+            for h in 0..16 * 48 {
+                if h % 7 == 0 {
+                    instantes.push(base + to_i64(h) * 1800)
+                }
+            }
+        }
+    }
+    for i in 0..instantes.len() {
+        let s = instantes.get(i).unwrap_or(0)
+        for z in 0..zonas.len() {
+            match zonas.get(z) {
+                Some(zona) => {
+                    let f = date.local(s, zona)
+                    print("LOC", s, z, campos(f), date.offset(zona, s), date.iso_local(s, zona),
+                          date.instant(f, zona))
+                }
+                None => {}
+            }
+        }
+    }
+    # fechas locales que no existen o pasan dos veces
+    for anio in 2019..2041 {
+        let meses = [4, 9]
+        for c in 0..2 {
+            let mes = meses.get(c).unwrap_or(4)
+            for dia in 1..15 {
+                for hm in 0..6 {
+                    let f = date.new(anio, mes, dia, if hm < 3 { 23 } else { 0 }, (hm % 3) * 25, 7)
+                    print("INST", anio, mes, dia, f.hour, f.minute, 7, date.instant(f, date.chile()),
+                          date.instant(f, date.easter_island()))
+                }
+            }
+        }
+    }
+    # ISO 8601 de varias formas
+    for k in 0..200 {
+        let s = to_i64(math.rng_int(g, 0, 2000000000)) * 2
+        let f = date.from_seconds(s)
+        let forma = k % 6
+        let off = math.rng_int(g, 0 - 12, 14) * 60 + (if k % 4 == 0 { 30 } else { 0 })
+        let h = abs(off) / 60
+        let mi = abs(off) % 60
+        let sig = if off < 0 { "-" } else { "+" }
+        let hh = if h < 10 { "0" + to_str(h) } else { to_str(h) }
+        let mm = if mi < 10 { "0" + to_str(mi) } else { to_str(mi) }
+        let base = date.format(f, "%Y-%m-%d")
+        let t = if forma == 0 { base }
+                else if forma == 1 { base + "T" + date.format(f, "%H:%M") }
+                else if forma == 2 { base + " " + date.format(f, "%H:%M:%S") + "Z" }
+                else if forma == 3 { base + "T" + date.format(f, "%H:%M:%S") + ".123456" + sig + hh + ":" + mm }
+                else if forma == 4 { base + "T" + date.format(f, "%H:%M:%S") + sig + hh + mm }
+                else { base + "T" + date.format(f, "%H:%M:%S") + sig + hh }
+        match date.parse_iso(t) {
+            Ok(v) => { print("ISO", forma, off, campos(f), v, t) }
+            Err(e) => { print("ISO", forma, off, campos(f), "ERR", t) }
+        }
+    }
+    let malos = ["2026-13-01", "2026-02-30", "2026-1-01", "2026-10-26T25:00", "2026-10-26T10:61",
+                 "2026-10-26T10:00:00+0", "hola", "2026/10/26", "2023-02-29"]
+    for k in 0..malos.len() {
+        let mut t = ""
+        match malos.get(k) {
+            Some(x) => { t = x + "" }
+            None => {}
+        }
+        print("ISOMAL", k, date.parse_iso(t).is_err())
+    }
+    # meses
+    for k in 0..200 {
+        let f = date.new(math.rng_int(g, 1900, 2100), math.rng_int(g, 1, 12), math.rng_int(g, 1, 31), 0, 0, 0)
+        let n = math.rng_int(g, 0 - 30, 30)
+        if f.day <= date.days_in_month(f.year, f.month) {
+            print("MES", campos(f), n, campos(date.add_months(f, n)))
+        }
+    }
+}

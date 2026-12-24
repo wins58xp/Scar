@@ -1,0 +1,253 @@
+# lib/game contra una referencia en Python: lo corre tests/test_game_python.py.
+# Lee "casos.json" (en la carpeta donde corre) y escribe una línea por resultado, "ETIQUETA k ...":
+#   R  relojes (pasos por cuadro y lo que sobra)      P  relojes con la hora del sistema (con vuelta)
+#   A  animaciones                                    T  mapas escritos en texto
+#   M  cuerpos que se mueven por un mapa              C  cámaras
+#   E  entrada (se apretó, se soltó, está apretada)   H  hojas de sprites (también por un PNG)
+#   D  dibujo de un mapa visto por una cámara
+# Los números con decimales llegan como enteros (ochavos, mil por uno) para que ningún formato los toque.
+
+use "json"
+use "game"
+use "canvas"
+use "image"
+
+fn n(d: json.Doc, ruta: str) -> i32 {
+    return to_i32(json.get_int(d, ruta))
+}
+
+fn csv_de(v: Vec<i32>) -> str {
+    let mut s = ""
+    for i in 0..v.len() {
+        if i > 0 {
+            s = s + ","
+        }
+        s = s + to_str(v.get(i).unwrap_or(0))
+    }
+    return s
+}
+
+fn b(x: bool) -> i32 {
+    if x {
+        return 1
+    }
+    return 0
+}
+
+fn relojes(d: json.Doc) {
+    for k in 0..json.length(d, "relojes") {
+        let r = "relojes." + to_str(k)
+        let reloj = game.clock(n(d, r + ".hz"))
+        game.clock_max_steps(reloj, n(d, r + ".maximo"))
+        let mut s = ""
+        for j in 0..json.length(d, r + ".dts") {
+            if j > 0 {
+                s = s + ","
+            }
+            s = s + to_str(game.advance(reloj, n(d, r + ".dts." + to_str(j))))
+        }
+        print("R " + to_str(k) + " " + s + " " + to_str(reloj.acc))
+    }
+    for k in 0..json.length(d, "horas") {
+        let r = "horas." + to_str(k)
+        let reloj = game.clock(n(d, r + ".hz"))
+        let mut s = ""
+        for j in 0..json.length(d, r + ".t") {
+            if j > 0 {
+                s = s + ","
+            }
+            s = s + to_str(game.steps(reloj, n(d, r + ".t." + to_str(j))))
+        }
+        print("P " + to_str(k) + " " + s)
+    }
+}
+
+fn animaciones(d: json.Doc) {
+    for k in 0..json.length(d, "anims") {
+        let r = "anims." + to_str(k)
+        let a = game.anim(n(d, r + ".primero"), n(d, r + ".cantidad"), n(d, r + ".ms"), n(d, r + ".modo"))
+        let mut s = ""
+        let mut t = ""
+        for j in 0..json.length(d, r + ".ts") {
+            let ms = n(d, r + ".ts." + to_str(j))
+            if j > 0 {
+                s = s + ","
+                t = t + ","
+            }
+            s = s + to_str(game.frame(a, ms))
+            t = t + to_str(b(game.finished(a, ms)))
+        }
+        print("A " + to_str(k) + " " + s + " " + t + " " + to_str(game.duration(a)))
+    }
+}
+
+fn mapa_de(d: json.Doc, r: str) -> game.TileMap {
+    let m = game.tilemap(n(d, r + ".cols"), n(d, r + ".filas"), n(d, r + ".tam"))
+    for i in 0..m.cols * m.rows {
+        game.set_cell(m, i % m.cols, i / m.cols, n(d, r + ".celdas." + to_str(i)))
+    }
+    game.set_outside(m, n(d, r + ".fuera"))
+    return m
+}
+
+fn textos(d: json.Doc) {
+    for k in 0..json.length(d, "textos") {
+        let r = "textos." + to_str(k)
+        let m = game.tilemap_text(n(d, r + ".tam"), json.get_str(d, r + ".s"))
+        print("T " + to_str(k) + " " + to_str(m.cols) + " " + to_str(m.rows) + " " + csv_de(m.cells))
+    }
+}
+
+fn cuerpos(d: json.Doc) {
+    for k in 0..json.length(d, "mapas") {
+        let r = "mapas." + to_str(k)
+        let m = mapa_de(d, r)
+        for q in 0..json.length(d, r + ".cuerpos") {
+            let rc = r + ".cuerpos." + to_str(q)
+            let c = game.body(n(d, rc + ".x"), n(d, rc + ".y"), n(d, rc + ".w"), n(d, rc + ".h"))
+            for j in 0..json.length(d, rc + ".movs") {
+                let rm = rc + ".movs." + to_str(j)
+                c.vx = 1.0
+                c.vy = 1.0
+                game.move_body(m, c, to_f64(n(d, rm + ".0")) / 8.0, to_f64(n(d, rm + ".1")) / 8.0)
+                let rx = to_i32(floor(c.rx * 8.0 + 0.5))
+                let ry = to_i32(floor(c.ry * 8.0 + 0.5))
+                let mut s = to_str(c.x) + " " + to_str(c.y) + " " + to_str(rx) + " " + to_str(ry)
+                s = s + " " + to_str(b(c.on_floor)) + to_str(b(c.hit_ceiling)) + " " + to_str(c.hit_wall)
+                s = s + " " + to_str(b(c.vx == 0.0)) + to_str(b(c.vy == 0.0))
+                s = s + " " + to_str(b(game.overlaps_solid(m, c.x, c.y, c.w, c.h))) + to_str(b(game.on_ground(m, c)))
+                print("M " + to_str(k) + " " + to_str(q) + " " + to_str(j) + " " + s)
+            }
+        }
+    }
+}
+
+fn camaras(d: json.Doc) {
+    for k in 0..json.length(d, "camaras") {
+        let r = "camaras." + to_str(k)
+        let c = game.camera(n(d, r + ".ancho"), n(d, r + ".alto"), n(d, r + ".mw"), n(d, r + ".mh"))
+        for j in 0..json.length(d, r + ".ops") {
+            let ro = r + ".ops." + to_str(j)
+            let tipo = json.get_str(d, ro + ".0")
+            let a = n(d, ro + ".1")
+            let bb = n(d, ro + ".2")
+            let mut s = ""
+            if tipo == "mirar" {
+                game.look_at(c, a, bb)
+            }
+            if tipo == "centrar" {
+                game.center_on(c, a, bb)
+            }
+            if tipo == "suavizar" {
+                game.follow(c, a, bb, n(d, ro + ".3"), n(d, ro + ".4"))
+            }
+            s = to_str(c.x) + " " + to_str(c.y) + " " + to_str(game.screen_x(c, a)) + " " + to_str(game.screen_y(c, bb))
+            s = s + " " + to_str(game.world_x(c, a)) + " " + to_str(game.world_y(c, bb))
+            s = s + " " + to_str(b(game.visible(c, a, bb, 1 + (a + bb) % 37 + 37, 1 + (a * 3 + bb) % 29 + 29)))
+            print("C " + to_str(k) + " " + to_str(j) + " " + s)
+        }
+    }
+}
+
+fn entradas(d: json.Doc) {
+    for k in 0..json.length(d, "entradas") {
+        let r = "entradas." + to_str(k)
+        let mut codigos: Vec<i32> = vec_new()
+        for i in 0..json.length(d, r + ".codigos") {
+            codigos.push(n(d, r + ".codigos." + to_str(i)))
+        }
+        let e = game.input(codigos)
+        for j in 0..json.length(d, r + ".pasos") {
+            let rp = r + ".pasos." + to_str(j)
+            game.next_step(e)
+            for i in 0..json.length(d, rp) {
+                game.set_key(e, n(d, rp + "." + to_str(i) + ".0"), n(d, rp + "." + to_str(i) + ".1") == 1)
+            }
+            let mut s = ""
+            for i in 0..json.length(d, r + ".consulta") {
+                let cod = n(d, r + ".consulta." + to_str(i))
+                s = s + to_str(b(game.held(e, cod))) + to_str(b(game.pressed(e, cod))) + to_str(b(game.released(e, cod))) + " "
+            }
+            s = s + to_str(game.axis(e, n(d, r + ".consulta.0"), n(d, r + ".consulta.1")))
+            print("E " + to_str(k) + " " + to_str(j) + " " + s)
+        }
+    }
+}
+
+fn lienzo_de(d: json.Doc, r: str) -> canvas.Canvas {
+    let w = n(d, r + ".w")
+    let h = n(d, r + ".h")
+    let l = canvas.new(w, h, 0)
+    for i in 0..w * h {
+        canvas.set(l, i % w, i / w, n(d, r + ".px." + to_str(i)))
+    }
+    return l
+}
+
+fn hojas(d: json.Doc) -> Result<i32> {
+    for k in 0..json.length(d, "hojas") {
+        let r = "hojas." + to_str(k)
+        let cw = n(d, r + ".cw")
+        let ch = n(d, r + ".ch")
+        let h = game.sheet(lienzo_de(d, r + ".img"), cw, ch)
+        image.save_png(lienzo_de(d, r + ".img"), "hoja.png")?
+        let hp = game.sheet_png("hoja.png", cw, ch)?
+        let a = lienzo_de(d, r + ".dest")
+        let p = lienzo_de(d, r + ".dest")
+        for j in 0..json.length(d, r + ".ops") {
+            let ro = r + ".ops." + to_str(j)
+            let i = n(d, ro + ".1")
+            let x = n(d, ro + ".2")
+            let y = n(d, ro + ".3")
+            if n(d, ro + ".0") == 0 {
+                game.draw(a, h, i, x, y)
+                game.draw(p, hp, i, x, y)
+            } else {
+                game.draw_mirrored(a, h, i, x, y)
+                game.draw_mirrored(p, hp, i, x, y)
+            }
+        }
+        print("H " + to_str(k) + " " + to_str(game.frame_count(h)) + " " + to_str(canvas.checksum(a)) + " " + to_str(canvas.checksum(p)))
+    }
+    return Ok(0)
+}
+
+fn dibujos(d: json.Doc) {
+    for k in 0..json.length(d, "dibujos") {
+        let r = "dibujos." + to_str(k)
+        let m = mapa_de(d, r)
+        let h = game.sheet(lienzo_de(d, r + ".img"), n(d, r + ".cw"), n(d, r + ".ch"))
+        let dest = canvas.new(n(d, r + ".vw"), n(d, r + ".vh"), canvas.color(10, 20, 30))
+        let cam = game.camera(n(d, r + ".vw"), n(d, r + ".vh"), game.world_width(m), game.world_height(m))
+        game.look_at(cam, n(d, r + ".cx"), n(d, r + ".cy"))
+        game.draw_map(dest, m, h, cam)
+        print("D " + to_str(k) + " " + to_str(cam.x) + " " + to_str(cam.y) + " " + to_str(canvas.checksum(dest)))
+    }
+}
+
+fn correr() -> Result<i32> {
+    let d = json.read_file("casos.json")?
+    relojes(d)
+    animaciones(d)
+    textos(d)
+    cuerpos(d)
+    camaras(d)
+    entradas(d)
+    hojas(d)?
+    dibujos(d)
+    return Ok(0)
+}
+
+fn main() -> i32 {
+    let r = correr()
+    match r {
+        Ok(x) => {
+            return 0
+        }
+        Err(e) => {
+            print("ERROR " + e)
+            return 1
+        }
+    }
+    return 1
+}

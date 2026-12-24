@@ -1,0 +1,91 @@
+# lib/physics, probada con
+# lib/testing.
+#
+# Casos con resultado conocido: caída libre (la fórmula cerrada de Euler
+# semi-implícito), un choque elástico de dos masas iguales (se cambian las
+# velocidades), la energía que se conserva sin fricción en una caja, una
+# pelota sin restitución que se queda en el piso, la fricción que frena una
+# caja, y que lo fijo no se mueve. La comparación con una implementación
+# aparte en Python está en tests/test_physics_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "physics"
+
+fn main() -> i32 {
+    let t = testing.new("fisica")
+    let dt = 1.0 / 60.0
+
+    testing.section(t, "caída libre")
+    let m = physics.world(0.0, 0.0 - 9.8)
+    let p = physics.circle(m, 0.0, 100.0, 0.5, 1.0)
+    physics.set_velocity(m, p, 2.0, 3.0)
+    for i in 0..120 {
+        physics.step(m, dt)
+    }
+    # v_n = v0 + n·g·dt;  y_n = y0 + n·v0·dt + g·dt²·n(n+1)/2
+    let n = 120.0
+    testing.check_near(t, physics.vy(m, p), 3.0 - 9.8 * n * dt, 1e-9, "velocidad")
+    testing.check_near(t, physics.y(m, p), 100.0 + n * 3.0 * dt - 9.8 * dt * dt * n * (n + 1.0) / 2.0, 1e-9, "altura")
+    testing.check_near(t, physics.x(m, p), n * 2.0 * dt, 1e-9, "x a velocidad constante")
+
+    testing.section(t, "choque elástico")
+    let e = physics.world(0.0, 0.0)
+    let a = physics.circle(e, 0.0, 0.0, 1.0, 2.0)
+    let b = physics.circle(e, 5.0, 0.0, 1.0, 2.0)
+    physics.set_restitution(e, a, 1.0)
+    physics.set_restitution(e, b, 1.0)
+    physics.set_velocity(e, a, 3.0, 0.0)
+    let antes = physics.kinetic_energy(e)
+    for i in 0..200 {
+        physics.step(e, 0.01)
+    }
+    testing.check_near(t, physics.vx(e, a), 0.0, 1e-12, "el que venía se para")
+    testing.check_near(t, physics.vx(e, b), 3.0, 1e-12, "el otro sale con su velocidad")
+    testing.check_near(t, physics.kinetic_energy(e), antes, 1e-9, "la energía se conserva")
+
+    testing.section(t, "en una caja, sin fricción")
+    let c = physics.world(0.0, 0.0)
+    let paredes = [0.0, 0.0 - 5.5, 12.0, 1.0, 0.0, 5.5, 12.0, 1.0, 0.0 - 5.5, 0.0, 1.0, 12.0, 5.5, 0.0, 1.0, 12.0]
+    for w in 0..4 {
+        let pared = physics.box(c, paredes.get(w * 4).unwrap_or(0.0), paredes.get(w * 4 + 1).unwrap_or(0.0),
+                                paredes.get(w * 4 + 2).unwrap_or(0.0), paredes.get(w * 4 + 3).unwrap_or(0.0), 0.0)
+        physics.set_restitution(c, pared, 1.0)
+    }
+    let bola = physics.circle(c, 0.0, 0.0, 0.5, 1.0)
+    physics.set_restitution(c, bola, 1.0)
+    physics.set_velocity(c, bola, 7.0, 4.0)
+    let e0 = physics.kinetic_energy(c)
+    let mut choques = 0
+    let mut adentro = true
+    for i in 0..600 {
+        physics.step(c, dt)
+        choques = choques + c.contacts
+        if abs(physics.x(c, bola)) > 5.0 or abs(physics.y(c, bola)) > 5.0 {
+            adentro = false
+        }
+    }
+    testing.check(t, choques > 10, "rebota (" + to_str(choques) + " choques)")
+    testing.check(t, adentro, "y no se sale")
+    testing.check_near(t, physics.kinetic_energy(c), e0, 1e-9, "la energía no cambia")
+    testing.check_eq_f64(t, physics.x(c, 0), 0.0, "las paredes no se mueven")
+
+    testing.section(t, "sin rebote y con fricción")
+    let s = physics.world(0.0, 0.0 - 9.8)
+    let piso = physics.box(s, 0.0, 0.0 - 0.5, 40.0, 1.0, 0.0)
+    let pelota = physics.circle(s, 0.0 - 5.0, 3.0, 0.5, 1.0)
+    let bloque = physics.box(s, 5.0, 0.5, 1.0, 1.0, 1.0)
+    physics.set_friction(s, piso, 0.5)
+    physics.set_friction(s, bloque, 0.5)
+    physics.set_velocity(s, bloque, 4.0, 0.0)
+    for i in 0..300 {
+        physics.step(s, dt)
+    }
+    testing.check_near(t, physics.y(s, pelota), 0.5, 0.02, "la pelota queda en el piso")
+    testing.check_near(t, physics.vy(s, pelota), 0.0, 0.2, "quieta")
+    testing.check_near(t, physics.vx(s, bloque), 0.0, 1e-9, "la fricción frena el bloque")
+    testing.check(t, physics.x(s, bloque) > 5.5 and physics.x(s, bloque) < 9.0, "después de deslizar un poco")
+    testing.check(t, physics.touching(s, piso, bloque) or physics.y(s, bloque) < 0.52, "apoyado en el piso")
+
+    return testing.finish(t)
+}

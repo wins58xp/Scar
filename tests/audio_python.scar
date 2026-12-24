@@ -1,0 +1,77 @@
+# lib/audio contra Python: lo corre tests/test_audio_python.py. Genera ondas
+# al azar (seno, cuadrada, sierra, triángulo y ruido, con envolvente ADSR,
+# mezcladas, en mono y en estéreo) y las guarda como WAV en la carpeta arg(0),
+# escribiendo los parámetros de cada una; y lee los WAV que dejó Python ahí
+# (indice.txt), escribiendo sus muestras como enteros de 16 bits.
+
+use "math"
+use "text"
+use "audio"
+
+fn main() -> i32 {
+    let mut dir = ""
+    match arg(0) {
+        Some(a) => { dir = a + "" }
+        None => {
+            print("falta la carpeta")
+            return 2
+        }
+    }
+    let g = math.rng(440)
+    let tasas = [8000, 11025, 22050, 44100]
+    for k in 0..30 {
+        let tipo = k % 5
+        let tasa = tasas.get(math.rng_int(g, 0, 3)).unwrap_or(8000)
+        let f = math.rng_range(g, 50.0, 2000.0)
+        let a = math.rng_range(g, 0.1, 1.2)          # más de 1: se recorta al guardar
+        let dur = math.rng_range(g, 0.005, 0.03)
+        let at = math.rng_range(g, 0.0, 0.01)
+        let de = math.rng_range(g, 0.0, 0.01)
+        let so = math.rng_range(g, 0.2, 1.0)
+        let li = math.rng_range(g, 0.0, 0.01)
+        let semilla = math.rng_int(g, 1, 100000)
+        let s = if tipo == 0 { audio.sine(f, a, dur, tasa) } else if tipo == 1 { audio.square(f, a, dur, tasa) }
+                else if tipo == 2 { audio.sawtooth(f, a, dur, tasa) } else if tipo == 3 { audio.triangle(f, a, dur, tasa) }
+                else { audio.noise(a, dur, tasa, semilla) }
+        if at > 0.001 and de > 0.001 {
+            audio.adsr(s, at, de, so, li)
+        }
+        let modo = k % 3                               # 0 solo, 1 mezclado con un seno, 2 estéreo
+        let fin = if modo == 0 { s } else if modo == 1 { audio.mix(s, audio.sine(f * 1.5, 0.3, dur, tasa)) }
+                  else { audio.stereo(s, audio.sawtooth(f / 2.0, 0.4, dur * 0.5, tasa)) }
+        match audio.save_wav(fin, dir + "/scar_" + to_str(k) + ".wav") {
+            Ok(n) => { print("GEN", k, tipo, modo, tasa, f, a, dur, at, de, so, li, semilla, n) }
+            Err(e) => { print("ERR gen", k, e) }
+        }
+    }
+    let mut indice = ""
+    match file_open(dir + "/indice.txt", "r") {
+        Ok(fl) => {
+            match fl.read_all() {
+                Ok(t) => { indice = t + "" }
+                Err(e) => {}
+            }
+            fl.close()
+        }
+        Err(e) => {}
+    }
+    let nombres = text.lines(indice)
+    for i in 0..nombres.len() {
+        let mut nombre = ""
+        match nombres.get(i) {
+            Some(x) => { nombre = x + "" }
+            None => {}
+        }
+        match audio.load_wav(dir + "/" + nombre) {
+            Ok(s) => {
+                let mut v: Vec<str> = vec_new()
+                for j in 0..s.data.len() {
+                    v.push(to_str(audio.to_pcm16(s.data.get(j).unwrap_or(0.0))))
+                }
+                print("LEE", nombre, s.channels, s.rate, audio.frames(s), text.join(v, ","))
+            }
+            Err(e) => { print("ERR", nombre, e) }
+        }
+    }
+    return 0
+}

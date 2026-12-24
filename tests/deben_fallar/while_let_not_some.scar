@@ -1,0 +1,8 @@
+# espera: lleva Some(nombre) y se encontró
+# while let only takes Some(name) (step 7b: Some is a name now, so the parser checks it).
+fn main() {
+    let o: Option<i32> = Some(1)
+    while let Ok(x) = o {
+        print(x)
+    }
+}

@@ -98,7 +98,7 @@ ERROR DE TIPO: 'signo' declara que devuelve str pero puede llegar al final sin '
 
 Una función que devuelve algo tiene que devolverlo en **todos** los caminos.
 Agrega el `return` que falta, o un `else`. Si ese camino es imposible, di por
-qué con `panic(...)` (§5.6).
+qué con `panic(...)` (§5.8).
 
 ### `'saluda()' no devuelve nada: no se puede usar como valor`
 
@@ -117,7 +117,7 @@ ERROR DE TIPO: 'saluda()' no devuelve nada: no se puede usar como valor (va solo
 ```
 
 Una función sin `->` no devuelve nada, y lo mismo los métodos que cambian algo
-en su lugar (`v.push(x)`, `a.acumular(b, k)`, `v.llenar(x)`, `a.copiar(b)`). Se llaman solos,
+en su lugar (`v.push(x)`, `a.accumulate(b, k)`, `v.fill(x)`, `a.copy_from(b)`). Se llaman solos,
 en su propia línea: `saluda("Ana")`. Si necesitas un valor, la función tiene que
 declararlo (`fn saluda(nombre: str) -> str`) y devolverlo con `return`.
 
@@ -161,7 +161,7 @@ fn main() {
 
 `?` devuelve el error a quien llamó, así que solo tiene sentido en una función
 que devuelve `Result`. Cambia la firma a `-> Result<i32>` (y `return Ok(n)`), o
-mira el `Result` con `match` ahí mismo (§5.5).
+mira el `Result` con `match` ahí mismo (§5.7).
 
 ### `uso de 'p' después de haber sido movida`
 
@@ -188,22 +188,6 @@ darlo a otra variable, se **mueve**, y el dueño anterior ya no lo puede usar.
 Es la regla que impide que dos tareas toquen el mismo dato (capítulos 8 y 9).
 Usa el valor antes de moverlo, o mueve una copia (un struct nuevo con los
 mismos campos).
-
-### `no se puede mover 's': es un préstamo de .get()`
-
-```scar-error
-fn main() {
-    let v: Vec<str> = ["a", "b"]
-    while let Some(s) = v.get(0) {
-        let w: Vec<str> = vec_new()
-        w.push(s)
-    }
-}
-```
-
-Lo que da `get` sigue siendo de la lista: se puede mirar, pero no darlo a otro
-dueño. Para guardarlo en otro lado, sácalo del contenedor: de un `Vec` con `pop`
-o `replace`, de un `Map` con `remove` (§6.2 y §8.5).
 
 ### `no puede cambiar de largo mientras se recorre con 'for x in v'`
 
@@ -267,8 +251,8 @@ fn main() {
 
 `use "x"` busca `x.scar` al lado de tu archivo y después en la librería
 estándar (`lib/`). Revisa el nombre, y que el archivo esté en la misma carpeta
-(capítulo 10). Si tu programa se llama igual que una librería (`fecha.scar` con
-`use "fecha"`), se encuentra a sí mismo primero: cámbiale el nombre.
+(capítulo 10). Si tu programa se llama igual que una librería (`date.scar` con
+`use "date"`), se encuentra a sí mismo primero: cámbiale el nombre.
 
 ## C.2 Mientras corre
 

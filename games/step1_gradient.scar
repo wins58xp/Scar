@@ -1,0 +1,45 @@
+# Paso 1 del motor: que algo aparezca en pantalla.
+#
+#   scar run games/step1_gradient.scar          # con el intérprete
+#   scar build games/step1_gradient.scar -o paso1 && ./paso1   # nativo (WSL)
+#
+# Dibuja un degradado de cielo (noche arriba -> horizonte naranja), la línea
+# del horizonte y un texto. Si esto se ve, toda la cadena gui -> lienzo ->
+# pantalla -> SDL2 funciona, y ya tenemos dónde pintar el motor.
+
+use "gui"
+use "canvas"
+use "screen"
+
+# Resolución interna baja, a lo DOOM; la ventana la escala x3.
+fn main() {
+    let ancho = 320
+    let alto = 200
+    let escala = 3
+
+    let ui = gui.window("Paso 1 — cielo", ancho * escala, alto * escala)
+    let l = canvas.new(ancho, alto, canvas.black())
+
+    let horizonte = alto * 3 / 5        # el horizonte, un poco abajo del medio
+
+    while gui.is_open(ui) {
+        # Cielo: una línea horizontal por fila, del azul noche al naranja.
+        for y in 0..horizonte {
+            let t = y * 255 / horizonte           # 0 arriba, 255 en el horizonte
+            let r = 20 + t * 220 / 255            #  20 -> 240
+            let g = 24 + t * 120 / 255            #  24 -> 144
+            let b = 60 + (255 - t) * 120 / 255    # 180 -> 60 (más azul arriba)
+            canvas.line(l, 0, y, ancho - 1, y, canvas.color(r, g, b))
+        }
+
+        # Suelo: un gris verdoso parejo.
+        canvas.rect(l, 0, horizonte, ancho, alto - horizonte, canvas.color(30, 34, 28))
+
+        # La línea del horizonte.
+        canvas.line(l, 0, horizonte, ancho - 1, horizonte, canvas.color(255, 180, 90))
+
+        canvas.draw_text(l, 6, 6, "SCAR motor — paso 1", canvas.color(240, 240, 240))
+
+        screen.show(ui, l, escala)
+    }
+}

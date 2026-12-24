@@ -1,0 +1,96 @@
+# lib/ansi contra una referencia en Python: lo corre tests/test_ansi_python.py.
+# Lee "casos.json" (en la carpeta donde corre) con las listas "colores", "textos",
+# "degradados" y "barras" y escribe cada resultado en una línea "ETIQUETA k texto".
+
+use "json"
+use "text"
+use "colors"
+use "ansi"
+
+fn num(d: json.Doc, ruta: str) -> f64 {
+    match text.parse_f64(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            return 0.0 / 0.0
+        }
+    }
+    return 0.0
+}
+
+fn col(d: json.Doc, ruta: str) -> i32 {
+    return colors.rgb(to_i32(num(d, ruta + ".0")), to_i32(num(d, ruta + ".1")), to_i32(num(d, ruta + ".2")))
+}
+
+fn sal(etiqueta: str, k: i32, valor: str) {
+    print(etiqueta + " " + to_str(k) + " " + valor)
+}
+
+fn caso_color(d: json.Doc, k: i32) {
+    let c = col(d, "colores." + to_str(k))
+    sal("FG", k, ansi.fg(c))
+    sal("BG", k, ansi.bg(c))
+    sal("A256", k, to_str(ansi.to_256(c)))
+    sal("A16", k, to_str(ansi.to_16(c)))
+    sal("P", k, ansi.paint("x", c))
+    sal("PF", k, ansi.paint_bg("x", c))
+    sal("P256", k, ansi.paint_256("x", c))
+    sal("P16", k, ansi.paint_16("x", c))
+}
+
+fn caso_texto(d: json.Doc, k: i32) {
+    let t = json.get_str(d, "textos." + to_str(k))
+    sal("NEG", k, ansi.bold(t))
+    sal("TEN", k, ansi.dim(t))
+    sal("CUR", k, ansi.italic(t))
+    sal("SUB", k, ansi.underline(t))
+    sal("INV", k, ansi.reverse(t))
+    sal("TAC", k, ansi.strike(t))
+    sal("QUITAR", k, ansi.strip(t))
+    sal("LARGO", k, to_str(ansi.visible_len(t)))
+    sal("RELLENO", k, ansi.pad_right(t, 12) + "|")
+}
+
+fn caso_degradado(d: json.Doc, k: i32) {
+    let r = "degradados." + to_str(k)
+    sal("DEG", k, ansi.gradient_text(json.get_str(d, r + ".s"), col(d, r + ".a"), col(d, r + ".b")))
+}
+
+fn caso_barra(d: json.Doc, k: i32) {
+    let r = "barras." + to_str(k)
+    sal("BARRA", k, ansi.bar(num(d, r + ".f"), to_i32(num(d, r + ".w")), col(d, r + ".a"), col(d, r + ".b")))
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "colores") {
+                caso_color(d, k)
+            }
+            for k in 0..json.length(d, "textos") {
+                caso_texto(d, k)
+            }
+            for k in 0..json.length(d, "degradados") {
+                caso_degradado(d, k)
+            }
+            for k in 0..json.length(d, "barras") {
+                caso_barra(d, k)
+            }
+            for i in 0..256 {
+                sal("R256", i, colors.to_hex(ansi.rgb_from_256(i)))
+                sal("F256", i, ansi.fg_256(i) + ansi.bg_256(i))
+            }
+            for i in 0..16 {
+                sal("R16", i, colors.to_hex(ansi.rgb_from_16(i)))
+                sal("F16", i, ansi.fg_16(i) + ansi.bg_16(i))
+            }
+            sal("REI", 0, ansi.reset())
+            sal("ESC", 0, to_str(ord(ansi.esc())))
+            sal("FUERA", 0, ansi.fg_256(999) + ansi.bg_256(0 - 4) + ansi.fg_16(99) + ansi.bg_16(0 - 1))
+        }
+    }
+}

@@ -1,12 +1,19 @@
 """Lexer para SCAR: convierte texto fuente en una lista de tokens."""
 
+from i18n import tr
 KEYWORDS = {
     "fn", "task", "spawn", "let", "mut", "return", "if", "else", "while",
     "for", "in", "struct", "true", "false", "and", "or", "not",
-    "Ok", "Err", "Result", "Chan", "Some", "None", "print",
+    "Result", "Chan", "print", "eprint",
     "extern", "from", "type", "own", "accepts", "break", "enum", "match", "use",
-    "export", "continue",
+    "export", "continue", "impl",
 }
+# Some, None, Ok y Err no son palabras reservadas (Pieza 5, Paso 7b): son las
+# variantes de Option y Result, nombres como los de cualquier enum.
+# 'impl' (Pieza 5, Paso 6c.3): `impl Tipo { fn m(self, ...) ... }`, los métodos
+# de un struct o un enum.
+# 'eprint': like 'print', with the same arguments and format, but to standard
+# error (stderr).
 # 'continue': salta a la vuelta siguiente del loop más interno.
 # 'break': sale del loop más interno.
 # 'export': `export fn` marca una fn que una librería de SCAR (cli.py
@@ -36,14 +43,14 @@ SYMBOLS = [
 
 
 class Token:
-    def __init__(self, kind, value, line, col=None, escrito=None):
+    def __init__(self, kind, value, line, col=None, written=None):
         self.kind = kind    # 'kw' | 'id' | 'num' | 'str' | 'sym' | 'eof'
         self.value = value
         self.line = line
         self.col = col      # columna 1-based donde empieza el token (None si no se pudo derivar)
         # cómo se escribió un número cuando no es su valor en decimal (0xFF):
         # los mensajes de error lo citan así
-        self.escrito = escrito
+        self.written = written
 
     def __repr__(self):
         return f"Token({self.kind!r}, {self.value!r}, line={self.line}, col={self.col})"
@@ -56,20 +63,20 @@ class LexError(Exception):
         self.col = col
 
 
-def _es_digito(ch):
+def _is_digit(ch):
     """Un dígito 0-9. str.isdigit() también acepta '²' o '٣', y int('²')
     revienta con un ValueError de Python en vez de un error de SCAR."""
     return "0" <= ch <= "9"
 
 
 # las cifras de un número hexadecimal (0xFF): solo ASCII, como _es_digito
-_CIFRAS_HEX = "0123456789abcdefABCDEF"
+_HEX_DIGITS = "0123456789abcdefABCDEF"
 
 
-def _corto(texto):
+def _short(text):
     """Un literal para un mensaje de error: uno de 300 dígitos no se copia
     entero."""
-    return texto if len(texto) <= 40 else texto[:20] + "..." + texto[-12:]
+    return text if len(text) <= 40 else text[:20] + "..." + text[-12:]
 
 
 # "Trojan Source" (CVE-2021-42574): los caracteres de control bidireccional de Unicode son invisibles y reordenan
@@ -82,20 +89,22 @@ _BIDI = {
 }
 
 
-def _revisar_bidi(src):
+def _check_bidi(src):
     for i, ch in enumerate(src):
         if ch in _BIDI:
-            linea = src.count("\n", 0, i) + 1
+            line = src.count("\n", 0, i) + 1
             col = i - (src.rfind("\n", 0, i) + 1) + 1
             raise LexError(
-                f"carácter de control bidireccional U+{ord(ch):04X} ({_BIDI[ch]}) en línea {linea}: "
-                f"es invisible y cambia cómo se ve el código en el editor (\"Trojan Source\"); borralo",
-                linea, col)
+                tr(f"bidirectional control character U+{ord(ch):04X} ({_BIDI[ch]}) on line {line}: "
+                f"it is invisible and changes how the code looks in the editor (\"Trojan Source\"); delete it",
+                    f"carácter de control bidireccional U+{ord(ch):04X} ({_BIDI[ch]}) en línea {line}: "
+                f"es invisible y cambia cómo se ve el código en el editor (\"Trojan Source\"); bórralo"),
+                line, col)
 
 
 def tokenize(src: str):
     if any(ch in src for ch in _BIDI):
-        _revisar_bidi(src)
+        _check_bidi(src)
     tokens = []
     i = 0
     line = 1
@@ -140,46 +149,53 @@ def tokenize(src: str):
             start = i
             start_col = col_at(i)
             i += 2
-            while i < n and src[i] in _CIFRAS_HEX:
+            while i < n and src[i] in _HEX_DIGITS:
                 i += 1
             k = i
             while k < n and (src[k].isalnum() or src[k] == "_"):
                 k += 1
             if i == start + 2 or k > i:
                 raise LexError(
-                    f"número hexadecimal mal formado '{_corto(src[start:max(k, i)])}' en línea "
+                    tr(f"malformed hexadecimal number '{_short(src[start:max(k, i)])}' on line "
+                    f"{line}: after '0x' come digits 0-9 and letters a-f (for example "
+                    f"0xFF or 0xedb88320), with nothing else attached",
+                        f"número hexadecimal mal formado '{_short(src[start:max(k, i)])}' en línea "
                     f"{line}: después de '0x' van cifras 0-9 y letras a-f (por ejemplo "
-                    f"0xFF o 0xedb88320), sin nada más pegado",
+                    f"0xFF o 0xedb88320), sin nada más pegado"),
                     line, start_col)
-            if i + 1 < n and src[i] == "." and _es_digito(src[i + 1]):
+            if i + 1 < n and src[i] == "." and _is_digit(src[i + 1]):
                 raise LexError(
-                    f"número hexadecimal con decimales '{_corto(src[start:i + 2])}...' en línea "
-                    f"{line}: un hexadecimal es siempre entero",
+                    tr(f"hexadecimal number with decimals '{_short(src[start:i + 2])}...' on line "
+                    f"{line}: a hexadecimal is always an integer",
+                        f"número hexadecimal con decimales '{_short(src[start:i + 2])}...' en línea "
+                    f"{line}: un hexadecimal es siempre entero"),
                     line, start_col)
-            cifras = src[start + 2:i].lstrip("0")
-            if len(cifras) > 16:
+            digits = src[start + 2:i].lstrip("0")
+            if len(digits) > 16:
                 # como el límite de 20 cifras de un decimal: protege int() de
                 # Python; el rango del tipo lo revisa después el checker
                 raise LexError(
-                    f"literal entero demasiado grande '{_corto(src[start:i])}' en línea {line}: "
-                    f"no entra en 64 bits (el máximo es 0xFFFFFFFFFFFFFFFF)",
+                    tr(f"integer literal too large '{_short(src[start:i])}' on line {line}: "
+                    f"it does not fit in 64 bits (the maximum is 0xFFFFFFFFFFFFFFFF)",
+                        f"literal entero demasiado grande '{_short(src[start:i])}' en línea {line}: "
+                    f"no entra en 64 bits (el máximo es 0xFFFFFFFFFFFFFFFF)"),
                     line, start_col)
-            tokens.append(Token("num", int(src[start + 2:i], 16), line, start_col, escrito=src[start:i]))
+            tokens.append(Token("num", int(src[start + 2:i], 16), line, start_col, written=src[start:i]))
             continue
 
-        if _es_digito(c):
+        if _is_digit(c):
             start = i
             start_col = col_at(i)
             is_float = False
-            while i < n and _es_digito(src[i]):
+            while i < n and _is_digit(src[i]):
                 i += 1
             # Un solo punto decimal, y solo si viene seguido de un dígito.
             # Sin este chequeo, "0..10" se leía entero como un número inválido
             # en vez de num(0) + sym('..') + num(10) — ver GRAMMAR.md §6.1.
-            if i < n and src[i] == "." and i + 1 < n and _es_digito(src[i + 1]):
+            if i < n and src[i] == "." and i + 1 < n and _is_digit(src[i + 1]):
                 is_float = True
                 i += 1
-                while i < n and _es_digito(src[i]):
+                while i < n and _is_digit(src[i]):
                     i += 1
             # Exponente, como en Python, Rust y C (`1e-5`, `2.5E3`,
             # `6.02e+23`). Un número con exponente es siempre f64, aunque no
@@ -190,10 +206,10 @@ def tokenize(src: str):
                 j = i + 1
                 if j < n and src[j] in "+-":
                     j += 1
-                if j < n and _es_digito(src[j]):
+                if j < n and _is_digit(src[j]):
                     is_float = True
                     i = j
-                    while i < n and _es_digito(src[i]):
+                    while i < n and _is_digit(src[i]):
                         i += 1
                 else:
                     # `1e`, `1e+`, `2.5ex`: lo que viene pegado al número
@@ -203,9 +219,12 @@ def tokenize(src: str):
                     while k < n and (src[k].isalnum() or src[k] == "_"):
                         k += 1
                     raise LexError(
-                        f"exponente mal formado '{_corto(src[start:k])}' en línea {line}: "
+                        tr(f"malformed exponent '{_short(src[start:k])}' on line {line}: "
+                        f"after the 'e' there must be an integer, with an optional "
+                        f"sign, for example 1e5, 2.5e-3 or 6.02E+23",
+                            f"exponente mal formado '{_short(src[start:k])}' en línea {line}: "
                         f"después de la 'e' tiene que venir un entero, con signo "
-                        f"opcional, por ejemplo 1e5, 2.5e-3 o 6.02E+23",
+                        f"opcional, por ejemplo 1e5, 2.5e-3 o 6.02E+23"),
                         line, start_col)
             if i < n and (src[i].isalnum() or src[i] == "_"):
                 # `3abc`, `1e-5x`, `2²`: un número con letras (o dígitos que
@@ -216,9 +235,12 @@ def tokenize(src: str):
                 while k < n and (src[k].isalnum() or src[k] == "_"):
                     k += 1
                 raise LexError(
-                    f"número mal formado '{_corto(src[start:k])}' en línea {line}: un "
+                    tr(f"malformed number '{_short(src[start:k])}' on line {line}: a "
+                    f"number cannot have letters or '_' attached (to "
+                    f"multiply write 3 * x; an exponent, 1e-5)",
+                        f"número mal formado '{_short(src[start:k])}' en línea {line}: un "
                     f"número no puede llevar letras ni '_' pegados (para "
-                    f"multiplicar se escribe 3 * x; un exponente, 1e-5)",
+                    f"multiplicar se escribe 3 * x; un exponente, 1e-5)"),
                     line, start_col)
             text = src[start:i]
             if not is_float and len(text.lstrip("0")) > 20:
@@ -227,9 +249,12 @@ def tokenize(src: str):
                 # de 20 dígitos (u64, tarea 3.5); el que tiene 20 y no cabe lo
                 # rechaza el checker con su mensaje.
                 raise LexError(
-                    f"literal entero demasiado grande '{_corto(text)}' en línea {line}: "
-                    f"no entra en ningún entero (el más grande es el u64, hasta "
+                    tr(f"integer literal too large '{_short(text)}' on line {line}: "
+                    f"it does not fit in any integer (the largest is u64, up to "
                     f"18446744073709551615)",
+                        f"literal entero demasiado grande '{_short(text)}' en línea {line}: "
+                    f"no entra en ningún entero (el más grande es el u64, hasta "
+                    f"18446744073709551615)"),
                     line, start_col)
             value = float(text) if is_float else int(text)
             if is_float:
@@ -241,13 +266,17 @@ def tokenize(src: str):
                 # compilaría ("inf" no es un literal de C).
                 if value == float("inf"):
                     raise LexError(
-                        f"literal f64 fuera de rango '{_corto(text)}' en línea {line}: no "
-                        f"entra en un f64 (el máximo es 1.7976931348623157e308)",
+                        tr(f"f64 literal out of range '{_short(text)}' on line {line}: it does "
+                        f"not fit in an f64 (the maximum is 1.7976931348623157e308)",
+                            f"literal f64 fuera de rango '{_short(text)}' en línea {line}: no "
+                        f"entra en un f64 (el máximo es 1.7976931348623157e308)"),
                         line, start_col)
                 if value == 0.0 and any(ch in "123456789" for ch in text.lower().split("e")[0]):
                     raise LexError(
-                        f"literal f64 demasiado chico '{_corto(text)}' en línea {line}: "
-                        f"se redondea a 0.0 (el menor f64 positivo es 5e-324)",
+                        tr(f"f64 literal too small '{_short(text)}' on line {line}: "
+                        f"it rounds to 0.0 (the smallest positive f64 is 5e-324)",
+                            f"literal f64 demasiado chico '{_short(text)}' en línea {line}: "
+                        f"se redondea a 0.0 (el menor f64 positivo es 5e-324)"),
                         line, start_col)
             tokens.append(Token("num", value, line, start_col))
             continue
@@ -265,7 +294,8 @@ def tokenize(src: str):
                     line_start = i
                 elif ch == "\\":
                     if i + 1 >= n:
-                        raise LexError(f"string sin cerrar en línea {line}", line, col_at(i))
+                        raise LexError(tr(f"unterminated string on line {line}",
+                            f"string sin cerrar en línea {line}"), line, col_at(i))
                     esc = src[i + 1]
                     if esc == '"':
                         chars.append('"')
@@ -283,21 +313,25 @@ def tokenize(src: str):
                         # cortaba ahí (len("ab\0cd") daba 2 en vez de 5):
                         # el mismo programa decía cosas distintas según el backend.
                         raise LexError(
-                            f"un string no puede tener el carácter nulo (\\0) en línea {line}",
+                            tr(f"a string cannot contain the null character (\\0) on line {line}",
+                                f"un string no puede tener el carácter nulo (\\0) en línea {line}"),
                             line, col_at(i))
                     else:
                         raise LexError(
-                            f"secuencia de escape no soportada '\\{esc}' en línea {line}",
+                            tr(f"unsupported escape sequence '\\{esc}' on line {line}",
+                                f"secuencia de escape no soportada '\\{esc}' en línea {line}"),
                             line, col_at(i),
                         )
                     i += 2
                 else:
                     if ch == "\0":
-                        raise LexError(f"un string no puede tener el carácter nulo en línea {line}", line, col_at(i))
+                        raise LexError(tr(f"a string cannot contain the null character on line {line}",
+                            f"un string no puede tener el carácter nulo en línea {line}"), line, col_at(i))
                     chars.append(ch)
                     i += 1
             if i >= n:
-                raise LexError(f"string sin cerrar en línea {start_line}", start_line, start_col)
+                raise LexError(tr(f"unterminated string on line {start_line}",
+                    f"string sin cerrar en línea {start_line}"), start_line, start_col)
             text = "".join(chars)
             i += 1  # saltar comilla final
             tokens.append(Token("str", text, start_line, start_col))
@@ -315,10 +349,13 @@ def tokenize(src: str):
 
         if c == ";":
             raise LexError(
-                f"en SCAR no se usa ';' (línea {line}): cada sentencia va en su propia "
-                "línea. Saca el ';' y, si había algo después, pásalo a la línea siguiente",
+                tr(f"SCAR does not use ';' (line {line}): each statement goes on its own "
+                "line. Remove the ';' and, if something came after it, move it to the next line",
+                    f"en SCAR no se usa ';' (línea {line}): cada sentencia va en su propia "
+                "línea. Saca el ';' y, si había algo después, pásalo a la línea siguiente"),
                 line, col_at(i))
-        raise LexError(f"carácter inesperado {c!r} en línea {line}", line, col_at(i))
+        raise LexError(tr(f"unexpected character {c!r} on line {line}",
+            f"carácter inesperado {c!r} en línea {line}"), line, col_at(i))
 
     tokens.append(Token("eof", None, line, col_at(i)))
     return tokens

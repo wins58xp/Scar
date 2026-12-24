@@ -1,0 +1,62 @@
+# lib/math contra numpy y scipy: lo corre tests/test_math_numpy.py, que
+# regenera los mismos datos con su propio xorshift32 y compara cada número.
+# Cada línea: una etiqueta y los valores (f64 con todos sus dígitos).
+
+use "math"
+
+fn imprimir_m4(etq: str, k: i32, m: math.Mat4) {
+    print(etq, k, math.m4_get(m, 0, 0), math.m4_get(m, 0, 1), math.m4_get(m, 0, 2), math.m4_get(m, 0, 3), math.m4_get(m, 1, 0), math.m4_get(m, 1, 1), math.m4_get(m, 1, 2), math.m4_get(m, 1, 3), math.m4_get(m, 2, 0), math.m4_get(m, 2, 1), math.m4_get(m, 2, 2), math.m4_get(m, 2, 3), math.m4_get(m, 3, 0), math.m4_get(m, 3, 1), math.m4_get(m, 3, 2), math.m4_get(m, 3, 3))
+}
+
+fn al_azar(g: math.Rng) -> math.Mat4 {
+    let m = math.m4_zeros()
+    for f in 0..4 {
+        for c in 0..4 {
+            math.m4_set(m, f, c, math.rng_range(g, 0.0 - 1.0, 1.0))
+        }
+    }
+    return m
+}
+
+fn v3_al_azar(g: math.Rng) -> math.Vec3 {
+    return math.v3(math.rng_range(g, 0.0 - 1.0, 1.0), math.rng_range(g, 0.0 - 1.0, 1.0), math.rng_range(g, 0.0 - 1.0, 1.0))
+}
+
+fn main() {
+    let g = math.rng(20261026)
+    for k in 0..20 {
+        let a = al_azar(g)
+        let b = al_azar(g)
+        imprimir_m4("PROD", k, math.m4_mul(a, b))
+        print("DET", k, math.m4_determinant(a))
+        match math.m4_inverse(a) {
+            Some(inv) => imprimir_m4("INV", k, inv)
+            None => print("INV", k, "singular")
+        }
+    }
+    for k in 0..20 {
+        let eje = v3_al_azar(g)
+        let ang = math.rng_range(g, 0.0 - 3.0, 3.0)
+        imprimir_m4("ROT", k, math.m4_rotation(eje, ang))
+        let q1 = math.q_from_axis_angle(eje, ang)
+        let eje2 = v3_al_azar(g)
+        let ang2 = math.rng_range(g, 0.0 - 3.0, 3.0)
+        let q2 = math.q_from_axis_angle(eje2, ang2)
+        imprimir_m4("CPROD", k, math.q_to_m4(math.q_mul(q1, q2)))
+        let tt = math.rng_uniform(g)
+        imprimir_m4("SLERP", k, math.q_to_m4(math.q_slerp(q1, q2, tt)))
+        let ojo = math.v3_scale(v3_al_azar(g), 10.0)
+        let centro = v3_al_azar(g)
+        imprimir_m4("MIRAR", k, math.m4_look_at(ojo, centro, math.v3(0.0, 1.0, 0.0)))
+    }
+    for k in 0..10 {
+        let y = math.rng_range(g, 0.0 - 5.0, 5.0)
+        let x = math.rng_range(g, 0.0 - 5.0, 5.0)
+        let u = math.rng_range(g, 0.0 - 1.0, 1.0)
+        print("TRIG", k, math.atan2(y, x), math.asin(u), math.acos(u))
+    }
+    let h = math.rng(42)
+    for k in 0..1000 {
+        print("AZAR", k, math.rng_next(h))
+    }
+}

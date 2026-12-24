@@ -76,8 +76,8 @@ Los ejemplos de este libro pasan por lo mismo.
 - Si hay `clang`, lo usa con `-O3 -flto -march=native` (el binario más rápido
   para *tu* procesador); si no, y hay `gcc`, con `-O3 -march=native`; si no,
   `cc -O2`. Con `-march=native` usa las instrucciones vectoriales que tenga el
-  procesador (AVX2 en un x86 de los últimos años): en `acumular` y
-  `punto_crelu` de `i16` (capítulo 6) la diferencia es de unas 10 veces.
+  procesador (AVX2 en un x86 de los últimos años): en `accumulate` y
+  `dot_crelu` de `i16` (capítulo 6) la diferencia es de unas 10 veces.
 - Siempre con las defensas de siempre de un compilador de C (canario de pila,
   `_FORTIFY_SOURCE`, binario PIE).
 
@@ -94,19 +94,22 @@ Y estas se le dan al binario, al correrlo:
 
 | Variable               | Qué hace |
 |------------------------|----------|
-| `SCAR_TAREAS=hilos`    | cada tarea en su propio hilo del sistema, como antes de 0.2.0 |
-| `SCAR_TAREAS_HILOS=n`  | cuántos hilos se reparten las tareas (por omisión, uno por núcleo) |
-| `SCAR_PILA_KB=n`       | el tamaño de la pila de `main` y de cada tarea, en kB (por omisión 8 MB, o `ulimit -s` si es más) |
+| `SCAR_TASKS=threads`    | cada tarea en su propio hilo del sistema, como antes de 0.2.0 |
+| `SCAR_TASK_THREADS=n`  | cuántos hilos se reparten las tareas (por omisión, uno por núcleo) |
+| `SCAR_STACK_KB=n`       | el tamaño de la pila de `main` y de cada tarea, en kB (por omisión 8 MB, o `ulimit -s` si es más) |
+
+Los nombres anteriores en español (`SCAR_TAREAS`, `SCAR_TAREAS_HILOS`, `SCAR_PILA_KB`)
+ya no se leen: si alguno está puesto, el programa avisa una vez cuál es el nuevo.
 
 ```
 SCAR_CC_NATIVE=0 scar build primos.scar -o primos
 ```
 
-Y `scar build --rapido` saca los chequeos que un programa ya probado no
+Y `scar build --fast` saca los chequeos que un programa ya probado no
 necesita: un desborde de `i32` o de `i64` da la vuelta (como en C) en vez de
 ser un panic, y un índice fuera de rango (`v[i]`, `v[i] = x` con números,
-`t.leer(i)` de una `Compartida`) no se revisa. Es solo para eso, para un
-programa que ya anduvo bien sin `--rapido`: un error ahí deja de ser un panic
+`t.get(i)` de una `Shared`) no se revisa. Es solo para eso, para un
+programa que ya anduvo bien sin `--fast`: un error ahí deja de ser un panic
 con su mensaje y pasa a ser un resultado equivocado o un programa que se cae.
 Una división por cero sigue siendo un panic.
 
@@ -124,10 +127,10 @@ la interfaz gráfica), el mensaje dice cuál y cómo instalarla.
 
 ## 12.6 Ejercicios
 
-1. Compila el ejemplo del capítulo 9 (`ejemplos/09_tareas.scar`) y compara su
+1. Compila el ejemplo del capítulo 9 (`tutorial/09_tasks.scar`) y compara su
    salida con la de `scar run`.
 2. Mide con `now()` cuánto tarda contar los primos menores que un millón en
    el intérprete y en el binario.
 3. Abre el `.c` que deja `build` y busca tu función `main`.
 
-El programa de este capítulo está en `ejemplos/12_compilar.scar`.
+El programa de este capítulo está en `tutorial/12_compile.scar`.

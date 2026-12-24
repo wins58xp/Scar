@@ -1,0 +1,204 @@
+# lib/regex contra el módulo `re` de Python: lo corre tests/test_regex_python.py.
+# Lee "casos.json" (en la carpeta donde corre) con las listas "comp" (patrones a compilar),
+# "busq" (buscar / buscar_desde / al_inicio / completo), "todas" (todas, encontrar, contar),
+# "sub" (reemplazar y reemplazar_texto), "split" (dividir_n) y "escape" (escapar), y escribe
+# cada resultado en una línea "ETIQUETA k valor". Los textos van como puntos de código
+# separados por comas ("_" = texto vacío) para que no los toque ninguna codificación.
+
+use "json"
+use "regex"
+
+fn cps(s: str) -> str {
+    let n = s.len()
+    if n == 0 {
+        return "_"
+    }
+    let mut r = ""
+    for i in 0..n {
+        if i > 0 {
+            r = r + ","
+        }
+        r = r + to_str(ord(s[i]))
+    }
+    return r
+}
+
+fn sal(etiqueta: str, k: i32, valor: str) {
+    print(etiqueta + " " + to_str(k) + " " + valor)
+}
+
+fn compilar(d: json.Doc, r: str) -> Result<regex.Regex> {
+    return regex.compile_with(json.get_str(d, r + ".p"), json.get_str(d, r + ".f"))
+}
+
+fn describir(p: regex.Regex, m: regex.Match) -> str {
+    if not regex.found(m) {
+        return "NO"
+    }
+    let mut r = "OK"
+    for j in 0..(regex.group_count(p) + 1) {
+        r = r + " " + to_str(regex.group_start(m, j)) + "," + to_str(regex.group_end(m, j)) + "," + cps(regex.group(m, j))
+    }
+    return r
+}
+
+fn caso_comp(d: json.Doc, k: i32) {
+    match compilar(d, "comp." + to_str(k)) {
+        Ok(p) => {
+            sal("C", k, "OK " + to_str(regex.group_count(p)))
+        }
+        Err(e) => {
+            sal("C", k, "ERR")
+        }
+    }
+}
+
+fn caso_busq(d: json.Doc, k: i32) {
+    let r = "busq." + to_str(k)
+    let t = json.get_str(d, r + ".t")
+    let modo = json.get_str(d, r + ".modo")
+    match compilar(d, r) {
+        Ok(p) => {
+            let mut m = regex.search(p, t)
+            if modo == "desde" {
+                m = regex.search_from(p, t, to_i32(json.get_int(d, r + ".desde")))
+            }
+            if modo == "match" {
+                m = regex.match_start(p, t)
+            }
+            if modo == "full" {
+                m = regex.fullmatch(p, t)
+            }
+            let mut linea = describir(p, m)
+            let nn = if regex.found(m) { json.length(d, r + ".nombres") } else { 0 }
+            for q in 0..nn {
+                let nombre = json.get_str(d, r + ".nombres." + to_str(q))
+                linea = linea + " @" + nombre + "=" + to_str(regex.group_index(p, nombre)) + "," + cps(regex.group_by_name(p, m, nombre))
+            }
+            sal("B", k, linea)
+        }
+        Err(e) => {
+            sal("B", k, "ERR")
+        }
+    }
+}
+
+fn caso_todas(d: json.Doc, k: i32) {
+    let r = "todas." + to_str(k)
+    let t = json.get_str(d, r + ".t")
+    match compilar(d, r) {
+        Ok(p) => {
+            let v = regex.finditer(p, t)
+            let mut linea = to_str(v.len())
+            for i in 0..v.len() {
+                match v.get(i) {
+                    Some(m) => {
+                        linea = linea + " |" + describir(p, m)
+                    }
+                    None => {
+                        linea = linea + " ?"
+                    }
+                }
+            }
+            sal("T", k, linea)
+            let e = regex.findall(p, t)
+            sal("N", k, to_str(regex.count(p, t)))
+            let mut partes = ""
+            for i in 0..e.len() {
+                match e.get(i) {
+                    Some(x) => {
+                        partes = partes + cps(x) + " "
+                    }
+                    None => {
+                        partes = partes + "? "
+                    }
+                }
+            }
+            sal("E", k, to_str(e.len()) + " " + partes)
+        }
+        Err(e) => {
+            sal("T", k, "ERR")
+        }
+    }
+}
+
+fn caso_sub(d: json.Doc, k: i32) {
+    let r = "sub." + to_str(k)
+    let t = json.get_str(d, r + ".t")
+    let cuenta = to_i32(json.get_int(d, r + ".n"))
+    let tope = if cuenta == 0 { -1 } else { cuenta }
+    match compilar(d, r) {
+        Ok(p) => {
+            match regex.sub_n(p, t, json.get_str(d, r + ".tpl"), tope) {
+                Ok(s) => {
+                    sal("S", k, "OK " + cps(s))
+                }
+                Err(e) => {
+                    sal("S", k, "ERR")
+                }
+            }
+            sal("SL", k, cps(regex.sub_literal_n(p, t, json.get_str(d, r + ".lit"), tope)))
+        }
+        Err(e) => {
+            sal("S", k, "CERR")
+        }
+    }
+}
+
+fn caso_split(d: json.Doc, k: i32) {
+    let r = "split." + to_str(k)
+    let t = json.get_str(d, r + ".t")
+    let mx = to_i32(json.get_int(d, r + ".n"))
+    match compilar(d, r) {
+        Ok(p) => {
+            let v = regex.split_n(p, t, if mx == 0 { -1 } else { mx })
+            let mut linea = to_str(v.len())
+            for i in 0..v.len() {
+                match v.get(i) {
+                    Some(x) => {
+                        linea = linea + " " + cps(x)
+                    }
+                    None => {
+                        linea = linea + " ?"
+                    }
+                }
+            }
+            sal("P", k, linea)
+        }
+        Err(e) => {
+            sal("P", k, "ERR")
+        }
+    }
+}
+
+fn caso_escape(d: json.Doc, k: i32) {
+    sal("X", k, cps(regex.escape(json.get_str(d, "escape." + to_str(k)))))
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "comp") {
+                caso_comp(d, k)
+            }
+            for k in 0..json.length(d, "busq") {
+                caso_busq(d, k)
+            }
+            for k in 0..json.length(d, "todas") {
+                caso_todas(d, k)
+            }
+            for k in 0..json.length(d, "sub") {
+                caso_sub(d, k)
+            }
+            for k in 0..json.length(d, "split") {
+                caso_split(d, k)
+            }
+            for k in 0..json.length(d, "escape") {
+                caso_escape(d, k)
+            }
+        }
+    }
+}

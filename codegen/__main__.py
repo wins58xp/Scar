@@ -1,4 +1,4 @@
-"""python3 -m codegen archivo.scar salida_binario: el build nativo."""
-from codegen.compilar import main
+"""python3 -m codegen archive.scar salida_binario: el build nativo."""
+from codegen.compiler import main
 
 main()

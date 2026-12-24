@@ -13,14 +13,14 @@ static void scar_pool_reclaim(void *unused) {
         }
         scar_pool_freelist[i] = NULL;
         scar_pool_n[i] = 0;
-        node = scar_pool_previo[i];
+        node = scar_pool_prev[i];
         while (node != NULL) {
             ScarPoolNode *next = node->next;
             free(node);
             node = next;
         }
-        scar_pool_previo[i] = NULL;
-        scar_pool_previo_n[i] = 0;
+        scar_pool_prev[i] = NULL;
+        scar_pool_prev_n[i] = 0;
     }
 }
 
@@ -28,18 +28,18 @@ static void scar_pool_make_key(void) {
     pthread_key_create(&scar_pool_key, scar_pool_reclaim);
 }
 
-// scar_pool_touch_thread() se llama en CADA scar_malloc()/scar_free(),
-// así que el costo real (pthread_once + pthread_getspecific/
-// pthread_setspecific, que son llamadas reales a libpthread, no un
-// acceso nativo a TLS) tiene que pagarse UNA sola vez por hilo, no una
-// vez por alloc/free. Se cachea en esta bandera _Thread_local: el path
-// rápido (después de la primera vez en cada hilo) es solo una lectura
-// TLS nativa + un branch, sin tocar pthread para nada. La key
-// centinela (scar_pool_key/scar_pool_reclaim, ver arriba) sigue siendo
-// necesaria como el único gancho que ofrece pthread para correr
-// código al salir el hilo; esta bandera no la reemplaza, solo evita
-// volver a tocarla en cada llamada.
-// scar_pool_registered: en ScarHilo (tls.c)
+// scar_pool_touch_thread() is called on EVERY scar_malloc()/scar_free(),
+// so the real cost (pthread_once + pthread_getspecific/
+// pthread_setspecific, which are real calls into libpthread, not a
+// native TLS access) has to be paid ONCE per thread, not once
+// per alloc/free. It is cached in this _Thread_local flag: the fast
+// path (after the first time on each thread) is just a native TLS
+// read + a branch, without touching pthread at all. The sentinel
+// key (scar_pool_key/scar_pool_reclaim, see above) is still
+// needed as the only hook pthread offers to run
+// code when the thread exits; this flag does not replace it, it only avoids
+// touching it again on every call.
+// scar_pool_registered: in ScarThread (tls.c)
 
 static inline void scar_pool_touch_thread(void) {
     if (scar_pool_registered) return;

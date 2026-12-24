@@ -47,14 +47,16 @@ criterios va inyectado, igual que en `fresh_result_str.py`:
     usuario: de eso se encarga este módulo, con memoria y detección de
     ciclos)."""
 
-from parser import (
-    AssignStmt, BinOp, BreakStmt, Call, ErrExpr, ExprStmt, ExternFnDecl, FieldAccess, FnDecl, ForStmt, Ident, IfStmt,
-    IndexExpr, LetStmt, MethodCall, NoneExpr, OkExpr, PrintExpr, ReturnStmt, SliceExpr, SomeExpr, SpawnExpr, StructLit,
+from i18n import tr
+from parser import (is_enum_new, AssignStmt, BinOp, BreakStmt, Call, ExprStmt, ExternFnDecl, FieldAccess, FnDecl, ForStmt, Ident, IfStmt,
+    IndexExpr, LetStmt, MethodCall, PrintExpr, ReturnStmt, SliceExpr, SpawnExpr, StructLit,
+    EnumPayload,
     ArrayLit,
-    UnaryOp, WhileLetStmt, WhileStmt, hijos, Node,
+    UnaryOp, WhileStmt, child_nodes, Node,
 )
-from types_ import ESCALARES  # familias de tipos (types_.py)
-from types_ import COMP_MARK, arg_vec_leido
+from types_ import TypeAnn
+from types_ import SCALAR_TYPES  # familias de tipos (types_.py)
+from types_ import COMP_MARK, RC_MARKS, vec_arg_is_read
 
 FRESH = "F"
 # El `x` de `while let Some(x) = v.pop()` (también .get() y
@@ -63,7 +65,6 @@ FRESH = "F"
 # liberar el bloque; con el origen en el encabezado de cada bloque ya no hace
 # falta: los dos son simplemente frescos.
 _FRESH_ATOMS = frozenset([FRESH])
-_MALLOC_SCRUTINEE_METHODS = ("pop", "get", "recv", "try_recv")
 
 
 def param(k):
@@ -78,7 +79,7 @@ def _option_payload(ty):
     return None
 
 
-def _es_contenedor_movido(ty):
+def _is_moved_container(ty):
     """Vec<T>, Map<K,V> u Option de ellos. Una fn es dueña de
     todo valor de estos tipos que puede nombrar, salvo los parámetros que
     recibe prestados (resolve_contenedores_prestados), y esos nunca llegan a un
@@ -86,34 +87,34 @@ def _es_contenedor_movido(ty):
     cualquiera -- un parámetro,
     un local, un alias de otro (`let mut w = v`) -- entrega la propiedad al
     llamador (también `let mut w = v; if c { w = otra }; return w`)."""
-    nombre = getattr(ty, "name", None)
-    if nombre in ("Vec", "Map"):
+    name = getattr(ty, "name", None)
+    if name in ("Vec", "Map"):
         return True
     args = getattr(ty, "args", None)
-    return nombre == "Option" and bool(args) and args[0].name in ("Vec", "Map")
+    return name == "Option" and bool(args) and args[0].name in ("Vec", "Map")
 
 
-def _alias_atom(nombre):
+def _alias_atom(name):
     """Punto 3: procedencia "alias de la variable local fresca `nombre`"
     (`let b = identidad(a)` con `a` fresca). Vale como fresco al devolverse
     solo si, hasta el `return`, ni el alias ni su raíz se usaron de una forma
     que pueda moverlos (ver _Analyzer._invalidar_alias)."""
-    return ("A", nombre)
+    return ("A", name)
 
 
-def _es_alias_atom(atom):
+def _is_alias_atom(atom):
     return isinstance(atom, tuple) and atom[0] == "A"
 
 
-def _menciones_que_mueven(node, nombres, dentro_de_campo=False):
+def _moving_mentions(node, names, field_inside=False):
     """True si `node` usa alguno de `nombres` en una posición que podría
     moverlo o crearle otro alias: cualquier uso que no sea leer o escribir
     uno de sus campos (`b.w`, `b.w = ...`)."""
     if isinstance(node, Ident):
-        return node.name in nombres and not dentro_de_campo
+        return node.name in names and not field_inside
     if isinstance(node, FieldAccess):
-        return _menciones_que_mueven(node.obj, nombres, True)
-    return any(_menciones_que_mueven(h, nombres) for h in hijos(node))
+        return _moving_mentions(node.obj, names, True)
+    return any(_moving_mentions(h, names) for h in child_nodes(node))
 
 
 def _tracked(ty, ret_ty):
@@ -128,6 +129,15 @@ def _join(a, b):
         return None
     return a | b
 
+
+
+def _subst_params(t, binds):
+    """`t` con cada parámetro de tipo de `binds` reemplazado (Vec<T> -> Vec<i32>)."""
+    if t.name in binds and not t.args:
+        return binds[t.name]
+    if t.args:
+        return TypeAnn(t.name, [_subst_params(a, binds) for a in t.args])
+    return t
 
 class FnOwnership:
     """Resultado por fn/task: `fresh` (bool, el de siempre) y `ret_param`
@@ -158,10 +168,13 @@ class FnOwnership:
 
 
 class _Analyzer:
-    def __init__(self, fns, let_type, infer, is_fresh_source, is_struct=None):
+    def __init__(self, fns, let_type, infer, is_fresh_source, is_struct=None, owned_params=None):
         self.fns = fns  # nombre -> (decl, tipos de params, tipo de retorno)
+        self.owned_params = owned_params or {}
+        # los parámetros que posee la fn que se está mirando (ver _expr_prov)
+        self._owned_names = set()
         # por cada loop abierto, el estado en cada `break` (ver _block)
-        self._salidas = []
+        self._exits = []
         self.let_type = let_type
         self.infer = infer
         self.is_fresh_source = is_fresh_source
@@ -177,16 +190,24 @@ class _Analyzer:
             return None
         self.visiting.add(name)
         decl, param_types, ret_ty = self.fns[name]
+        prev_owned = self._owned_names
+        self._owned_names = {decl.params[i].name for i in self.owned_params.get(name, ())
+                             if i < len(decl.params)}
         types_env = {p.name: t for p, t in zip(decl.params, param_types)}
+        owned = self.owned_params.get(name, ())
         state = {
             # Un Vec/Map recibido es de la fn (llegó movido): devolverlo
-            # entrega la propiedad, igual que un valor fresco.
-            p.name: frozenset([FRESH]) if _es_contenedor_movido(t) else frozenset([param(i)])
+            # entrega la propiedad, igual que un valor fresco. Lo mismo un
+            # struct o enum que la fn consume (también si es porque lo devuelve).
+            p.name: frozenset([FRESH]) if (_is_moved_container(t) or i in owned) else frozenset([param(i)])
             for i, (p, t) in enumerate(zip(decl.params, param_types))
             if _tracked(t, ret_ty)
         }
         rets = []
-        self._block(decl.body, ret_ty, types_env, state, rets)
+        try:
+            self._block(decl.body, ret_ty, types_env, state, rets)
+        finally:
+            self._owned_names = prev_owned
         self.visiting.discard(name)
         ret_set = frozenset()
         for r in rets:
@@ -208,17 +229,14 @@ class _Analyzer:
         nunca es fresco)."""
         if self.is_fresh_source(expr, ret_ty, types_env):
             return frozenset([FRESH])
-        payload_ty = _option_payload(ret_ty)
-        if payload_ty is not None:
-            # `None` no lleva nada propio (vacuamente fresco); `Some(e)`
-            # es tan fresco como `e` visto como U.
-            if isinstance(expr, NoneExpr):
-                return frozenset([FRESH])
-            if isinstance(expr, SomeExpr):
-                return self._expr_prov(expr.expr, payload_ty, types_env, state,
-                                       at_return, self_name)
+        if isinstance(expr, EnumPayload) and (getattr(expr, "payload_view", False)
+                                           or getattr(expr, "payload_copy", False)):
+            # lo que liga un brazo de match: una copia propia, o una vista que,
+            # si sale de la fn (return), el codegen saca de la casilla del
+            # enum (Enums._let_dato_de_enum): en los dos casos, de quien la recibe
+            return frozenset([FRESH])
         if isinstance(expr, Call) and isinstance(expr.callee, Ident):
-            if getattr(expr.callee, "es_valor_fn", False):
+            if getattr(expr.callee, "is_fn_value", False):
                 # contrato del tipo fn(...): lo que devuelve una
                 # llamada a través de un valor fn es siempre nuevo
                 return frozenset([FRESH])
@@ -239,15 +257,22 @@ class _Analyzer:
                 out = out | sub
             return out
         if isinstance(expr, Ident):
+            if state.get(("payload", expr.name)):
+                return frozenset([FRESH])
             p = state.get(expr.name)
             if p is None:
                 return None
-            if at_return and any(_es_alias_atom(a) for a in p):
+            if at_return and any(_is_alias_atom(a) for a in p):
                 # el alias sigue válido (si no, _invalidar_alias lo habría
                 # borrado): devolverlo entrega el objeto fresco de su raíz
-                p = frozenset(FRESH if _es_alias_atom(a) else a for a in p)
-            if _es_contenedor_movido(ret_ty):
+                p = frozenset(FRESH if _is_alias_atom(a) else a for a in p)
+            if _is_moved_container(ret_ty):
                 return p  # ver _es_contenedor_movido: todo Vec/Map nombrable es propio
+            if expr.name in self._owned_names and p <= _FRESH_ATOMS:
+                # un parámetro que la fn posee (lo consume o lo devuelve): `let m = p`
+                # le mueve la propiedad a m (el checker mueve p, el codegen le pasa
+                # el flag), así que m no es un alias sino la nueva dueña
+                return p
             if (p & _FRESH_ATOMS) and not (at_return or expr.name == self_name):
                 # `let b = a` con `a` fresca: dos nombres para el mismo objeto.
                 # Solo `a` es fresca; `b` queda como su alias (ver _alias_atom).
@@ -264,146 +289,90 @@ class _Analyzer:
             # el campo y libera `a` entera (Codegen._take_owned_field), así
             # que lo devuelto es propio de quien llama.
             p = state.get(("local", expr.obj.name))
+            if p is None and at_return and expr.obj.name in self._owned_names:
+                # `return c.campo` with c a parameter that the fn owns (it keeps
+                # it): the codegen takes the field out and frees c whole
+                # (_take_owned_field, with the flag of the parameter), so what
+                # comes back belongs to the caller, as with a local owner
+                # (before, the caller did not free it).
+                p = frozenset([FRESH])
             if p is not None and p and p <= _FRESH_ATOMS:
                 return frozenset([FRESH])
         if (type(expr).__name__ == "FieldAccess"
-                and ret_ty is not None and ret_ty.name not in ESCALARES):
+                and ret_ty is not None and ret_ty.name not in SCALAR_TYPES):
             # El campo de un temporal fresco
             # (`mk().dato`, `F { .. }.e`) lo saca el codegen del temporal
             # (Codegen._sacar_campo_de_temporal): es propio.
-            raiz = expr
-            while type(raiz).__name__ == "FieldAccess":
-                raiz = raiz.obj
-            if type(raiz).__name__ == "StructLit":
+            root = expr
+            while type(root).__name__ == "FieldAccess":
+                root = root.obj
+            if type(root).__name__ in ("StructLit", "EnumNew"):
                 return frozenset([FRESH])
-            if isinstance(raiz, Call) and isinstance(raiz.callee, Ident):
-                r = self.resolve(raiz.callee.name)
+            if isinstance(root, Call) and isinstance(root.callee, Ident):
+                r = self.resolve(root.callee.name)
                 if r is not None and r.ret_set is not None and r.ret_set and r.ret_set <= _FRESH_ATOMS:
                     return frozenset([FRESH])
         return None
 
-    def _bind_while_let(self, stmt, ret_ty, types_env, state):
-        """`while let Some(x) = v.pop()` (o .get()/.recv()): en cada vuelta `x`
-        es una copia propia -> {FRESH}. Cualquier
-        otro `while let` deja a `x` sin procedencia conocida (como antes). El
-        patrón se vuelve a ligar en cada pasada: no arrastra estado entre
-        vueltas."""
-        if not isinstance(stmt, WhileLetStmt):
-            return
-        name = stmt.pattern
-        opt_ty = self.infer(stmt.expr, types_env)
-        inner = opt_ty.args[0] if (opt_ty is not None and getattr(opt_ty, "args", None)) else None
-        if inner is not None:
-            types_env[name] = inner
-        if (inner is not None and inner == ret_ty
-                and isinstance(stmt.expr, MethodCall)
-                and stmt.expr.method in _MALLOC_SCRUTINEE_METHODS):
-            state[name] = frozenset([FRESH])
-        elif (inner is not None and inner == ret_ty and isinstance(stmt.expr, Ident)
-                and state.get(("opt", stmt.expr.name)) == _FRESH_ATOMS):
-            # `let mut o = t.get(0)` ... `while let Some(x) = o`:
-            # mismo valor propio que `while let Some(x) = t.get(0)`, a
-            # través de una variable que solo recibió valores frescos.
-            # Devolver `x` lo saca de `o` (Codegen._emit_take).
-            state[name] = frozenset([FRESH])
-        elif inner is not None and inner == ret_ty and getattr(stmt, "copia_ligada", False):
-            # Un Vec/Map prestado por un while let que el cuerpo
-            # mueve (devolverlo es moverlo) se liga como copia propia (lo
-            # marca el checker): devolverlo entrega algo nuevo.
-            state[name] = frozenset([FRESH])
-        else:
-            state.pop(name, None)
-        # La ligada es el struct de adentro de un Option propio (`while let
-        # Some(s) = v.get(i)`, o el match sobre él, que va por una variable
-        # oculta que solo recibió ese valor): como una dueña local fresca, un
-        # `return s.campo` entrega ese campo, que el codegen saca de s
-        # (Codegen._raiz_con_campos_propios). Sin esto, quien llamaba no
-        # liberaba lo devuelto.
-        opt_fresco = (isinstance(stmt.expr, MethodCall)
-                      and stmt.expr.method in _MALLOC_SCRUTINEE_METHODS) or (
-            isinstance(stmt.expr, Ident) and state.get(("optlocal", stmt.expr.name)) == _FRESH_ATOMS)
-        if inner is not None and self.is_struct is not None and self.is_struct(inner) and opt_fresco:
-            state[("local", name)] = frozenset([FRESH])
-        else:
-            state.pop(("local", name), None)
-
-    def _opt_fuente(self, ty, ret_ty):
-        """Option<S> o Result<S> con S el struct que devuelve la fn: el único
-        caso donde el codegen saca el contenido al devolver la ligada de un
-        while-let (solo para struct). Result entra por el `match` sobre un
-        Result (`Ok(r) => { return r }`), que enum_match baja a un while let
-        con el patrón Ok sobre una variable oculta: un Result tiene la forma
-        de un Option."""
-        payload = _option_payload(ty)
-        if payload is None and getattr(ty, "name", None) == "Result" and getattr(ty, "args", None):
-            payload = ty.args[0]
-        return (self.is_struct is not None and ret_ty is not None
-                and payload == ret_ty and self.is_struct(ret_ty))
-
-    def _opt_fresca(self, expr, ty, types_env):
-        if isinstance(expr, NoneExpr):
-            return True
-        if isinstance(expr, MethodCall) and expr.method in _MALLOC_SCRUTINEE_METHODS:
-            return True
-        if (getattr(ty, "name", None) == "Result" and isinstance(expr, Call)
-                and isinstance(expr.callee, Ident) and not getattr(expr.callee, "es_valor_fn", False)):
-            # un Result<S> que entrega una fn que siempre lo arma nuevo (su
-            # propio análisis lo dice: `return Ok(nuevo)`, `return otra()?`):
-            # la variable que lo recibe es su dueña, y el contenido también
-            r = self.resolve(expr.callee.name)
-            if r is not None and r.fresh:
-                return True
-        return bool(self.is_fresh_source(expr, ty, types_env))
-
-    def _marcar_opt(self, nombre, expr, ty, ret_ty, types_env, state):
-        if self._opt_fuente(ty, ret_ty) and self._opt_fresca(expr, ty, types_env):
-            state[("opt", nombre)] = _FRESH_ATOMS
-        else:
-            state.pop(("opt", nombre), None)
-        # un Option<S> propio de cualquier struct S (no solo el que devuelve la
-        # fn): la ligada de un while let sobre él es una dueña local, y un
-        # `return s.campo` entrega ese campo (ver _bind_while_let)
-        payload = _option_payload(ty)
-        if (payload is not None and self.is_struct is not None and self.is_struct(payload)
-                and self._opt_fresca(expr, ty, types_env)):
-            state[("optlocal", nombre)] = _FRESH_ATOMS
-        else:
-            state.pop(("optlocal", nombre), None)
-
     # ---- recorrido ----
-    def _invalidar_alias(self, stmt, state):
+    def _invalidate_alias(self, stmt, state):
         """Punto 3: borra la procedencia de todo alias (_alias_atom) cuyo
         nombre o raíz este statement use de una forma que pueda moverlo. Un
         `return` del alias mismo no lo invalida (es justo el caso que se
         quiere reconocer)."""
         if isinstance(stmt, ReturnStmt) and isinstance(stmt.expr, Ident):
             return
-        for nombre, p in list(state.items()):
+        for name, p in list(state.items()):
             if p is None:
                 continue
-            raices = {a[1] for a in p if _es_alias_atom(a)}
-            if raices and _menciones_que_mueven(stmt, raices | {nombre}):
-                state.pop(nombre, None)
+            roots = {a[1] for a in p if _is_alias_atom(a)}
+            if roots and _moving_mentions(stmt, roots | {name}):
+                state.pop(name, None)
 
     def _block(self, block, ret_ty, types_env, state, rets):
         for stmt in block.stmts:
-            self._invalidar_alias(stmt, state)
+            self._invalidate_alias(stmt, state)
             if isinstance(stmt, LetStmt):
                 ty = self.let_type(stmt, types_env)
                 if ty is None:
                     continue
                 types_env[stmt.name] = ty
+                # the data of an enum bound by an arm (a view the arm can take
+                # out, or a copy of its own): moving that variable hands the data
+                # over (the codegen takes it out of its slot), so it is new for
+                # whoever gets it, not an alias (Paso 6d.1: `while let Some(x) = o
+                # { g = x  o = None }`, which the old `while let` knew)
+                if (isinstance(stmt.expr, EnumPayload) and (getattr(stmt.expr, "payload_view", False)
+                                                           or getattr(stmt.expr, "payload_copy", False))):
+                    state[("payload", stmt.name)] = frozenset([FRESH])
+                else:
+                    state.pop(("payload", stmt.name), None)
+                moved_from = None
+                if (isinstance(stmt.expr, Ident) and self.is_struct is not None and self.is_struct(ty)
+                        and state.get(stmt.expr.name) and state[stmt.expr.name] <= _FRESH_ATOMS):
+                    # `let mut a = vacio` con vacio un struct o enum que es de la fn: el checker
+                    # mueve vacio y el codegen le pasa la propiedad a `a` (scar_live_drop de
+                    # vacio). Así que `a` es la nueva dueña, no un alias; vacio ya no es nada.
+                    # (Antes era un alias: un `a = nuevo(..)` dentro de un if lo borraba y la
+                    # fn dejaba de "devolver algo nuevo"; quien llamaba no lo soltaba.)
+                    moved_from = stmt.expr.name
                 if _tracked(ty, ret_ty):
-                    p = self._expr_prov(stmt.expr, ty, types_env, state, False)
+                    p = (state[moved_from] if moved_from is not None
+                         else self._expr_prov(stmt.expr, ty, types_env, state, False))
                     if p is None:
                         state.pop(stmt.name, None)
                     else:
                         state[stmt.name] = p
                 else:
                     state.pop(stmt.name, None)
+                if moved_from is not None:
+                    # movida: ya no aporta nada (vacío, no "no se sabe"). El checker no deja
+                    # usarla después; al juntar las ramas de un if vale lo de la otra rama.
+                    state[moved_from] = frozenset()
+                    state.pop(("local", moved_from), None)
                 # dueña local de otro tipo construida acá mismo: un `return
                 # nombre.campo` entrega ese campo (ver _expr_prov/FieldAccess)
-                if isinstance(stmt.expr, StructLit):
+                if isinstance(stmt.expr, StructLit) or is_enum_new(stmt.expr) or moved_from is not None:
                     state[("local", stmt.name)] = frozenset([FRESH])
                 elif self.is_struct is not None and self.is_struct(ty):
                     # También una dueña local que sale de una fn que
@@ -415,12 +384,9 @@ class _Analyzer:
                         state.pop(("local", stmt.name), None)
                 else:
                     state.pop(("local", stmt.name), None)
-                self._marcar_opt(stmt.name, stmt.expr, ty, ret_ty, types_env, state)
             elif isinstance(stmt, AssignStmt):
                 if isinstance(stmt.target, Ident):
                     state.pop(("local", stmt.target.name), None)
-                    self._marcar_opt(stmt.target.name, stmt.expr, types_env.get(stmt.target.name),
-                                     ret_ty, types_env, state)
                 if isinstance(stmt.target, Ident) and _tracked(types_env.get(stmt.target.name), ret_ty):
                     nm = stmt.target.name
                     p = self._expr_prov(stmt.expr, types_env[nm], types_env, state, False, self_name=nm)
@@ -437,8 +403,8 @@ class _Analyzer:
                 # (Lo que viene después en este bloque es código muerto; si se
                 # sigue recorriendo, solo agrega estados posibles: del lado
                 # conservador.)
-                if self._salidas:
-                    self._salidas[-1].append(dict(state))
+                if self._exits:
+                    self._exits[-1].append(dict(state))
             elif isinstance(stmt, IfStmt):
                 then_types, then_state = dict(types_env), dict(state)
                 self._block(stmt.then_block, ret_ty, then_types, then_state, rets)
@@ -451,17 +417,16 @@ class _Analyzer:
                 types_env.update(else_types)
                 for nm in set(then_state) | set(else_state):
                     state[nm] = _join(then_state.get(nm), else_state.get(nm))
-            elif isinstance(stmt, (WhileStmt, WhileLetStmt, ForStmt)):
+            elif isinstance(stmt, (WhileStmt, ForStmt)):
                 base = dict(state)
                 fp = dict(state)
                 for _ in range(len(fp) + 4):
                     probe_types, probe_state = dict(types_env), dict(fp)
-                    self._bind_while_let(stmt, ret_ty, probe_types, probe_state)
-                    self._salidas.append([])
+                    self._exits.append([])
                     try:
                         self._block(stmt.body, ret_ty, probe_types, probe_state, [])
                     finally:
-                        self._salidas.pop()
+                        self._exits.pop()
                     merged = {nm: _join(base.get(nm), probe_state.get(nm))
                               for nm in set(base) | set(probe_state)}
                     if merged == fp:
@@ -471,29 +436,30 @@ class _Analyzer:
                     # Tope defensivo (no debería alcanzarse): lado conservador.
                     fp = {nm: None for nm in fp}
                 final_types, final_state = dict(types_env), dict(fp)
-                self._bind_while_let(stmt, ret_ty, final_types, final_state)
-                self._salidas.append([])
+                self._exits.append([])
                 try:
                     self._block(stmt.body, ret_ty, final_types, final_state, rets)
                 finally:
-                    salidas = self._salidas.pop()
+                    exits = self._exits.pop()
                 types_env.update(final_types)
                 # A lo que sigue al loop se llega sin vueltas (base),
                 # al terminar una vuelta (final_state) o por cada `break`. Antes
                 # de `break` solo existían las dos primeras: `if x { r = alias;
                 # break } r = fresco` dejaba r "siempre fresca" aunque el loop
                 # podía salir con el alias.
-                for est in [final_state] + salidas:
+                for est in [final_state] + exits:
                     base = {nm: _join(base.get(nm), est.get(nm)) for nm in set(base) | set(est)}
                 state.update(base)
 
 
-def resolve_fn_ownership(fns, let_type, infer, is_fresh_source, is_struct=None):
+def resolve_fn_ownership(fns, let_type, infer, is_fresh_source, is_struct=None, owned_params=None):
     """`fns`: nombre -> (decl, tipos de los parámetros, tipo de retorno), solo
     las fn/task cuyo retorno el llamador considera ownable. Devuelve nombre ->
     FnOwnership para todas ellas. `is_struct(ty)`: si el tipo es un struct de
-    usuario (sin él, ese caso queda como antes)."""
-    a = _Analyzer(fns, let_type, infer, is_fresh_source, is_struct)
+    usuario (sin él, ese caso queda como antes). `owned_params`: nombre ->
+    índices de los parámetros que la fn recibe como dueña (resolve_consumed_params):
+    devolver uno entrega la propiedad, como un valor fresco."""
+    a = _Analyzer(fns, let_type, infer, is_fresh_source, is_struct, owned_params)
     for name in fns:
         a.resolve(name)
     return a.result
@@ -528,12 +494,12 @@ _CONSUMING_METHODS_LAST_ARG = {"push": 0, "set": -1, "insert": -1, "send": 0, "r
 
 
 class _ConsumeFinder:
-    def __init__(self, fns, is_struct_type, option_payload=False, struct_fields=None, prestados=None):
+    def __init__(self, fns, is_struct_type, struct_fields=None, borrowed=None):
         self.fns = fns  # nombre -> (decl, tipos de params)
         # nombre -> índices de los parámetros Vec/Map que la fn recibe
         # prestados (resolve_contenedores_prestados): pasarle `p.lista` en uno
         # de esos no se lleva nada de p.
-        self.prestados = prestados or {}
+        self.borrowed_map = borrowed or {}
         self.is_struct_type = is_struct_type
         # nombre de struct -> {campo: TypeAnn}. Con esto, mover un campo
         # no-Copy de un parámetro ('let s = p.serie', push(p.serie), return
@@ -542,20 +508,16 @@ class _ConsumeFinder:
         # tabla (None) no se detecta (comportamiento anterior).
         self.struct_fields = struct_fields
         self.param_types = {}
-        # Modo "contenido de un Option<Struct>" (ver
-        # resolve_consumed_option_params): el `x` de `while let Some(x) = p`
-        # es alias de p, y devolverlo también cuenta como consumirlo.
-        self.option_payload = option_payload
         self.result = {name: frozenset() for name in fns}
         # Por qué la fn se queda con cada parámetro (el primer
         # motivo que se encontró, con su línea), para el mensaje de error del
         # llamador. nombre -> {índice: texto}.
-        self.motivos = {name: {} for name in fns}
-        self._actual = None
-        self._nombres = {}
+        self.reasons = {name: {} for name in fns}
+        self._current = None
+        self._names = {}
         # El campo al que se le asigna el resultado de la sentencia que se está mirando
         # (`p.v = f(p.v)` saca p.v y lo vuelve a poner: no se lleva nada)
-        self._repone = None
+        self._restores = None
 
     def run(self):
         changed = True
@@ -568,9 +530,9 @@ class _ConsumeFinder:
                     continue
                 found = set()
                 self.param_types = {i: t for i, t in enumerate(param_types)}
-                self._vars_fn = _variables_de_fn(decl, self.fns)
-                self._actual = name
-                self._nombres = {i: p.name for p, i in ((p, i) for i, p in enumerate(decl.params))}
+                self._vars_fn = _fn_variables(decl, self.fns)
+                self._current = name
+                self._names = {i: p.name for p, i in ((p, i) for i, p in enumerate(decl.params))}
                 self._block(decl.body, dict(idx), found)
                 fs = frozenset(found)
                 if fs != self.result[name]:
@@ -578,72 +540,117 @@ class _ConsumeFinder:
                     changed = True
         return self.result
 
-    def _consume(self, found, k, nodo, que):
+    def _consume(self, found, k, node, que):
         """`k` se consume en algún camino (`que`: cómo, para el mensaje)."""
         found.add(k)
-        linea = getattr(nodo, "line", None)
-        donde = f" (línea {linea})" if linea else ""
-        self.motivos[self._actual].setdefault(k, f"{que}{donde}")
+        line = getattr(node, "line", None)
+        where = tr(f" (line {line})",
+            f" (línea {line})") if line else ""
+        self.reasons[self._current].setdefault(k, f"{que}{where}")
 
     def _param_of(self, expr, alias):
         if isinstance(expr, Ident):
             return alias.get(expr.name)
         return None
 
+    # El dato compuesto que liga un brazo de match sobre un parámetro enum
+    # (`match p { Pt(q) => ... }`, paso 2b de la 2.7) es una vista de adentro
+    # de p: llevárselo (guardarlo, devolverlo, pasarlo a quien se lo queda) se
+    # lleva una parte de p, como `let s = p.campo`. Va en `alias` con la clave
+    # ("dato", nombre) -> (índice de p, tipo del dato), así sigue los scopes.
+    @staticmethod
+    def _payload_of(expr, alias):
+        if isinstance(expr, Ident):
+            return alias.get(("dato", expr.name))
+        return None
+
+    def _root_param(self, e, alias):
+        """(índice, tipo) de la raíz Ident `e`: un parámetro (o un alias de él)
+        o un dato ligado de uno. None si no es ninguno."""
+        k = self._param_of(e, alias)
+        if k is not None:
+            return k, self.param_types.get(k)
+        return self._payload_of(e, alias)
+
+    def _param_view(self, expr, alias):
+        """Si `expr` es `EnumDato(p, ...)` (o de un campo de p) que el brazo se
+        puede llevar, (índice de p, tipo del dato); si no, None."""
+        if not (isinstance(expr, EnumPayload) and getattr(expr, "payload_view", False)):
+            return None
+        e = expr.value_ref
+        while isinstance(e, FieldAccess):
+            e = e.obj
+        r = self._root_param(e, alias)
+        if r is None:
+            return None
+        pty = getattr(expr, "payload_type", None)
+        params = getattr(expr, "enum_params", None)
+        if pty is not None and params and e is expr.value_ref and r[1] is not None \
+                and r[1].name == expr.enum and len(r[1].args) == len(params):
+            # un enum genérico (pieza 3): el dato con los T del parámetro
+            # (`a: Arbol<i32>`, `Hoja(x)`: x es un i32, una copia, no una vista)
+            pty = _subst_params(pty, dict(zip(params, r[1].args)))
+            if pty.is_copy() or pty.name == "str":
+                return None
+        return r[0], pty
+
     def _param_field_moved(self, expr, alias):
         """si `expr` es `p.c1.c2...` con `p` alias de un parámetro y el
         campo final no es Copy, devuelve el índice de p (moverlo consume p)."""
         if self.struct_fields is None or not isinstance(expr, FieldAccess):
             return None
-        campos = []
+        fields = []
         e = expr
         while isinstance(e, FieldAccess):
-            campos.append(e.field)
+            fields.append(e.field)
             e = e.obj
-        k = self._param_of(e, alias)
-        if k is None:
+        r = self._root_param(e, alias)
+        if r is None:
             return None
-        ty = self.param_types.get(k)
-        for c in reversed(campos):
+        k, ty = r
+        for c in reversed(fields):
             if ty is None:
                 return None
             ty = self.struct_fields.get(ty.name, {}).get(c)
         if ty is None or ty.is_copy():
             return None
-        if ty.name == COMP_MARK:
-            # una Compartida no se mueve nunca (como en _move_if_needed): pasar
+        if ty.name in RC_MARKS:
+            # un Shared/GpuVec no se mueve nunca (como en _move_if_needed): pasar
             # `p.tt` a una task o a una fn la comparte, y p sigue siendo de quien
             # la prestó
             return None
         return k
 
-    def _campo_contenedor_de_param(self, expr, alias, solo_option=False):
+    def _param_container_field(self, expr, alias, only_option=False):
         """Como _param_field_moved, pero solo si el campo es un Vec/Map (u
         Option de ellos; con solo_option, solo un Option de ellos): el índice del
         parámetro, o None."""
         if self.struct_fields is None or not isinstance(expr, FieldAccess):
             return None
-        campos = []
+        fields = []
         e = expr
         while isinstance(e, FieldAccess):
-            campos.append(e.field)
+            fields.append(e.field)
             e = e.obj
         k = self._param_of(e, alias)
         if k is None:
             return None
         ty = self.param_types.get(k)
-        for c in reversed(campos):
+        for c in reversed(fields):
             if ty is None:
                 return None
             ty = self.struct_fields.get(ty.name, {}).get(c)
-        if ty is None or not _es_contenedor_movido(ty):
+        if ty is None or not _is_moved_container(ty):
             return None
-        if solo_option and ty.name != "Option":
+        if only_option and ty.name != "Option":
             return None
         return k
 
     def _consumed_of(self, expr, alias):
         k = self._param_of(expr, alias)
+        if k is None:
+            d = self._payload_of(expr, alias)
+            k = d[0] if d is not None else None
         if k is None:
             k = self._param_field_moved(expr, alias)
         return k
@@ -658,19 +665,34 @@ class _ConsumeFinder:
             kc = self._param_field_moved(stmt.expr, alias)
             if kc is not None:
                 # `let s = p.campo` mueve una parte de p
-                self._consume(found, kc, stmt, f"`let {stmt.name} = {_texto_campo(stmt.expr)}` se lleva un campo de '{self._nombres.get(kc)}'")
+                self._consume(found, kc, stmt, tr(f"takes a field of '{self._names.get(kc)}' with `let {stmt.name} = {_field_text(stmt.expr)}`",
+                    f"`let {stmt.name} = {_field_text(stmt.expr)}` se lleva un campo de '{self._names.get(kc)}'"))
+            d = self._payload_of(stmt.expr, alias)
+            if d is not None:
+                # `let r = q` con q un dato ligado de p: r se lleva ese dato
+                self._consume(found, d[0], stmt, tr(f"takes data of '{self._names.get(d[0])}' with `let {stmt.name} = {stmt.expr.name}`",
+                    f"`let {stmt.name} = {stmt.expr.name}` se lleva un dato de '{self._names.get(d[0])}'"))
+            alias.pop(("dato", stmt.name), None)
+            view = self._param_view(stmt.expr, alias)
+            if view is not None:
+                alias[("dato", stmt.name)] = view
             k = self._param_of(stmt.expr, alias)
             if k is not None:
                 alias[stmt.name] = k  # `let x = p`: x es p
             else:
                 alias.pop(stmt.name, None)
         elif isinstance(stmt, AssignStmt):
-            self._repone = _texto_campo(stmt.target) if isinstance(stmt.target, FieldAccess) else None
+            self._restores = _field_text(stmt.target) if isinstance(stmt.target, FieldAccess) else None
             self._expr(stmt.expr, alias, found)
-            self._repone = None
+            self._restores = None
             kc = self._param_field_moved(stmt.expr, alias)
             if kc is not None:
-                self._consume(found, kc, stmt, f"asigna {_texto_campo(stmt.expr)} a otro lado: se lleva un campo de '{self._nombres.get(kc)}'")
+                self._consume(found, kc, stmt, tr(f"assigns {_field_text(stmt.expr)} elsewhere: it takes a field of '{self._names.get(kc)}'",
+                    f"asigna {_field_text(stmt.expr)} a otro lado: se lleva un campo de '{self._names.get(kc)}'"))
+            d = self._payload_of(stmt.expr, alias)
+            if d is not None:
+                self._consume(found, d[0], stmt, tr(f"assigns '{stmt.expr.name}', data of '{self._names.get(d[0])}', elsewhere",
+                    f"asigna '{stmt.expr.name}', un dato de '{self._names.get(d[0])}', a otro lado"))
             k = self._param_of(stmt.expr, alias)
             if isinstance(stmt.target, Ident):
                 # Sobre-aproximación a propósito: si `x` alguna vez fue p,
@@ -680,7 +702,8 @@ class _ConsumeFinder:
                     alias[stmt.target.name] = k
             elif k is not None:
                 # `obj.campo = p`: p queda embebido en obj
-                self._consume(found, k, stmt, f"guarda '{self._nombres.get(k)}' en el campo de otro struct")
+                self._consume(found, k, stmt, tr(f"stores '{self._names.get(k)}' in the field of another struct",
+                    f"guarda '{self._names.get(k)}' en el campo de otro struct"))
             else:
                 self._expr(stmt.target, alias, found)
         elif isinstance(stmt, IfStmt):
@@ -688,28 +711,32 @@ class _ConsumeFinder:
             self._block(stmt.then_block, dict(alias), found)
             if stmt.else_block is not None:
                 self._block(stmt.else_block, dict(alias), found)
-        elif isinstance(stmt, (WhileStmt, WhileLetStmt, ForStmt)):
+        elif isinstance(stmt, (WhileStmt, ForStmt)):
             for attr in ("cond", "expr", "start", "end"):
                 if hasattr(stmt, attr):
                     self._expr(getattr(stmt, attr), alias, found)
             body_alias = dict(alias)
-            if self.option_payload and isinstance(stmt, WhileLetStmt):
-                k = self._param_of(stmt.expr, alias)
-                if k is not None:
-                    body_alias[stmt.pattern] = k
-                else:
-                    body_alias.pop(stmt.pattern, None)
             self._block(stmt.body, body_alias, found)
-        elif self.option_payload and isinstance(stmt, ReturnStmt):
+        elif isinstance(stmt, ReturnStmt):
             k = self._param_of(stmt.expr, alias)
             if k is not None:
-                self._consume(found, k, stmt, f"devuelve el contenido de '{self._nombres.get(k)}'")
-            self._expr(stmt.expr, alias, found)
-        elif isinstance(stmt, ReturnStmt):
+                # `return p`: devolver el parámetro es quedárselo y entregarlo. La
+                # fn es su dueña y lo suelta en los caminos que devuelven otra cosa;
+                # quien llama recibe siempre un valor propio. Así nadie tiene que
+                # preguntar al correr si el resultado es el mismo objeto que el
+                # argumento (la identidad era la del puntero): por valor,
+                # dos valores no tienen identidad.
+                self._consume(found, k, stmt, tr(f"returns '{self._names.get(k)}'",
+                    f"devuelve '{self._names.get(k)}'"))
             kc = self._param_field_moved(stmt.expr, alias)
             if kc is not None:
                 # `return p.campo` saca una parte de p
-                self._consume(found, kc, stmt, f"devuelve {_texto_campo(stmt.expr)}, un campo de '{self._nombres.get(kc)}'")
+                self._consume(found, kc, stmt, tr(f"returns {_field_text(stmt.expr)}, a field of '{self._names.get(kc)}'",
+                    f"devuelve {_field_text(stmt.expr)}, un campo de '{self._names.get(kc)}'"))
+            d = self._payload_of(stmt.expr, alias)
+            if d is not None:
+                self._consume(found, d[0], stmt, tr(f"returns '{stmt.expr.name}', data of '{self._names.get(d[0])}'",
+                    f"devuelve '{stmt.expr.name}', un dato de '{self._names.get(d[0])}'"))
             self._expr(stmt.expr, alias, found)
         else:
             for v in vars(stmt).values():
@@ -719,7 +746,7 @@ class _ConsumeFinder:
         if expr is None or isinstance(expr, (str, int, float, bool)):
             return
         if isinstance(expr, (list, tuple, dict)):
-            for e in hijos(expr):  # también los campos de un struct literal
+            for e in child_nodes(expr):  # también los campos de un struct literal
                 self._expr(e, alias, found)
             return
         if isinstance(expr, MethodCall):
@@ -727,50 +754,60 @@ class _ConsumeFinder:
             if pos is not None and expr.args:
                 k = self._consumed_of(expr.args[pos], alias)
                 if k is not None:
-                    self._consume(found, k, expr, f"guarda '{self._nombres.get(k)}' con .{expr.method}()")
+                    self._consume(found, k, expr, tr(f"stores '{self._names.get(k)}' with .{expr.method}()",
+                        f"guarda '{self._names.get(k)}' con .{expr.method}()"))
         elif isinstance(expr, StructLit):
             for v in expr.fields.values():
                 k = self._consumed_of(v, alias)
                 if k is not None:
-                    self._consume(found, k, expr, f"pone '{self._nombres.get(k)}' adentro de un {expr.name} nuevo")
+                    self._consume(found, k, expr, tr(f"puts '{self._names.get(k)}' inside a new {expr.name}",
+                        f"pone '{self._names.get(k)}' adentro de un {expr.name} nuevo"))
+        elif is_enum_new(expr):
+            for v in expr.args:
+                k = self._consumed_of(v, alias)
+                if k is not None:
+                    # el mismo texto para toda variante (Some(...) o Rect(...)): envolver
+                    self._consume(found, k, expr, tr(f"wraps '{self._names.get(k)}' in {expr.variant}(...)",
+                        f"envuelve '{self._names.get(k)}' en {expr.variant}(...)"))
         elif isinstance(expr, ArrayLit):
             # [a, b]: cada elemento se empuja al Vec nuevo (como .push)
             for v in expr.elems:
                 k = self._consumed_of(v, alias)
                 if k is not None:
-                    self._consume(found, k, expr, f"pone '{self._nombres.get(k)}' adentro de un arreglo [..]")
-        elif isinstance(expr, (SomeExpr, OkExpr, ErrExpr)):
-            k = self._consumed_of(expr.expr, alias)
-            if k is not None:
-                envoltura = {"SomeExpr": "Some", "OkExpr": "Ok", "ErrExpr": "Err"}[type(expr).__name__]
-                self._consume(found, k, expr, f"envuelve '{self._nombres.get(k)}' en {envoltura}(...)")
+                    self._consume(found, k, expr, tr(f"puts '{self._names.get(k)}' inside an array [..]",
+                        f"pone '{self._names.get(k)}' adentro de un arreglo [..]"))
         elif isinstance(expr, SpawnExpr):
             call = expr.call
             for a in getattr(call, "args", ()):
                 k = self._consumed_of(a, alias)
                 if k is not None:
-                    self._consume(found, k, expr, f"le pasa '{self._nombres.get(k)}' a una task")
+                    self._consume(found, k, expr, tr(f"passes '{self._names.get(k)}' to a task",
+                        f"le pasa '{self._names.get(k)}' a una task"))
         elif isinstance(expr, Call) and isinstance(expr.callee, Ident):
             consumed = self.result.get(expr.callee.name, frozenset())
-            destino = self.fns.get(expr.callee.name)
-            tipos = destino[1] if destino is not None else ()
+            target = self.fns.get(expr.callee.name)
+            kinds = target[1] if target is not None else ()
             for j, a in enumerate(expr.args):
                 if j in consumed:
                     k = self._consumed_of(a, alias)
                     if k is not None:
-                        self._consume(found, k, expr, f"le pasa '{self._nombres.get(k)}' a {expr.callee.name}(), que se queda con él")
-                elif (destino is None and expr.callee.name in getattr(self, "_vars_fn", ())
-                        and self._campo_contenedor_de_param(a, alias, solo_option=True) is not None):
+                        self._consume(found, k, expr, tr(f"passes '{self._names.get(k)}' to {expr.callee.name}(), which keeps it",
+                            f"le pasa '{self._names.get(k)}' a {expr.callee.name}(), que se queda con él"))
+                elif (target is None and expr.callee.name in getattr(self, "_vars_fn", ())
+                        and self._param_container_field(a, alias, only_option=True) is not None):
                     # una llamada a través de un valor fn (`g(p.lista)`) presta un
                     # Vec/Map, pero se queda con un Option de ellos,
                     # como cualquier fn: si es un campo de un parámetro, consume ese
                     # parámetro (el gemelo del caso de abajo).
-                    kc = self._campo_contenedor_de_param(a, alias, solo_option=True)
-                    self._consume(found, kc, expr, f"le pasa {_texto_campo(a)}, un campo de '{self._nombres.get(kc)}', "
+                    kc = self._param_container_field(a, alias, only_option=True)
+                    self._consume(found, kc, expr, tr(f"passes {_field_text(a)}, a field of '{self._names.get(kc)}', "
+                                                   f"to {expr.callee.name}() (a function stored in a variable), "
+                                                   f"which keeps it",
+                        f"le pasa {_field_text(a)}, un campo de '{self._names.get(kc)}', "
                                                    f"a {expr.callee.name}() (una función guardada en una variable), "
-                                                   f"que se queda con él")
-                elif (j < len(tipos) and _es_contenedor_movido(tipos[j])
-                        and j not in self.prestados.get(expr.callee.name, ())):
+                                                   f"que se queda con él"))
+                elif (j < len(kinds) and _is_moved_container(kinds[j])
+                        and j not in self.borrowed_map.get(expr.callee.name, ())):
                     # Un Vec/Map (u Option de ellos) que se pasa a una fn normal es de
                     # esa fn (lo libera al terminar). Si el argumento es un campo de un
                     # parámetro, `f(p.lista)`, la fn se lleva una parte de p: igual que
@@ -779,45 +816,46 @@ class _ConsumeFinder:
                     # free en el nativo (el intérprete no lo notaba).
                     kc = self._param_field_moved(a, alias)
                     # `p.v = f(p.v)`: el campo vuelve a su lugar en la misma sentencia (lib/imagen)
-                    if kc is not None and _texto_campo(a) != self._repone:
-                        self._consume(found, kc, expr, f"le pasa {_texto_campo(a)}, un campo de '{self._nombres.get(kc)}', a {expr.callee.name}(), que se queda con él")
-        for v in hijos(expr):
+                    if kc is not None and _field_text(a) != self._restores:
+                        self._consume(found, kc, expr, tr(f"passes {_field_text(a)}, a field of '{self._names.get(kc)}', to {expr.callee.name}(), which keeps it",
+                            f"le pasa {_field_text(a)}, un campo de '{self._names.get(kc)}', a {expr.callee.name}(), que se queda con él"))
+        for v in child_nodes(expr):
             self._expr(v, alias, found)
 
 
-def _variables_de_fn(decl, fns):
+def _fn_variables(decl, fns):
     """los nombres que en `decl` guardan una función (un valor fn):
     los parámetros de tipo `fn(...)` y los `let` anotados así o que reciben el
     nombre de una fn (`let g = doble`) u otra de estas variables. Una llamada
     `g(...)` con uno de estos nombres es una llamada a través de un valor fn.
     Sobre-aproxima (no mira el alcance de cada let): en el peor caso, una
     llamada cuenta como por valor fn y mueve un campo Vec/Map de más."""
-    nombres = {p.name for p in decl.params
+    names = {p.name for p in decl.params
                if p.type_ann is not None and p.type_ann.name == "__Fn"}
 
-    vistos = set()
+    seen = set()
 
-    def visitar(n):
-        if id(n) in vistos or not isinstance(n, Node):
+    def visit_node(n):
+        if id(n) in seen or not isinstance(n, Node):
             return
-        vistos.add(id(n))
+        seen.add(id(n))
         if isinstance(n, LetStmt):
             ann = getattr(n, "declared_type", None)
             if ((ann is not None and ann.name == "__Fn")
-                    or (isinstance(n.expr, Ident) and (n.expr.name in fns or n.expr.name in nombres))):
-                nombres.add(n.name)
+                    or (isinstance(n.expr, Ident) and (n.expr.name in fns or n.expr.name in names))):
+                names.add(n.name)
         for v in vars(n).values():
             if isinstance(v, list):
                 for x in v:
-                    visitar(x)
+                    visit_node(x)
             else:
-                visitar(v)
+                visit_node(v)
 
-    visitar(decl.body)
-    return nombres
+    visit_node(decl.body)
+    return names
 
 
-def es_compuesto_de_struct(t, structs):
+def is_struct_compound(t, structs):
     """Option<Struct> o Result<Struct>: un Result tiene la forma de un Option,
     así que la fn puede quedarse con su contenido de la misma manera
     (`match r { Ok(p) => v.push(p) ... }`). El checker y el codegen usan esta
@@ -828,35 +866,40 @@ def es_compuesto_de_struct(t, structs):
 def resolve_consumed_option_params(fns, is_option_struct_type):
     """Como resolve_consumed_params, pero para parámetros
     Option<Struct>: qué parámetros pueden terminar con su CONTENIDO guardado
-    en otro lado (empujado, embebido, devuelto...) a través del `x` de un
-    `while let Some(x) = p`. El codegen lo usa para decidir si puede liberar
+    en otro lado (empujado, embebido, devuelto...) a través del `x` que liga
+    un brazo de un match sobre p (`Some(x) => ...`; un while let es un match). El codegen lo usa para decidir si puede liberar
     una copia temporal (`f(v.get(0))`) después de la llamada: si la fn la
     consume, no la libera (leak acotado, nunca un double-free). No cambia la
     semántica de mover de la etapa C, que sigue siendo solo para structs."""
-    return _ConsumeFinder(fns, is_option_struct_type, option_payload=True).run()
+    # Las mismas reglas que resolve_consumed_params: el `x` que liga un brazo
+    # sobre p es un dato de p (_param_view), y devolverlo, guardarlo o pasarlo a
+    # quien se lo queda consume p. Antes había un modo aparte que solo veía el
+    # `x` de un WhileLetStmt, y desde que el match y el while let son el match
+    # del enum no veía nada.
+    return _ConsumeFinder(fns, is_option_struct_type).run()
 
 
-def resolve_consumed_params(fns, is_struct_type, struct_fields=None, motivos=None, prestados=None):
+def resolve_consumed_params(fns, is_struct_type, struct_fields=None, reasons=None, borrowed=None):
     """`fns`: nombre -> (decl, tipos de los parámetros) de las fn normales
     (no task, no genéricas). Devuelve nombre -> frozenset de índices de los
     parámetros struct que la fn consume en algún camino. Si se pasa
     `motivos` (un dict), se llena con nombre -> {índice: por qué} (
     para el mensaje de error del llamador)."""
-    f = _ConsumeFinder(fns, is_struct_type, struct_fields=struct_fields, prestados=prestados)
+    f = _ConsumeFinder(fns, is_struct_type, struct_fields=struct_fields, borrowed=borrowed)
     r = f.run()
-    if motivos is not None:
-        motivos.update(f.motivos)
+    if reasons is not None:
+        reasons.update(f.reasons)
     return r
 
 
-def _texto_campo(expr):
+def _field_text(expr):
     """`p.mundo.n` como texto (para un mensaje)."""
-    partes = []
+    parts = []
     while isinstance(expr, FieldAccess):
-        partes.append(expr.field)
+        parts.append(expr.field)
         expr = expr.obj
-    raiz = getattr(expr, "name", "?")
-    return ".".join([raiz] + list(reversed(partes)))
+    root = getattr(expr, "name", "?")
+    return ".".join([root] + list(reversed(parts)))
 
 
 # ---------------------------------------------------------------------------
@@ -878,79 +921,80 @@ def _texto_campo(expr):
 #
 # Lo que cuenta como prestar: usarlo para llamar un método (`v.push(x)`,
 # `m.get(k)`), indexarlo (`v[i]`) o tomarle un pedazo (`v[a..b]`), pasarlo a una builtin o a print, al otro
-# lado de `a.punto(v)` o de `a.acumular(v, k)`, a un parámetro prestado de otra fn, a una extern fn
+# lado de `a.dot(v)` o de `a.accumulate(v, k)`, a un parámetro prestado de otra fn, a una extern fn
 # sin `own`, o leerlo en una operación.
 #
 # Las task, las fn genéricas y las export fn siguen recibiendo sus Vec/Map
 # movidos. Un valor fn presta, y por eso una fn que se queda con un Vec/Map que
 # recibe no se puede usar como valor (type_checker._chequear_contrato_fn_valor).
 
-_BUILTINS_QUE_MUEVEN = frozenset(["inject_chan"])
+_MOVING_BUILTINS = frozenset(["inject_chan"])
 
 
-def _es_vec_o_map(ty):
+def _is_vec_or_map(ty):
     return getattr(ty, "name", None) in ("Vec", "Map")
 
 
-class _PrestamoFinder:
+class _BorrowFinder:
     def __init__(self, items, builtins):
-        self.builtins = frozenset(builtins) - _BUILTINS_QUE_MUEVEN
+        self.builtins = frozenset(builtins) - _MOVING_BUILTINS
         self.fns = {it.name: it for it in items
                     if isinstance(it, FnDecl) and not it.is_task and not it.type_params}
         # quien recibe todo movido: las task y las fn genéricas
-        self.mueven_todo = {it.name for it in items
+        self.moves_all = {it.name for it in items
                             if isinstance(it, FnDecl) and (it.is_task or it.type_params)}
         self.extern_own = {it.name: {i for i, p in enumerate(it.params) if p.consumes}
                            for it in items if isinstance(it, ExternFnDecl)}
-        self.consumidos = {}
-        self.motivos = {name: {} for name in self.fns}
-        self.candidatos = {}
+        self.consumed_set = {}
+        self.reasons = {name: {} for name in self.fns}
+        self.candidates = {}
         for name, decl in self.fns.items():
-            idx = {p.name: i for i, p in enumerate(decl.params) if _es_vec_o_map(p.type_ann)}
-            self.candidatos[name] = idx
-            self.consumidos[name] = set()
-            if idx and getattr(decl, "exportada", False):
+            idx = {p.name: i for i, p in enumerate(decl.params) if _is_vec_or_map(p.type_ann)}
+            self.candidates[name] = idx
+            self.consumed_set[name] = set()
+            if idx and getattr(decl, "exported", False):
                 # el envoltorio de C de una export fn arma el Vec y se lo entrega
                 for p, i in idx.items():
-                    self._quedarse(name, i, None, "es una export fn")
+                    self._keep(name, i, None, tr("it is an export fn", "es una export fn"))
 
-    def _quedarse(self, fn, k, nodo, que):
-        if k in self.consumidos[fn]:
+    def _keep(self, fn, k, node, que):
+        if k in self.consumed_set[fn]:
             return False
-        self.consumidos[fn].add(k)
-        linea = getattr(nodo, "line", None)
-        donde = f" (línea {linea})" if linea else ""
-        self.motivos[fn].setdefault(k, f"{que}{donde}")
+        self.consumed_set[fn].add(k)
+        line = getattr(node, "line", None)
+        where = tr(f" (line {line})",
+            f" (línea {line})") if line else ""
+        self.reasons[fn].setdefault(k, f"{que}{where}")
         return True
 
-    def presta(self, callee, j):
+    def lends(self, callee, j):
         """True si la fn `callee` recibe prestado su parámetro j (hoy)."""
         decl = self.fns.get(callee)
         return (decl is not None and j < len(decl.params)
-                and j in self.candidatos.get(callee, {}).values() and j not in self.consumidos[callee])
+                and j in self.candidates.get(callee, {}).values() and j not in self.consumed_set[callee])
 
     def run(self):
-        cambio = True
-        while cambio:
-            cambio = False
+        change = True
+        while change:
+            change = False
             for name, decl in self.fns.items():
-                idx = {p: i for p, i in self.candidatos[name].items() if i not in self.consumidos[name]}
+                idx = {p: i for p, i in self.candidates[name].items() if i not in self.consumed_set[name]}
                 if not idx:
                     continue
-                self._actual = name
+                self._current = name
                 self._idx = idx
-                self._vars_fn = _variables_de_fn(decl, self.fns)
-                self._cambio = False
-                self._ver(decl.body, False, None)
-                cambio = cambio or self._cambio
-        return {name: frozenset(i for i in idx.values() if i not in self.consumidos[name])
-                for name, idx in self.candidatos.items()}
+                self._vars_fn = _fn_variables(decl, self.fns)
+                self._changed = False
+                self._visit(decl.body, False, None)
+                change = change or self._changed
+        return {name: frozenset(i for i in idx.values() if i not in self.consumed_set[name])
+                for name, idx in self.candidates.items()}
 
-    def _marca(self, k, nodo, que):
-        if self._quedarse(self._actual, k, nodo, que):
-            self._cambio = True
+    def _mark(self, k, node, que):
+        if self._keep(self._current, k, node, que):
+            self._changed = True
 
-    def _args_de_llamada(self, expr):
+    def _call_args(self, expr):
         """Para cada argumento de `expr` (un Call), si ese lugar presta."""
         callee = expr.callee.name
         out = []
@@ -959,10 +1003,10 @@ class _PrestamoFinder:
                 # un valor fn presta sus Vec/Map, como una llamada directa a una fn
                 # que presta (el checker exige que la fn usada como valor preste)
                 out.append(True)
-            elif callee in self.mueven_todo or callee in _BUILTINS_QUE_MUEVEN:
+            elif callee in self.moves_all or callee in _MOVING_BUILTINS:
                 out.append(False)
             elif callee in self.fns:
-                out.append(self.presta(callee, j))
+                out.append(self.lends(callee, j))
             elif callee in self.extern_own:
                 out.append(j not in self.extern_own[callee])
             else:
@@ -971,95 +1015,102 @@ class _PrestamoFinder:
                 out.append(callee in self.builtins)
         return out
 
-    def _ver(self, node, presta, padre):
+    def _visit(self, node, lends, parent):
         if isinstance(node, Ident):
             k = self._idx.get(node.name)
-            if k is not None and not presta:
-                self._marca(k, padre if padre is not None else node, self._motivo(node.name, padre))
+            if k is not None and not lends:
+                self._mark(k, parent if parent is not None else node, self._reason(node.name, parent))
             return
         if node is None or isinstance(node, (str, int, float, bool)):
             return
         if isinstance(node, (list, tuple, dict)):
-            for h in hijos(node):
-                self._ver(h, False, padre)
+            for h in child_nodes(node):
+                self._visit(h, False, parent)
             return
-        if isinstance(node, (LetStmt, ForStmt, WhileLetStmt)):
-            nombre = (node.name if isinstance(node, LetStmt)
-                      else node.var if isinstance(node, ForStmt) else node.pattern)
-            k = self._idx.get(nombre) if isinstance(nombre, str) else None
+        if isinstance(node, (LetStmt, ForStmt)):
+            name = node.name if isinstance(node, LetStmt) else node.var
+            k = self._idx.get(name) if isinstance(name, str) else None
             if k is not None:
-                self._marca(k, node, f"declara otra variable '{nombre}' con el mismo nombre")
+                self._mark(k, node, tr(f"declares another variable '{name}' with the same name",
+                    f"declara otra variable '{name}' con el mismo nombre"))
         if isinstance(node, AssignStmt) and isinstance(node.target, Ident):
             k = self._idx.get(node.target.name)
             if k is not None:
-                self._marca(k, node, f"le asigna otro valor a '{node.target.name}'")
-            self._ver(node.expr, False, node)
+                self._mark(k, node, tr(f"gives '{node.target.name}' another value",
+                    f"le asigna otro valor a '{node.target.name}'"))
+            self._visit(node.expr, False, node)
             return
         if isinstance(node, MethodCall):
-            self._ver(node.obj, True, node)
+            self._visit(node.obj, True, node)
             for j, a in enumerate(node.args):
                 # el otro Vec de punto y de acumular solo se lee
-                self._ver(a, arg_vec_leido(node.method, j), node)
+                self._visit(a, vec_arg_is_read(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             # indexar o tomar un pedazo (v[a..b]) solo lee
             for k, v in vars(node).items():
                 if k == "obj":
-                    self._ver(v, True, node)
+                    self._visit(v, True, node)
                 elif k not in ("line", "col"):
-                    self._ver(v, False, node)
+                    self._visit(v, False, node)
             return
         if isinstance(node, SpawnExpr):
             for a in getattr(node.call, "args", ()):
-                self._ver(a, False, node)  # una task se queda con todo lo que recibe
+                self._visit(a, False, node)  # una task se queda con todo lo que recibe
             return
         if isinstance(node, Call):
             if isinstance(node.callee, Ident):
-                for a, ok in zip(node.args, self._args_de_llamada(node)):
-                    self._ver(a, ok, node)
+                for a, ok in zip(node.args, self._call_args(node)):
+                    self._visit(a, ok, node)
                 return
-            self._ver(node.callee, False, node)
+            self._visit(node.callee, False, node)
             for a in node.args:
-                self._ver(a, False, node)
+                self._visit(a, False, node)
             return
         if isinstance(node, (PrintExpr, BinOp, UnaryOp, ExprStmt)):
-            for h in hijos(node):
-                self._ver(h, True, node)
+            for h in child_nodes(node):
+                self._visit(h, True, node)
             return
         if isinstance(node, (IfStmt, WhileStmt)):
-            self._ver(node.cond, True, node)
+            self._visit(node.cond, True, node)
             for k, v in vars(node).items():
                 if k not in ("cond", "line", "col"):
-                    self._ver(v, False, node)
+                    self._visit(v, False, node)
             return
         if not isinstance(node, Node):
             return
-        for h in hijos(node):
-            self._ver(h, False, node)
+        for h in child_nodes(node):
+            self._visit(h, False, node)
 
-    def _motivo(self, nombre, padre):
-        if isinstance(padre, ReturnStmt):
-            return f"devuelve '{nombre}'"
-        if isinstance(padre, LetStmt):
-            return f"lo guarda en la variable '{padre.name}'"
-        if isinstance(padre, AssignStmt):
-            return f"lo guarda en otro lado con una asignación"
-        if isinstance(padre, MethodCall):
-            return f"se lo pasa a .{padre.method}(), que se queda con él"
-        if isinstance(padre, Call) and isinstance(padre.callee, Ident):
-            n = padre.callee.name
+    def _reason(self, name, parent):
+        if isinstance(parent, ReturnStmt):
+            return f"devuelve '{name}'"
+        if isinstance(parent, LetStmt):
+            return tr(f"stores it in the variable '{parent.name}'",
+                f"lo guarda en la variable '{parent.name}'")
+        if isinstance(parent, AssignStmt):
+            return tr("stores it somewhere else with an assignment", "lo guarda en otro lado con una asignación")
+        if isinstance(parent, MethodCall):
+            return tr(f"passes it to .{parent.method}(), which keeps it",
+                f"se lo pasa a .{parent.method}(), que se queda con él")
+        if isinstance(parent, Call) and isinstance(parent.callee, Ident):
+            n = parent.callee.name
             if n in self._vars_fn:
-                return f"se lo pasa a {n}() (una función guardada en una variable), que se queda con él"
-            return f"se lo pasa a {n}(), que se queda con él"
-        if isinstance(padre, StructLit):
-            return f"lo pone adentro de un {padre.name} nuevo"
-        if isinstance(padre, (SomeExpr, OkExpr, ErrExpr)):
-            return "lo envuelve en un Some/Ok/Err"
-        if isinstance(padre, SpawnExpr):
-            return f"se lo pasa a una task con spawn"
-        if isinstance(padre, ArrayLit):
-            return "lo pone adentro de un arreglo [..]"
-        return f"usa '{nombre}' de una forma que se lo lleva"
+                return tr(f"passes it to {n}() (a function stored in a variable), which keeps it",
+                    f"se lo pasa a {n}() (una función guardada en una variable), que se queda con él")
+            return tr(f"passes it to {n}(), which keeps it",
+                f"se lo pasa a {n}(), que se queda con él")
+        if isinstance(parent, StructLit):
+            return tr(f"puts it inside a new {parent.name}", f"lo pone adentro de un {parent.name} nuevo")
+        if is_enum_new(parent):
+            return tr(f"wraps it in {parent.variant}(...)", f"lo envuelve en {parent.variant}(...)")
+        if isinstance(parent, SpawnExpr):
+            return tr("passes it to a task with spawn", "se lo pasa a una task con spawn")
+        if isinstance(parent, ArrayLit):
+            return tr("puts it inside an array [..]",
+                "lo pone adentro de un arreglo [..]")
+        return tr(f"uses '{name}' in a way that takes it",
+            f"usa '{name}' de una forma que se lo lleva")
 
 
 # ---------------------------------------------------------------------------
@@ -1076,114 +1127,117 @@ class _PrestamoFinder:
 # los préstamos: un error del análisis rechaza un programa, nunca deja pasar uno
 # que libere o agrande una vista.
 
-_METODOS_FIJOS = frozenset(["len", "get", "set", "replace", "suma", "punto", "acumular", "llenar",
-                            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar",
-                            "acumular_producto"])
+_FIXED_METHODS_SET = frozenset(["len", "get", "set", "replace", "sum", "dot", "accumulate", "fill",
+                            "copy_from", "dot_crelu", "accumulate_from", "dot_crelu2", "prefetch",
+                            "accumulate_product"])
 
 
-class _FijoFinder:
-    def __init__(self, items, prestados):
+class _FixedFinder:
+    def __init__(self, items, borrowed):
         self.fns = {it.name: it for it in items
                     if isinstance(it, FnDecl) and not it.is_task and not it.type_params}
-        self.fijos = {}
-        self.motivos = {name: {} for name in self.fns}
+        self.fixed_vecs = {}
+        self.reasons = {name: {} for name in self.fns}
         for name, decl in self.fns.items():
-            self.fijos[name] = {i for i in prestados.get(name, ())
+            self.fixed_vecs[name] = {i for i in borrowed.get(name, ())
                                 if getattr(decl.params[i].type_ann, "name", None) == "Vec"}
 
     def run(self):
-        cambio = True
-        while cambio:
-            cambio = False
+        change = True
+        while change:
+            change = False
             for name, decl in self.fns.items():
-                if not self.fijos[name]:
+                if not self.fixed_vecs[name]:
                     continue
-                self._actual = name
-                self._idx = {decl.params[i].name: i for i in self.fijos[name]}
-                self._cambio = False
-                self._ver(decl.body, False, None)
-                cambio = cambio or self._cambio
-        return {name: frozenset(v) for name, v in self.fijos.items()}
+                self._current = name
+                self._idx = {decl.params[i].name: i for i in self.fixed_vecs[name]}
+                self._changed = False
+                self._visit(decl.body, False, None)
+                change = change or self._changed
+        return {name: frozenset(v) for name, v in self.fixed_vecs.items()}
 
-    def _sacar(self, k, nodo, que):
-        if k in self.fijos[self._actual]:
-            self.fijos[self._actual].discard(k)
-            linea = getattr(nodo, "line", None)
-            self.motivos[self._actual].setdefault(k, que + (f" (línea {linea})" if linea else ""))
-            self._cambio = True
+    def _drop(self, k, node, que):
+        if k in self.fixed_vecs[self._current]:
+            self.fixed_vecs[self._current].discard(k)
+            line = getattr(node, "line", None)
+            self.reasons[self._current].setdefault(k, que + (tr(f" (line {line})",
+                f" (línea {line})") if line else ""))
+            self._changed = True
 
-    def _ver(self, node, ok, padre):
+    def _visit(self, node, ok, parent):
         if isinstance(node, Ident):
             k = self._idx.get(node.name)
-            if k is not None and not ok and k in self.fijos[self._actual]:
-                if isinstance(padre, MethodCall):
-                    que = f"le hace .{padre.method}()"
-                elif isinstance(padre, Call) and isinstance(padre.callee, Ident):
-                    que = f"se lo pasa a {padre.callee.name}(), que puede cambiarle el largo"
+            if k is not None and not ok and k in self.fixed_vecs[self._current]:
+                if isinstance(parent, MethodCall):
+                    que = tr(f"calls .{parent.method}() on it", f"le hace .{parent.method}()")
+                elif isinstance(parent, Call) and isinstance(parent.callee, Ident):
+                    que = tr(f"passes it to {parent.callee.name}(), which may change its length",
+                        f"se lo pasa a {parent.callee.name}(), que puede cambiarle el largo")
                 else:
-                    que = "lo usa de una forma que puede cambiarle el largo"
-                self._sacar(k, padre if padre is not None else node, que)
+                    que = tr("uses it in a way that may change its length",
+                             "lo usa de una forma que puede cambiarle el largo")
+                self._drop(k, parent if parent is not None else node, que)
             return
         if node is None or isinstance(node, (str, int, float, bool)):
             return
         if isinstance(node, (list, tuple, dict)):
-            for h in hijos(node):
-                self._ver(h, False, padre)
+            for h in child_nodes(node):
+                self._visit(h, False, parent)
             return
         if isinstance(node, MethodCall):
-            self._ver(node.obj, node.method in _METODOS_FIJOS, node)
+            self._visit(node.obj, node.method in _FIXED_METHODS_SET, node)
             for j, a in enumerate(node.args):
-                self._ver(a, arg_vec_leido(node.method, j), node)
+                self._visit(a, vec_arg_is_read(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             for k, v in vars(node).items():
                 if k == "obj":
-                    self._ver(v, True, node)
+                    self._visit(v, True, node)
                 elif k not in ("line", "col"):
-                    self._ver(v, False, node)
+                    self._visit(v, False, node)
             return
         if isinstance(node, Call):
             if isinstance(node.callee, Ident) and node.callee.name in self.fns:
                 for j, a in enumerate(node.args):
-                    self._ver(a, j in self.fijos.get(node.callee.name, ()), node)
+                    self._visit(a, j in self.fixed_vecs.get(node.callee.name, ()), node)
                 return
-            self._ver(node.callee, False, node)
+            self._visit(node.callee, False, node)
             for a in node.args:
-                self._ver(a, False, node)
+                self._visit(a, False, node)
             return
         if isinstance(node, (PrintExpr, BinOp, UnaryOp, ExprStmt)):
-            for h in hijos(node):
-                self._ver(h, True, node)
+            for h in child_nodes(node):
+                self._visit(h, True, node)
             return
         if not isinstance(node, Node):
             return
-        for h in hijos(node):
-            self._ver(h, False, node)
+        for h in child_nodes(node):
+            self._visit(h, False, node)
 
 
-def resolve_vec_fijos(items, prestados, motivos=None):
+def resolve_fixed_vecs(items, borrowed, reasons=None):
     """nombre -> frozenset de los índices de los parámetros Vec prestados que la
     fn nunca agranda ni achica: a esos se les puede pasar un pedazo v[a..b].
     `prestados`: lo que dio resolve_contenedores_prestados. Si se pasa `motivos`,
     se llena con nombre -> {índice: por qué ese parámetro puede cambiar de largo}."""
-    f = _FijoFinder(items, prestados)
+    f = _FixedFinder(items, borrowed)
     r = f.run()
-    if motivos is not None:
-        motivos.update(f.motivos)
+    if reasons is not None:
+        reasons.update(f.reasons)
     return r
 
 
-def resolve_contenedores_prestados(items, builtins, motivos=None):
+def resolve_borrowed_containers(items, builtins, reasons=None):
     """`items`: los items del programa. Devuelve nombre -> frozenset de los
     índices de los parámetros Vec/Map que cada fn normal recibe prestados (los
     demás los recibe movidos). El checker y el codegen usan esta misma
     función: no pueden desacordar. `builtins`: los nombres de las builtins
     (type_checker.NOMBRES_BUILTIN). Si se pasa `motivos` (un dict), se llena
     con nombre -> {índice: por qué la fn se queda con ese parámetro}."""
-    f = _PrestamoFinder(items, builtins)
+    f = _BorrowFinder(items, builtins)
     r = f.run()
-    if motivos is not None:
-        motivos.update(f.motivos)
+    if reasons is not None:
+        reasons.update(f.reasons)
     return r
 
 
@@ -1207,42 +1261,42 @@ def resolve_returned_params(fns, is_struct_type):
     frozenset de índices de parámetros struct que la fn puede devolver."""
     result = {name: frozenset() for name in fns}
 
-    def fuente(expr, alias):
+    def main_source(expr, alias):
         if isinstance(expr, Ident):
             return set(alias.get(expr.name, ()))
         if type(expr).__name__ == "TryExpr":
-            return fuente(expr.expr, alias)
+            return main_source(expr.expr, alias)
         if isinstance(expr, Call) and isinstance(expr.callee, Ident):
             out = set()
             for k in result.get(expr.callee.name, ()):
                 if k < len(expr.args):
-                    out |= fuente(expr.args[k], alias)
+                    out |= main_source(expr.args[k], alias)
             return out
         return set()
 
-    def recorrer(block, alias, found):
+    def walk_nodes(block, alias, found):
         for stmt in block.stmts:
             if isinstance(stmt, LetStmt):
-                src = fuente(stmt.expr, alias)
+                src = main_source(stmt.expr, alias)
                 if src:
                     alias[stmt.name] = src
                 else:
                     alias.pop(stmt.name, None)
             elif isinstance(stmt, AssignStmt) and isinstance(stmt.target, Ident):
-                src = fuente(stmt.expr, alias)
+                src = main_source(stmt.expr, alias)
                 if src:  # sobre-aproximación: si alguna vez fue p, sigue contando
                     alias[stmt.target.name] = set(alias.get(stmt.target.name, ())) | src
             elif isinstance(stmt, ReturnStmt):
                 if stmt.expr is not None:
-                    found |= fuente(stmt.expr, alias)
+                    found |= main_source(stmt.expr, alias)
             elif isinstance(stmt, IfStmt):
-                recorrer(stmt.then_block, dict(alias), found)
+                walk_nodes(stmt.then_block, dict(alias), found)
                 if stmt.else_block is not None:
-                    recorrer(stmt.else_block, dict(alias), found)
-            elif isinstance(stmt, (WhileStmt, WhileLetStmt, ForStmt)):
-                interno = dict(alias)
-                recorrer(stmt.body, interno, found)
-                recorrer(stmt.body, interno, found)  # segunda vuelta: alias del cuerpo
+                    walk_nodes(stmt.else_block, dict(alias), found)
+            elif isinstance(stmt, (WhileStmt, ForStmt)):
+                internal = dict(alias)
+                walk_nodes(stmt.body, internal, found)
+                walk_nodes(stmt.body, internal, found)  # segunda vuelta: alias del cuerpo
 
     changed = True
     while changed:
@@ -1253,7 +1307,7 @@ def resolve_returned_params(fns, is_struct_type):
             if not idx:
                 continue
             found = set()
-            recorrer(decl.body, dict(idx), found)
+            walk_nodes(decl.body, dict(idx), found)
             fs = frozenset(found)
             if fs != result[name]:
                 result[name] = fs

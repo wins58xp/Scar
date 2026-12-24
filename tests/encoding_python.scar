@@ -1,0 +1,160 @@
+# lib/encoding contra hashlib, hmac, base64, zlib, uuid y urllib: lo corre
+# tests/test_encoding_python.py. Lee "casos.json" (en la carpeta donde corre) con las
+# listas "datos" (bytes en hexadecimal y clave de HMAC), "decodificar" (textos base64 y
+# hexadecimales buenos y malos), "textos" (para el escape de URL) y "uuid", y escribe
+# cada resultado en una línea "ETIQUETA k valor".
+
+use "json"
+use "encoding"
+
+fn hexa(d: json.Doc, ruta: str) -> encoding.Bytes {
+    match encoding.from_hex(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            print("ERROR hex en el caso", ruta)
+            return encoding.empty()
+        }
+    }
+    return encoding.empty()
+}
+
+fn sal(etiqueta: str, k: i32, valor: str) {
+    print(etiqueta + " " + to_str(k) + " " + valor)
+}
+
+fn resultado(r: Result<encoding.Bytes>) -> str {
+    match r {
+        Ok(x) => {
+            return "OK:" + encoding.hex(x)
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn resultado_txt(r: Result<str>) -> str {
+    match r {
+        Ok(x) => {
+            return "OK:" + x
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn resultado_hex(r: Result<str>) -> str {
+    match r {
+        Ok(x) => {
+            return "OK:" + encoding.hex(encoding.encode(x))
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn caso_datos(d: json.Doc, k: i32) {
+    let r = "datos." + to_str(k)
+    let x = hexa(d, r + ".x")
+    let clave = hexa(d, r + ".clave")
+    sal("HEX", k, encoding.hex(x))
+    sal("B64", k, encoding.base64(x))
+    sal("B64U", k, encoding.base64_url(x, true))
+    sal("B64UN", k, encoding.base64_url(x, false))
+    sal("SHA256", k, encoding.sha256_hex(x))
+    sal("SHA1", k, encoding.sha1_hex(x))
+    sal("MD5", k, encoding.md5_hex(x))
+    sal("CRC", k, to_str(encoding.crc32(x)))
+    sal("ADLER", k, to_str(encoding.adler32(x)))
+    sal("HMAC256", k, resultado_txt(encoding.hmac_hex("sha256", clave, x)))
+    sal("HMAC1", k, resultado_txt(encoding.hmac_hex("sha1", clave, x)))
+    sal("HMACM", k, resultado_txt(encoding.hmac_hex("md5", clave, x)))
+    sal("VUELTAB64", k, resultado(encoding.from_base64(encoding.base64(x))))
+    sal("VUELTAB64U", k, resultado(encoding.from_base64_url(encoding.base64_url(x, false))))
+    sal("VUELTAHEX", k, resultado(encoding.from_hex(encoding.hex(x))))
+}
+
+fn caso_decodificar(d: json.Doc, k: i32) {
+    let r = "decodificar." + to_str(k)
+    let t = json.get_str(d, r + ".t")
+    sal("DB64", k, resultado(encoding.from_base64(t)))
+    sal("DB64U", k, resultado(encoding.from_base64_url(t)))
+    sal("DHEX", k, resultado(encoding.from_hex(t)))
+}
+
+fn caso_texto(d: json.Doc, k: i32) {
+    let t = json.get_str(d, "textos." + to_str(k))
+    let b = encoding.encode(t)
+    sal("UTF8", k, encoding.hex(b))
+    sal("URL", k, encoding.url_encode(t, false))
+    sal("URLP", k, encoding.url_encode(t, true))
+    sal("VUELTAURL", k, resultado_hex(encoding.url_decode(encoding.url_encode(t, false), false)))
+    sal("VUELTAURLP", k, resultado_hex(encoding.url_decode(encoding.url_encode(t, true), true)))
+    sal("ACADENA", k, resultado_hex(encoding.decode(b)))
+}
+
+fn caso_url(d: json.Doc, k: i32) {
+    let t = json.get_str(d, "urls." + to_str(k))
+    sal("UNQ", k, resultado_txt(encoding.url_decode(t, false)))
+    sal("UNQP", k, resultado_txt(encoding.url_decode(t, true)))
+}
+
+fn caso_utf8(d: json.Doc, k: i32) {
+    let x = hexa(d, "utf8." + to_str(k))
+    sal("DEC", k, resultado_txt(encoding.decode(x)))
+}
+
+fn caso_uuid(d: json.Doc, k: i32) {
+    sal("UUID", k, resultado_txt(encoding.uuid4_from(hexa(d, "uuid." + to_str(k)))))
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "datos") {
+                caso_datos(d, k)
+            }
+            for k in 0..json.length(d, "decodificar") {
+                caso_decodificar(d, k)
+            }
+            for k in 0..json.length(d, "textos") {
+                caso_texto(d, k)
+            }
+            for k in 0..json.length(d, "urls") {
+                caso_url(d, k)
+            }
+            for k in 0..json.length(d, "utf8") {
+                caso_utf8(d, k)
+            }
+            for k in 0..json.length(d, "uuid") {
+                caso_uuid(d, k)
+            }
+            match encoding.uuid4() {
+                Ok(u) => {
+                    print("UUIDAZAR 0 " + u)
+                }
+                Err(e) => {
+                    print("UUIDAZAR 0 ERR")
+                }
+            }
+            match encoding.uuid4() {
+                Ok(u) => {
+                    print("UUIDAZAR 1 " + u)
+                }
+                Err(e) => {
+                    print("UUIDAZAR 1 ERR")
+                }
+            }
+        }
+    }
+}

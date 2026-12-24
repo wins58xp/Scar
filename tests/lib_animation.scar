@@ -1,0 +1,58 @@
+# lib/animation: cuadraditos que van de la izquierda a la derecha con distintas curvas, siempre 16 ms por
+# cuadro (así el resultado es el mismo en cada corrida). Cuando uno llega, todos vuelven (ida y vuelta).
+# ci-env: SCAR_SDL_MAX_FRAMES=60
+
+use "gui"
+use "canvas"
+use "screen"
+use "animation"
+
+fn curva_n(i: i32) -> i32 {
+    if i == 0 {
+        return animation.linear()
+    }
+    if i == 1 {
+        return animation.ease_in_cubic()
+    }
+    if i == 2 {
+        return animation.ease_out_cubic()
+    }
+    if i == 3 {
+        return animation.ease_in_out_cubic()
+    }
+    if i == 4 {
+        return animation.smoothstep()
+    }
+    if i == 5 {
+        return animation.ease_out_bounce()
+    }
+    return animation.ease_out_back()
+}
+
+fn main() -> i32 {
+    let ui = gui.window("Curvas de animación", 560, 420)
+    gui.dark_theme(ui)
+    let nombres = "lineal, entrada, salida, entrada-salida, suave, rebote, retroceso"
+    # un solo reloj de ida y vuelta (de 0 a 1 en 800 ms) y cada cuadradito lo pasa por su curva
+    let reloj = animation.tween(0.0, 1.0, 800, animation.linear())
+    animation.ping_pong(reloj, true)
+    let vista = canvas.new(240, 150, canvas.color(24, 30, 52))
+    let mut ultimo = 0
+    while gui.is_open(ui) {
+        animation.advance(reloj, 16)
+        let p = animation.value(reloj)
+        canvas.clear(vista, canvas.color(24, 30, 52))
+        for i in 0..7 {
+            let x = to_i32(animation.interpolate(0.0, 200.0, p, curva_n(i)))
+            canvas.fill_rect(vista, 10 + x, 8 + i * 20, 14, 14, canvas.color(230, 90 + i * 20, 60))
+            if i == 5 {
+                ultimo = x
+            }
+        }
+        gui.heading(ui, "Siete curvas")
+        screen.show(ui, vista, 2)
+        gui.label_dim(ui, "arriba a abajo: " + nombres)
+    }
+    print("rebote en " + to_str(ultimo))
+    return 0
+}

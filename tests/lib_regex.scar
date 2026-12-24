@@ -1,0 +1,294 @@
+# lib/regex, probada con lib/testing.
+#
+# Expresiones regulares: calces con grupos, anclas, clases, Unicode, cuantificadores codiciosos
+# y perezosos, banderas, reemplazar, dividir, todos los calces, escapar, errores y los patrones
+# que a un motor con retroceso lo dejan colgado ((x+x+)+y, (a|aa)+$). Los resultados esperados
+# salen del módulo `re` de Python; la comparación con `re` sobre miles de casos al azar está en
+# tests/test_regex_python.py. Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "regex"
+use "text"
+
+# Busca el primer calce y lo describe: NO, o inicio-fin:grupo0|grupo1... (- = grupo que no participó).
+fn ver(pat: str, s: str) -> str {
+    match regex.compile(pat) {
+        Ok(p) => {
+            let m = regex.search(p, s)
+            if not regex.found(m) {
+                return "NO"
+            }
+            let mut r = to_str(regex.start(m)) + "-" + to_str(regex.end(m)) + ":"
+            for j in 0..(regex.group_count(p) + 1) {
+                if j > 0 {
+                    r = r + "|"
+                }
+                if regex.has_group(m, j) {
+                    r = r + regex.group(m, j)
+                } else {
+                    r = r + "-"
+                }
+            }
+            return r
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn compila(pat: str) -> bool {
+    match regex.compile(pat) {
+        Ok(p) => {
+            return true
+        }
+        Err(e) => {
+            return false
+        }
+    }
+    return false
+}
+
+fn lista(v: Vec<str>) -> str {
+    let mut r = ""
+    for i in 0..v.len() {
+        match v.get(i) {
+            Some(x) => {
+                r = r + "[" + x + "]"
+            }
+            None => {
+                r = r + "?"
+            }
+        }
+    }
+    return r
+}
+
+fn sustituir(pat: str, s: str, tpl: str) -> str {
+    match regex.compile(pat) {
+        Ok(p) => {
+            match regex.sub(p, s, tpl) {
+                Ok(r) => {
+                    return r
+                }
+                Err(e) => {
+                    return "ERR"
+                }
+            }
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn partir(pat: str, s: str, n: i32) -> str {
+    match regex.compile(pat) {
+        Ok(p) => {
+            return lista(regex.split_n(p, s, n))
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn todos(pat: str, s: str) -> str {
+    match regex.compile(pat) {
+        Ok(p) => {
+            return lista(regex.findall(p, s))
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn correr(p: testing.Test) -> Result<i32> {
+    testing.section(p, "primer calce, grupos y Unicode (contra re)")
+    testing.check_eq_str(p, ver("a+b", "xxaaabyy"), "2-6:aaab", "ver a+b")
+    testing.check_eq_str(p, ver("a|ab", "ab"), "0-1:a", "ver a|ab")
+    testing.check_eq_str(p, ver("(a|ab)(c|bcd)(d*)", "abcd"), "0-4:abcd|a|bcd|", "ver (a|ab)(c|bcd)(d*)")
+    testing.check_eq_str(p, ver("(\\d+)-(\\d+)", "rango 10-25 y 3-4"), "6-11:10-25|10|25", "ver (\\d+)-(\\d+)")
+    testing.check_eq_str(p, ver("(a)|(b)", "b"), "0-1:b|-|b", "ver (a)|(b)")
+    testing.check_eq_str(p, ver("(a)?b", "b"), "0-1:b|-", "ver (a)?b")
+    testing.check_eq_str(p, ver("x*", "abc"), "0-0:", "ver x*")
+    testing.check_eq_str(p, ver("(a*)*", "b"), "0-0:|", "ver (a*)*")
+    testing.check_eq_str(p, ver("(a*)+", "b"), "0-0:|", "ver (a*)+")
+    testing.check_eq_str(p, ver("(|a)+", "a"), "0-0:|", "ver (|a)+")
+    testing.check_eq_str(p, ver("a*?b", "aaab"), "0-4:aaab", "ver a*?b")
+    testing.check_eq_str(p, ver("a{2,3}", "aaaa"), "0-3:aaa", "ver a{2,3}")
+    testing.check_eq_str(p, ver("a{2,3}?", "aaaa"), "0-2:aa", "ver a{2,3}?")
+    testing.check_eq_str(p, ver("^\\s*$", "   "), "0-3:   ", "ver ^\\s*$")
+    testing.check_eq_str(p, ver("^\\s*$", "  x"), "NO", "ver ^\\s*$")
+    testing.check_eq_str(p, ver("\\bfoo\\b", "a foo b"), "2-5:foo", "ver \\bfoo\\b")
+    testing.check_eq_str(p, ver("\\bfoo\\b", "afoob"), "NO", "ver \\bfoo\\b")
+    testing.check_eq_str(p, ver("[^abc]+", "abxyzc"), "2-5:xyz", "ver [^abc]+")
+    testing.check_eq_str(p, ver("[a-c]+", "xxcabxx"), "2-5:cab", "ver [a-c]+")
+    testing.check_eq_str(p, ver("\\w+", "  añb_9 "), "2-7:añb_9", "ver \\w+")
+    testing.check_eq_str(p, ver("\\W+", "ab, cd"), "2-4:, ", "ver \\W+")
+    testing.check_eq_str(p, ver("\\d+", "día 2026"), "4-8:2026", "ver \\d+")
+    testing.check_eq_str(p, ver("(?P<anio>\\d{4})-(?P<mes>\\d\\d)", "fecha 2026-10-27"), "6-13:2026-10|2026|10", "ver (?P<anio>\\d{4})-(?P<mes>\\d\\d)")
+    testing.check_eq_str(p, ver("(?:ab)+", "ababab"), "0-6:ababab", "ver (?:ab)+")
+    testing.check_eq_str(p, ver("(ab)+", "ababab"), "0-6:ababab|ab", "ver (ab)+")
+    testing.check_eq_str(p, ver("a.c", "a\nc"), "NO", "ver a.c")
+    testing.check_eq_str(p, ver("(?s)a.c", "a\nc"), "0-3:a\nc", "ver (?s)a.c")
+    testing.check_eq_str(p, ver("^b", "a\nb"), "NO", "ver ^b")
+    testing.check_eq_str(p, ver("(?m)^b", "a\nb"), "2-3:b", "ver (?m)^b")
+    testing.check_eq_str(p, ver("a$", "a\n"), "0-1:a", "ver a$")
+    testing.check_eq_str(p, ver("\\Aa", "ba"), "NO", "ver \\Aa")
+    testing.check_eq_str(p, ver("a\\Z", "a\n"), "NO", "ver a\\Z")
+    testing.check_eq_str(p, ver("ÑANDÚ", "ñandú"), "NO", "ver ÑANDÚ")
+    testing.check_eq_str(p, ver("(?i)ÑANDÚ", "ñandú"), "0-5:ñandú", "ver (?i)ÑANDÚ")
+    testing.check_eq_str(p, ver("é+", "ééé"), "0-3:ééé", "ver é+")
+    testing.check_eq_str(p, ver("[а-я]+", "привет мир"), "0-6:привет", "ver [а-я]+")
+    testing.check_eq_str(p, ver("(?i)[а-я]+", "ПРИВЕТ"), "0-6:ПРИВЕТ", "ver (?i)[а-я]+")
+    testing.check_eq_str(p, ver("\\d+", "٣٤٥"), "0-3:٣٤٥", "ver \\d+")
+    testing.check_eq_str(p, ver("\\w+", "中文 abc"), "0-2:中文", "ver \\w+")
+    testing.check_eq_str(p, ver("\\s+", "a" + chr(160) + chr(8195) + "b"), "1-3:" + chr(160) + chr(8195), "ver \\s+")
+    testing.check_eq_str(p, ver("(x+x+)+y", "xxxxxxxxxxxxxxxxxxxx"), "NO", "ver (x+x+)+y")
+    testing.check_eq_str(p, ver("(a|aa)+$", "aaaaaaaaaaaaaaaaaaaaaaaaab"), "NO", "ver (a|aa)+$")
+    testing.check_eq_str(p, ver("a{0}b", "ab"), "1-2:b", "ver a{0}b")
+    testing.check_eq_str(p, ver("(a){0}b", "ab"), "1-2:b|-", "ver (a){0}b")
+    testing.check_eq_str(p, ver("()", "abc"), "0-0:|", "ver ()")
+    testing.check_eq_str(p, ver("|a", "a"), "0-0:", "ver |a")
+    testing.check_eq_str(p, ver("a||b", "b"), "0-0:", "ver a||b")
+    testing.check_eq_str(p, ver("[]a]+", "]a]"), "0-3:]a]", "ver []a]+")
+    testing.check_eq_str(p, ver("[^]a]+", "xy]"), "0-2:xy", "ver [^]a]+")
+    testing.check_eq_str(p, ver("[a-]+", "a-a"), "0-3:a-a", "ver [a-]+")
+    testing.check_eq_str(p, ver("[\\d_]+", "a1_2b"), "1-4:1_2", "ver [\\d_]+")
+    testing.check_eq_str(p, ver("a\\.b", "a.b"), "0-3:a.b", "ver a\\.b")
+    testing.check_eq_str(p, ver("a\\.b", "axb"), "NO", "ver a\\.b")
+    testing.check_eq_str(p, ver("\\x41\\u00f1", "Añ"), "0-2:Añ", "ver \\x41\\u00f1")
+    testing.check_eq_str(p, ver("(?i:a)b", "Ab"), "0-2:Ab", "ver (?i:a)b")
+    testing.check_eq_str(p, ver("(?i:a)b", "AB"), "NO", "ver (?i:a)b")
+    testing.check_eq_str(p, ver("a(?-i:b)", "AB"), "NO", "ver a(?-i:b)")
+
+    testing.section(p, "todos los calces")
+    testing.check_eq_str(p, todos("\\d+", "a1b22c333"), "[1][22][333]", "todos \\d+")
+    testing.check_eq_str(p, todos("x*", "axxb"), "[][xx][][]", "todos x*")
+    testing.check_eq_str(p, todos("(?m)^", "a\nb\nc"), "[][][]", "todos (?m)^")
+    testing.check_eq_str(p, todos("\\b", "hola mundo"), "[][][][]", "todos \\b")
+    testing.check_eq_str(p, todos("a|", "aab"), "[a][a][][]", "todos a|")
+    testing.check_eq_str(p, todos("[a-z]+", "Hola Mundo ñandú"), "[ola][undo][and]", "todos [a-z]+")
+
+    testing.section(p, "reemplazar")
+    testing.check_eq_str(p, sustituir("(\\d+)-(\\d+)", "10-25 3-4", "\\2:\\1"), "25:10 4:3", "reemplazar (\\d+)-(\\d+)")
+    testing.check_eq_str(p, sustituir("(?P<a>\\w)(?P<b>\\w)", "abcd", "\\g<b>\\g<a>"), "badc", "reemplazar (?P<a>\\w)(?P<b>\\w)")
+    testing.check_eq_str(p, sustituir("x*", "abxd", "-"), "-a-b--d-", "reemplazar x*")
+    testing.check_eq_str(p, sustituir("a", "aaa", "[\\g<0>]"), "[a][a][a]", "reemplazar a")
+    testing.check_eq_str(p, sustituir("(a)|b", "ab", "<\\1>"), "<a><>", "reemplazar (a)|b")
+    testing.check_eq_str(p, sustituir("\\s+", "a  b   c", " "), "a b c", "reemplazar \\s+")
+    testing.check_eq_str(p, sustituir("a", "aaa", "\\q"), "ERR", "reemplazar a")
+    testing.check_eq_str(p, sustituir("(a)", "a", "\\2"), "ERR", "reemplazar (a)")
+    testing.check_eq_str(p, sustituir("a", "aaa", "\\\\"), "\\\\\\", "reemplazar a")
+    testing.check_eq_str(p, sustituir("a", "a", "\\n"), "\n", "reemplazar a")
+
+    testing.section(p, "dividir")
+    testing.check_eq_str(p, partir(",\\s*", "a, b,c,   d", -1), "[a][b][c][d]", "dividir ,\\s*")
+    testing.check_eq_str(p, partir("(-)", "1-2-3", -1), "[1][-][2][-][3]", "dividir (-)")
+    testing.check_eq_str(p, partir("x*", "axb", -1), "[][a][][b][]", "dividir x*")
+    testing.check_eq_str(p, partir("\\d", "a1b2c3", 2), "[a][b][c3]", "dividir \\d")
+    testing.check_eq_str(p, partir("(a)|b", "xaybz", -1), "[x][a][y][][z]", "dividir (a)|b")
+
+    testing.section(p, "errores y lo que no se soporta")
+    testing.check(p, not compila("("), "rechaza (")
+    testing.check(p, not compila(")"), "rechaza )")
+    testing.check(p, not compila("[a"), "rechaza [a")
+    testing.check(p, not compila("a**"), "rechaza a**")
+    testing.check(p, not compila("*a"), "rechaza *a")
+    testing.check(p, not compila("a{2,1}"), "rechaza a{2,1}")
+    testing.check(p, not compila("\\"), "rechaza \\")
+    testing.check(p, not compila("[z-a]"), "rechaza [z-a]")
+    testing.check(p, not compila("(?P<n>a)(?P<n>b)"), "rechaza (?P<n>a)(?P<n>b)")
+    testing.check(p, not compila("(?z)"), "rechaza (?z)")
+    testing.check(p, not compila("a(?i)b"), "rechaza a(?i)b")
+    testing.check(p, not compila("(?)"), "rechaza (?)")
+    testing.check(p, not compila("\\q"), "rechaza \\q")
+    testing.check(p, not compila("(a)\\1"), "no soportado: (a)\\1")
+    testing.check(p, not compila("(?=a)"), "no soportado: (?=a)")
+    testing.check(p, not compila("(?<!a)"), "no soportado: (?<!a)")
+    testing.check(p, not compila("(?>a)"), "no soportado: (?>a)")
+    testing.check(p, not compila("a*+"), "no soportado: a*+")
+    testing.check(p, not compila("(?x)a"), "no soportado: (?x)a")
+    testing.check(p, compila("a{"), "acepta a{")
+    testing.check(p, compila("{"), "acepta {")
+    testing.check(p, compila("}"), "acepta }")
+    testing.check(p, compila("]"), "acepta ]")
+    testing.check(p, compila("a{x}"), "acepta a{x}")
+    testing.check(p, compila("x{,}"), "acepta x{,}")
+
+    testing.section(p, "sin retroceso exponencial")
+    match regex.compile("(a+)+b") {
+        Ok(q) => {
+            let largo = regex.search(q, text.repeat("a", 3000))
+            testing.check(p, not regex.found(largo), "(a+)+b contra 3000 a sin b: termina y no calza")
+            let bien = regex.search(q, text.repeat("a", 3000) + "b")
+            testing.check_eq_i32(p, regex.end(bien), 3001, "(a+)+b contra a...ab calza hasta el final")
+        }
+        Err(e) => {
+            testing.check(p, false, "compila (a+)+b")
+        }
+    }
+    match regex.compile("(x+x+)+y") {
+        Ok(q) => {
+            testing.check(p, not regex.matches(q, text.repeat("x", 2000)), "(x+x+)+y contra 2000 x: termina")
+        }
+        Err(e) => {
+            testing.check(p, false, "compila (x+x+)+y")
+        }
+    }
+    match regex.compile("(a*)*b") {
+        Ok(q) => {
+            testing.check(p, not regex.matches(q, text.repeat("a", 2000)), "(a*)*b contra 2000 a: termina")
+        }
+        Err(e) => {
+            testing.check(p, false, "compila (a*)*b")
+        }
+    }
+
+    testing.section(p, "nombres, escapar, banderas")
+    match regex.compile("(?P<anio>\\d{4})-(?P<mes>\\d\\d)") {
+        Ok(q) => {
+            let m = regex.search(q, "hoy 2026-10-27")
+            testing.check_eq_str(p, regex.group_by_name(q, m, "anio"), "2026", "grupo por nombre: año")
+            testing.check_eq_str(p, regex.group_by_name(q, m, "mes"), "10", "grupo por nombre: mes")
+            testing.check_eq_str(p, regex.group_by_name(q, m, "dia"), "", "nombre que no existe")
+            testing.check_eq_i32(p, regex.group_index(q, "mes"), 2, "índice del grupo mes")
+            testing.check_eq_str(p, regex.group_name(q, 1), "anio", "nombre del grupo 1")
+        }
+        Err(e) => {
+            testing.check(p, false, "compila el patrón con nombres")
+        }
+    }
+    testing.check_eq_str(p, regex.escape("a.b*c(d)[e]{f}|g^h$i\\j-k&l~m#n o"), "a\\.b\\*c\\(d\\)\\[e\\]\\{f\\}\\|g\\^h\\$i\\\\j\\-k\\&l\\~m\\#n\\ o", "escapar signos")
+    match regex.compile_with("^a.*z$", "ims") {
+        Ok(q) => {
+            testing.check(p, regex.matches(q, "x\nA\nb\nZ\ny"), "banderas i, m y s juntas")
+        }
+        Err(e) => {
+            testing.check(p, false, "compilar_con ims")
+        }
+    }
+
+    return Ok(testing.finish(p))
+}
+
+fn main() -> i32 {
+    let p = testing.new("lib/patron")
+    let r = correr(p)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR:", e)
+            return 1
+        }
+    }
+    return 1
+}

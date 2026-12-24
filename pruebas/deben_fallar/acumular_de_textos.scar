@@ -1,5 +1,0 @@
-# espera: '.acumular()' es para un Vec de números (
-fn main() {
-    let e: Vec<str> = ["a", "b"]
-    e.acumular(e, 2)
-}

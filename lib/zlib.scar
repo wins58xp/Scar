@@ -3,8 +3,8 @@
 #   use "zlib"
 #
 #   let datos = [104, 111, 108, 97, 104, 111, 108, 97, 104, 111, 108, 97]   # "holaholahola"
-#   let z = zlib.comprimir(datos)                # formato zlib (RFC 1950)
-#   match zlib.descomprimir(z) {
+#   let z = zlib.compress(datos)                # formato zlib (RFC 1950)
+#   match zlib.decompress(z) {
 #       Ok(v) => print(v.len())                  # 12
 #       Err(e) => print(e)
 #   }
@@ -37,7 +37,7 @@ fn _b(d: Bytes, i: i32) -> i32 {
 # CRC-32 (el de zlib, PNG y gzip) de los bytes de d desde i hasta f (sin f),
 # como entero de 32 bits (puede salir negativo). Para sacarlo de un pedazo sin
 # copiarlo (como los chunks de un PNG).
-fn crc32_parte(d: Bytes, i: i32, f: i32) -> i32 {
+fn crc32_range(d: Bytes, i: i32, f: i32) -> i32 {
     let mut tabla: Vec<i32> = vec_new(256)
     for n in 0..256 {
         let mut c = n
@@ -62,7 +62,7 @@ fn crc32_parte(d: Bytes, i: i32, f: i32) -> i32 {
 # CRC-32 de todos los bytes.
 fn crc32(datos: Vec<i32>) -> i32 {
     let d = Bytes { v: datos }
-    return crc32_parte(d, 0, d.v.len())
+    return crc32_range(d, 0, d.v.len())
 }
 
 fn _adler32_de(d: Bytes) -> i32 {
@@ -82,29 +82,29 @@ fn adler32(datos: Vec<i32>) -> i32 {
 
 # ---- escribir bits -----------------------------------------------------------------
 
-struct Escritor {
+struct Writer {
     v: Vec<i32>
-    acum: i32
+    acc: i32
     nbits: i32
 }
 
-fn _escritor() -> Escritor {
-    return Escritor { v: vec_new(), acum: 0, nbits: 0 }
+fn _escritor() -> Writer {
+    return Writer { v: vec_new(), acc: 0, nbits: 0 }
 }
 
 # n bits de valor, del menos significativo al más (como pide DEFLATE).
-fn _bits(e: Escritor, valor: i32, n: i32) {
-    e.acum = e.acum | (valor << e.nbits)
+fn _bits(e: Writer, valor: i32, n: i32) {
+    e.acc = e.acc | (valor << e.nbits)
     e.nbits = e.nbits + n
     while e.nbits >= 8 {
-        e.v.push(e.acum & 255)
-        e.acum = (e.acum >> 8) & 16777215
+        e.v.push(e.acc & 255)
+        e.acc = (e.acc >> 8) & 16777215
         e.nbits = e.nbits - 8
     }
 }
 
 # Un código de Huffman de n bits: va del más significativo al menos.
-fn _codigo(e: Escritor, codigo: i32, n: i32) {
+fn _codigo(e: Writer, codigo: i32, n: i32) {
     let mut r = 0
     for k in 0..n {
         r = (r << 1) | ((codigo >> k) & 1)
@@ -112,10 +112,10 @@ fn _codigo(e: Escritor, codigo: i32, n: i32) {
     _bits(e, r, n)
 }
 
-fn _alinear(e: Escritor) {
+fn _alinear(e: Writer) {
     if e.nbits > 0 {
-        e.v.push(e.acum & 255)
-        e.acum = 0
+        e.v.push(e.acc & 255)
+        e.acc = 0
         e.nbits = 0
     }
 }
@@ -141,20 +141,20 @@ fn _extra_dist() -> Vec<i32> {
     return [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
 }
 
-struct Tablas {
-    base_largo: Vec<i32>
-    extra_largo: Vec<i32>
-    base_dist: Vec<i32>
-    extra_dist: Vec<i32>
+struct Tables {
+    len_base: Vec<i32>
+    len_extra: Vec<i32>
+    dist_base: Vec<i32>
+    dist_extra: Vec<i32>
 }
 
-fn _tablas() -> Tablas {
-    return Tablas { base_largo: _base_largo(), extra_largo: _extra_largo(), base_dist: _base_dist(),
-                    extra_dist: _extra_dist() }
+fn _tablas() -> Tables {
+    return Tables { len_base: _base_largo(), len_extra: _extra_largo(), dist_base: _base_dist(),
+                    dist_extra: _extra_dist() }
 }
 
 # Un símbolo de literal/largo (0..287) con el Huffman fijo.
-fn _fijo(e: Escritor, s: i32) {
+fn _fijo(e: Writer, s: i32) {
     if s < 144 {
         _codigo(e, 48 + s, 8)
     } else if s < 256 {
@@ -166,24 +166,24 @@ fn _fijo(e: Escritor, s: i32) {
     }
 }
 
-fn _par(e: Escritor, t: Tablas, largo: i32, dist: i32) {
+fn _par(e: Writer, t: Tables, largo: i32, dist: i32) {
     let mut k = 28
-    while t.base_largo.get(k).unwrap_or(0) > largo {
+    while t.len_base.get(k).unwrap_or(0) > largo {
         k = k - 1
     }
     _fijo(e, 257 + k)
-    let el = t.extra_largo.get(k).unwrap_or(0)
+    let el = t.len_extra.get(k).unwrap_or(0)
     if el > 0 {
-        _bits(e, largo - t.base_largo.get(k).unwrap_or(0), el)
+        _bits(e, largo - t.len_base.get(k).unwrap_or(0), el)
     }
     let mut j = 29
-    while t.base_dist.get(j).unwrap_or(0) > dist {
+    while t.dist_base.get(j).unwrap_or(0) > dist {
         j = j - 1
     }
     _codigo(e, j, 5)
-    let ed = t.extra_dist.get(j).unwrap_or(0)
+    let ed = t.dist_extra.get(j).unwrap_or(0)
     if ed > 0 {
-        _bits(e, dist - t.base_dist.get(j).unwrap_or(0), ed)
+        _bits(e, dist - t.dist_base.get(j).unwrap_or(0), ed)
     }
 }
 
@@ -257,7 +257,7 @@ fn deflate(datos: Vec<i32>) -> Vec<i32> {
 }
 
 # DEFLATE crudo sin comprimir: bloques guardados de hasta 65535 bytes.
-fn deflate_guardado(datos: Vec<i32>) -> Vec<i32> {
+fn deflate_stored(datos: Vec<i32>) -> Vec<i32> {
     let d = Bytes { v: datos }
     let n = d.v.len()
     let mut v: Vec<i32> = vec_new(n + 5 * (n / 65535 + 1))
@@ -295,7 +295,7 @@ fn _zlib(cuerpo: Vec<i32>, adler: i32) -> Vec<i32> {
 }
 
 # Comprime en formato zlib (encabezado, DEFLATE y Adler-32).
-fn comprimir(datos: Vec<i32>) -> Vec<i32> {
+fn compress(datos: Vec<i32>) -> Vec<i32> {
     let d = Bytes { v: datos }
     let adler = _adler32_de(d)
     let mut copia: Vec<i32> = vec_new(d.v.len())
@@ -306,27 +306,27 @@ fn comprimir(datos: Vec<i32>) -> Vec<i32> {
 }
 
 # Formato zlib sin comprimir (bloques guardados).
-fn comprimir_guardado(datos: Vec<i32>) -> Vec<i32> {
+fn compress_stored(datos: Vec<i32>) -> Vec<i32> {
     let d = Bytes { v: datos }
     let adler = _adler32_de(d)
     let mut copia: Vec<i32> = vec_new(d.v.len())
     for k in 0..d.v.len() {
         copia.push(_b(d, k))
     }
-    return _zlib(deflate_guardado(copia), adler)
+    return _zlib(deflate_stored(copia), adler)
 }
 
 # ---- inflate --------------------------------------------------------------------------
 
-struct Lector {
+struct Reader {
     d: Vec<i32>
     pos: i32
-    acum: i32
+    acc: i32
     nbits: i32
     error: str
 }
 
-fn _bit(l: Lector) -> i32 {
+fn _bit(l: Reader) -> i32 {
     if l.nbits == 0 {
         if l.pos >= l.d.len() {
             if len(l.error) == 0 {
@@ -334,17 +334,17 @@ fn _bit(l: Lector) -> i32 {
             }
             return 0
         }
-        l.acum = l.d.get(l.pos).unwrap_or(0)
+        l.acc = l.d.get(l.pos).unwrap_or(0)
         l.pos = l.pos + 1
         l.nbits = 8
     }
-    let b = l.acum & 1
-    l.acum = l.acum >> 1
+    let b = l.acc & 1
+    l.acc = l.acc >> 1
     l.nbits = l.nbits - 1
     return b
 }
 
-fn _leer_bits(l: Lector, n: i32) -> i32 {
+fn _leer_bits(l: Reader, n: i32) -> i32 {
     let mut v = 0
     for k in 0..n {
         v = v | (_bit(l) << k)
@@ -355,30 +355,30 @@ fn _leer_bits(l: Lector, n: i32) -> i32 {
 # Un Huffman canónico como en puff.c de Mark Adler: cuántos códigos hay de cada
 # largo y los símbolos ordenados por código.
 struct Huff {
-    cuenta: Vec<i32>
-    simbolo: Vec<i32>
+    counts: Vec<i32>
+    symbols: Vec<i32>
 }
 
 # Arma el Huffman de los largos de código largos[desde .. desde+n]. Devuelve
 # false si los largos piden más códigos de los que caben.
 fn _armar(h: Huff, largos: Vec<i32>, n: i32) -> bool {
     let lg = Bytes { v: largos }
-    while h.cuenta.len() > 0 {
-        h.cuenta.pop()
+    while h.counts.len() > 0 {
+        h.counts.pop()
     }
-    while h.simbolo.len() > 0 {
-        h.simbolo.pop()
+    while h.symbols.len() > 0 {
+        h.symbols.pop()
     }
     for k in 0..16 {
-        h.cuenta.push(0)
+        h.counts.push(0)
     }
     for s in 0..n {
         let k = _b(lg, s)
-        h.cuenta.set(k, h.cuenta.get(k).unwrap_or(0) + 1)
+        h.counts.set(k, h.counts.get(k).unwrap_or(0) + 1)
     }
     let mut quedan = 1
     for k in 1..16 {
-        quedan = quedan * 2 - h.cuenta.get(k).unwrap_or(0)
+        quedan = quedan * 2 - h.counts.get(k).unwrap_or(0)
         if quedan < 0 {
             return false
         }
@@ -387,16 +387,16 @@ fn _armar(h: Huff, largos: Vec<i32>, n: i32) -> bool {
     desde.push(0)
     desde.push(0)
     for k in 1..15 {
-        desde.push(desde.get(k).unwrap_or(0) + h.cuenta.get(k).unwrap_or(0))
+        desde.push(desde.get(k).unwrap_or(0) + h.counts.get(k).unwrap_or(0))
     }
     for s in 0..n {
-        h.simbolo.push(0)
+        h.symbols.push(0)
     }
     for s in 0..n {
         let k = _b(lg, s)
         if k != 0 {
             let p = desde.get(k).unwrap_or(0)
-            h.simbolo.set(p, s)
+            h.symbols.set(p, s)
             desde.set(k, p + 1)
         }
     }
@@ -404,18 +404,18 @@ fn _armar(h: Huff, largos: Vec<i32>, n: i32) -> bool {
 }
 
 fn _huff() -> Huff {
-    return Huff { cuenta: vec_new(), simbolo: vec_new() }
+    return Huff { counts: vec_new(), symbols: vec_new() }
 }
 
-fn _decodificar(l: Lector, h: Huff) -> i32 {
+fn _decodificar(l: Reader, h: Huff) -> i32 {
     let mut codigo = 0
     let mut primero = 0
     let mut indice = 0
     for largo in 1..16 {
         codigo = codigo | _bit(l)
-        let cuenta = h.cuenta.get(largo).unwrap_or(0)
+        let cuenta = h.counts.get(largo).unwrap_or(0)
         if codigo - cuenta < primero {
-            return h.simbolo.get(indice + (codigo - primero)).unwrap_or(0)
+            return h.symbols.get(indice + (codigo - primero)).unwrap_or(0)
         }
         indice = indice + cuenta
         primero = (primero + cuenta) << 1
@@ -427,11 +427,11 @@ fn _decodificar(l: Lector, h: Huff) -> i32 {
     return 0 - 1
 }
 
-struct Salida {
+struct Output {
     v: Vec<i32>
 }
 
-fn _bloque_huffman(l: Lector, s: Salida, lit: Huff, dist: Huff, t: Tablas) -> bool {
+fn _bloque_huffman(l: Reader, s: Output, lit: Huff, dist: Huff, t: Tables) -> bool {
     while true {
         let sim = _decodificar(l, lit)
         if len(l.error) > 0 {
@@ -444,10 +444,10 @@ fn _bloque_huffman(l: Lector, s: Salida, lit: Huff, dist: Huff, t: Tablas) -> bo
         } else {
             let k = sim - 257
             if k >= 29 {
-                l.error = "zlib: largo inválido (" + a_texto(sim) + ")"
+                l.error = "zlib: largo inválido (" + to_str(sim) + ")"
                 return false
             }
-            let largo = t.base_largo.get(k).unwrap_or(0) + _leer_bits(l, t.extra_largo.get(k).unwrap_or(0))
+            let largo = t.len_base.get(k).unwrap_or(0) + _leer_bits(l, t.len_extra.get(k).unwrap_or(0))
             let ds = _decodificar(l, dist)
             if ds < 0 or ds >= 30 {
                 if len(l.error) == 0 {
@@ -455,7 +455,7 @@ fn _bloque_huffman(l: Lector, s: Salida, lit: Huff, dist: Huff, t: Tablas) -> bo
                 }
                 return false
             }
-            let d = t.base_dist.get(ds).unwrap_or(0) + _leer_bits(l, t.extra_dist.get(ds).unwrap_or(0))
+            let d = t.dist_base.get(ds).unwrap_or(0) + _leer_bits(l, t.dist_extra.get(ds).unwrap_or(0))
             let n = s.v.len()
             if d > n {
                 l.error = "zlib: una distancia apunta antes del principio"
@@ -469,7 +469,7 @@ fn _bloque_huffman(l: Lector, s: Salida, lit: Huff, dist: Huff, t: Tablas) -> bo
     return false
 }
 
-fn _bloque_dinamico(l: Lector, s: Salida, t: Tablas) -> bool {
+fn _bloque_dinamico(l: Reader, s: Output, t: Tables) -> bool {
     let nlit = _leer_bits(l, 5) + 257
     let ndist = _leer_bits(l, 5) + 1
     let ncod = _leer_bits(l, 4) + 4
@@ -543,8 +543,8 @@ fn _bloque_dinamico(l: Lector, s: Salida, t: Tablas) -> bool {
     return _bloque_huffman(l, s, lit, dist, t)
 }
 
-fn _inflate(l: Lector) -> Result<Vec<i32>> {
-    let s = Salida { v: vec_new() }
+fn _inflate(l: Reader) -> Result<Vec<i32>> {
+    let s = Output { v: vec_new() }
     let t = _tablas()
     let lit_fijo = _huff()
     let dist_fijo = _huff()
@@ -604,11 +604,11 @@ fn _inflate(l: Lector) -> Result<Vec<i32>> {
 
 # Descomprime DEFLATE crudo (sin el encabezado de zlib).
 fn inflate(datos: Vec<i32>) -> Result<Vec<i32>> {
-    return _inflate(Lector { d: datos, pos: 0, acum: 0, nbits: 0, error: "" })
+    return _inflate(Reader { d: datos, pos: 0, acc: 0, nbits: 0, error: "" })
 }
 
 # Descomprime el formato zlib: comprueba el encabezado y el Adler-32.
-fn descomprimir(datos: Vec<i32>) -> Result<Vec<i32>> {
+fn decompress(datos: Vec<i32>) -> Result<Vec<i32>> {
     let n = datos.len()
     if n < 6 {
         return Err("zlib: datos demasiado cortos")
@@ -616,7 +616,7 @@ fn descomprimir(datos: Vec<i32>) -> Result<Vec<i32>> {
     let cmf = datos.get(0).unwrap_or(0)
     let flg = datos.get(1).unwrap_or(0)
     if cmf & 15 != 8 or (cmf >> 4) > 7 {
-        return Err("zlib: no es DEFLATE (CMF " + a_texto(cmf) + ")")
+        return Err("zlib: no es DEFLATE (CMF " + to_str(cmf) + ")")
     }
     if (cmf * 256 + flg) % 31 != 0 {
         return Err("zlib: encabezado dañado")
@@ -626,7 +626,7 @@ fn descomprimir(datos: Vec<i32>) -> Result<Vec<i32>> {
     }
     let fin = (datos.get(n - 4).unwrap_or(0) << 24) | (datos.get(n - 3).unwrap_or(0) << 16)
         | (datos.get(n - 2).unwrap_or(0) << 8) | datos.get(n - 1).unwrap_or(0)
-    let l = Lector { d: datos, pos: 2, acum: 0, nbits: 0, error: "" }
+    let l = Reader { d: datos, pos: 2, acc: 0, nbits: 0, error: "" }
     let v = _inflate(l)?
     let r = Bytes { v: v }
     if _adler32_de(r) != fin {

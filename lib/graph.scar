@@ -1,0 +1,739 @@
+# lib/graph.scar: grafos con pesos y búsqueda de caminos (use "graph").
+#
+#   use "graph"
+#
+#   let g = graph.graph(5, false)                 # 5 nodos (0 a 4), sin dirección
+#   graph.edge(g, 0, 1, 2.0)
+#   graph.edge(g, 1, 2, 1.5)
+#   let c = graph.dijkstra(g, 0)                  # los caminos más cortos desde el nodo 0
+#   print(graph.distance(c, 2))                  # 3.5
+#   let ruta = graph.path(c, 2)                 # [0, 1, 2]
+#
+#   let mapa = graph.grid(40, 30)               # para juegos: una grilla con paredes
+#   graph.wall(mapa, 10, 5)
+#   let pasos = graph.a_star(mapa, 0, 0, 39, 29, false)   # casillas (y * ancho + x) del camino
+#
+# Qué hay:
+# - Graph: n nodos numerados desde 0 y aristas con peso, dirigidas o no (en uno sin dirección cada
+#   arista sirve para los dos lados). Los vecinos de un nodo salen en el orden en que se agregaron
+#   las aristas, así que todos los resultados son siempre los mismos.
+# - bfs (cuántas aristas hay hasta cada nodo), recorrido_ancho y recorrido_profundo (en qué orden
+#   se visitan los nodos; el de profundidad es el mismo que haría la versión recursiva).
+# - dijkstra: distancias y caminos más cortos desde un nodo (los pesos no pueden ser negativos).
+# - componentes: a qué grupo conectado pertenece cada nodo (en uno dirigido, sin mirar la dirección).
+# - orden_topologico: los nodos de un grafo dirigido de modo que toda arista vaya de uno anterior a
+#   uno posterior (error si hay un ciclo).
+# - arbol_minimo: las aristas de menor peso total que conectan todo lo que se puede conectar
+#   (Kruskal; en un grafo con varios grupos, un árbol por grupo).
+# - Grid y a_estrella: el camino más corto entre dos casillas libres, en 4 direcciones (cada paso
+#   cuesta 1) o en 8 (en diagonal cuesta raíz de 2 y no se cortan esquinas de paredes).
+
+struct Graph {
+    n: i32
+    directed: bool
+    # las aristas como se agregaron
+    src: Vec<i32>
+    dst: Vec<i32>
+    weight: Vec<f64>
+    # listas de vecinos encadenadas: los arcos (dos por arista si no es dirigido)
+    first: Vec<i32>
+    last: Vec<i32>
+    arc_next: Vec<i32>
+    arc_dest: Vec<i32>
+    arc_edge: Vec<i32>
+}
+
+fn graph(n: i32, dirigido: bool) -> Graph {
+    let g = Graph {
+        n: 0, directed: dirigido, src: vec_new(), dst: vec_new(), weight: vec_new(), first: vec_new(),
+        last: vec_new(), arc_next: vec_new(), arc_dest: vec_new(), arc_edge: vec_new()
+    }
+    for i in 0..n {
+        add_node(g)
+    }
+    return g
+}
+
+# Agrega un nodo y devuelve su número.
+fn add_node(g: Graph) -> i32 {
+    g.first.push(0 - 1)
+    g.last.push(0 - 1)
+    g.n = g.n + 1
+    return g.n - 1
+}
+
+fn nodes(g: Graph) -> i32 {
+    return g.n
+}
+
+fn edges(g: Graph) -> i32 {
+    return g.src.len()
+}
+
+fn _arco(g: Graph, a: i32, b: i32, e: i32) {
+    let k = g.arc_dest.len()
+    g.arc_dest.push(b)
+    g.arc_next.push(0 - 1)
+    g.arc_edge.push(e)
+    let u = g.last.get(a).unwrap_or(0 - 1)
+    if u < 0 {
+        g.first.set(a, k)
+    } else {
+        g.arc_next.set(u, k)
+    }
+    g.last.set(a, k)
+}
+
+# edge(g, a, b, peso): une a con b (y b con a si el grafo no es dirigido). Devuelve el número de la
+# arista. Si a o b no son nodos del grafo es un panic.
+fn edge(g: Graph, a: i32, b: i32, peso: f64) -> i32 {
+    if a < 0 or b < 0 or a >= g.n or b >= g.n {
+        panic("graph.edge: nodo fuera del grafo")
+    }
+    let e = g.src.len()
+    g.src.push(a)
+    g.dst.push(b)
+    g.weight.push(peso)
+    _arco(g, a, b, e)
+    if not g.directed and a != b {
+        _arco(g, b, a, e)
+    }
+    return e
+}
+
+fn edge_from(g: Graph, e: i32) -> i32 {
+    return g.src.get(e).unwrap_or(0 - 1)
+}
+
+fn edge_to(g: Graph, e: i32) -> i32 {
+    return g.dst.get(e).unwrap_or(0 - 1)
+}
+
+fn edge_weight(g: Graph, e: i32) -> f64 {
+    return g.weight.get(e).unwrap_or(0.0)
+}
+
+# Los vecinos de v (a donde se puede ir desde v), en el orden en que se agregaron.
+fn neighbors(g: Graph, v: i32) -> Vec<i32> {
+    let r: Vec<i32> = vec_new()
+    let mut k = g.first.get(v).unwrap_or(0 - 1)
+    while k >= 0 {
+        r.push(g.arc_dest.get(k).unwrap_or(0))
+        k = g.arc_next.get(k).unwrap_or(0 - 1)
+    }
+    return r
+}
+
+fn _llenos(n: i32, v: i32) -> Vec<i32> {
+    let r: Vec<i32> = vec_new()
+    for i in 0..n {
+        r.push(v)
+    }
+    return r
+}
+
+# ---- recorridos ----------------------------------------------------------------------------
+
+# bfs(g, origen) -> Vec<i32>: cuántas aristas hay que cruzar como mínimo para llegar a cada nodo
+# (-1 si no se llega).
+fn bfs(g: Graph, origen: i32) -> Vec<i32> {
+    let dist = _llenos(g.n, 0 - 1)
+    let cola: Vec<i32> = vec_new()
+    dist.set(origen, 0)
+    cola.push(origen)
+    let mut i = 0
+    while i < cola.len() {
+        let v = cola.get(i).unwrap_or(0)
+        i = i + 1
+        let mut k = g.first.get(v).unwrap_or(0 - 1)
+        while k >= 0 {
+            let w = g.arc_dest.get(k).unwrap_or(0)
+            if dist.get(w).unwrap_or(0) < 0 {
+                dist.set(w, dist.get(v).unwrap_or(0) + 1)
+                cola.push(w)
+            }
+            k = g.arc_next.get(k).unwrap_or(0 - 1)
+        }
+    }
+    return dist
+}
+
+# bfs_order(g, origen) -> Vec<i32>: los nodos alcanzables, en el orden en que los visita una
+# búsqueda en anchura.
+fn bfs_order(g: Graph, origen: i32) -> Vec<i32> {
+    let visto = _llenos(g.n, 0)
+    let cola: Vec<i32> = vec_new()
+    visto.set(origen, 1)
+    cola.push(origen)
+    let mut i = 0
+    while i < cola.len() {
+        let v = cola.get(i).unwrap_or(0)
+        i = i + 1
+        let mut k = g.first.get(v).unwrap_or(0 - 1)
+        while k >= 0 {
+            let w = g.arc_dest.get(k).unwrap_or(0)
+            if visto.get(w).unwrap_or(1) == 0 {
+                visto.set(w, 1)
+                cola.push(w)
+            }
+            k = g.arc_next.get(k).unwrap_or(0 - 1)
+        }
+    }
+    return cola
+}
+
+# dfs_order(g, origen) -> Vec<i32>: los nodos alcanzables en el orden en que los visita una
+# búsqueda en profundidad (el mismo de la versión recursiva, pero sin recursión: no se queda sin pila
+# con grafos grandes).
+fn dfs_order(g: Graph, origen: i32) -> Vec<i32> {
+    let visto = _llenos(g.n, 0)
+    let orden: Vec<i32> = vec_new()
+    # la pila guarda el nodo y el próximo arco que le falta mirar
+    let pila_v: Vec<i32> = vec_new()
+    let pila_k: Vec<i32> = vec_new()
+    visto.set(origen, 1)
+    orden.push(origen)
+    pila_v.push(origen)
+    pila_k.push(g.first.get(origen).unwrap_or(0 - 1))
+    while pila_v.len() > 0 {
+        let tope = pila_v.len() - 1
+        let k = pila_k.get(tope).unwrap_or(0 - 1)
+        if k < 0 {
+            let a = pila_v.pop()
+            let b = pila_k.pop()
+        } else {
+            pila_k.set(tope, g.arc_next.get(k).unwrap_or(0 - 1))
+            let w = g.arc_dest.get(k).unwrap_or(0)
+            if visto.get(w).unwrap_or(1) == 0 {
+                visto.set(w, 1)
+                orden.push(w)
+                pila_v.push(w)
+                pila_k.push(g.first.get(w).unwrap_or(0 - 1))
+            }
+        }
+    }
+    return orden
+}
+
+# components(g) -> Vec<i32>: para cada nodo, el número de su grupo conectado. Los grupos se numeran
+# desde 0 en el orden de su nodo más chico. En un grafo dirigido no se mira la dirección.
+fn components(g: Graph) -> Vec<i32> {
+    let cj = _conjuntos(g.n)
+    for e in 0..g.src.len() {
+        _unir(cj, g.src.get(e).unwrap_or(0), g.dst.get(e).unwrap_or(0))
+    }
+    let nombre = _llenos(g.n, 0 - 1)
+    let r = _llenos(g.n, 0)
+    let mut siguiente = 0
+    for i in 0..g.n {
+        let raiz = _raiz(cj, i)
+        if nombre.get(raiz).unwrap_or(0) < 0 {
+            nombre.set(raiz, siguiente)
+            siguiente = siguiente + 1
+        }
+        r.set(i, nombre.get(raiz).unwrap_or(0))
+    }
+    return r
+}
+
+# cuántos grupos conectados hay
+fn component_count(g: Graph) -> i32 {
+    let c = components(g)
+    let mut m = 0
+    for i in 0..c.len() {
+        m = max(m, c.get(i).unwrap_or(0) + 1)
+    }
+    return m
+}
+
+# conjuntos disjuntos con compresión de camino (a medias: cada nodo apunta a su abuelo)
+struct DisjointSets {
+    parent: Vec<i32>
+}
+
+fn _conjuntos(n: i32) -> DisjointSets {
+    let p = _llenos(n, 0)
+    for i in 0..n {
+        p.set(i, i)
+    }
+    return DisjointSets { parent: p }
+}
+
+fn _raiz(cj: DisjointSets, v0: i32) -> i32 {
+    let mut v = v0
+    while cj.parent.get(v).unwrap_or(v) != v {
+        let p = cj.parent.get(v).unwrap_or(v)
+        cj.parent.set(v, cj.parent.get(p).unwrap_or(p))
+        v = cj.parent.get(v).unwrap_or(v)
+    }
+    return v
+}
+
+# une los grupos de a y b; true si estaban separados
+fn _unir(cj: DisjointSets, a: i32, b: i32) -> bool {
+    let ra = _raiz(cj, a)
+    let rb = _raiz(cj, b)
+    if ra == rb {
+        return false
+    }
+    if ra < rb {
+        cj.parent.set(rb, ra)
+    } else {
+        cj.parent.set(ra, rb)
+    }
+    return true
+}
+
+# topo_sort(g) -> Result<Vec<i32>>: los nodos de modo que cada arista vaya de uno anterior a
+# uno posterior (entre los que están listos sale primero el que se liberó antes, y al principio el de
+# número menor). Error si el grafo tiene un ciclo (o si no es dirigido y tiene alguna arista).
+fn topo_sort(g: Graph) -> Result<Vec<i32>> {
+    let entrantes = _llenos(g.n, 0)
+    for k in 0..g.arc_dest.len() {
+        let w = g.arc_dest.get(k).unwrap_or(0)
+        entrantes.set(w, entrantes.get(w).unwrap_or(0) + 1)
+    }
+    let cola: Vec<i32> = vec_new()
+    for v in 0..g.n {
+        if entrantes.get(v).unwrap_or(0) == 0 {
+            cola.push(v)
+        }
+    }
+    let mut i = 0
+    while i < cola.len() {
+        let v = cola.get(i).unwrap_or(0)
+        i = i + 1
+        let mut k = g.first.get(v).unwrap_or(0 - 1)
+        while k >= 0 {
+            let w = g.arc_dest.get(k).unwrap_or(0)
+            entrantes.set(w, entrantes.get(w).unwrap_or(0) - 1)
+            if entrantes.get(w).unwrap_or(0) == 0 {
+                cola.push(w)
+            }
+            k = g.arc_next.get(k).unwrap_or(0 - 1)
+        }
+    }
+    if cola.len() < g.n {
+        return Err("graph.topo_sort: el grafo tiene un ciclo")
+    }
+    return Ok(cola)
+}
+
+# ---- cola de prioridad (montículo binario de mínimos) ---------------------------------------
+
+struct Heap {
+    key: Vec<f64>
+    order: Vec<i32>
+    value: Vec<i32>
+    n: i32
+    counter: i32
+}
+
+fn _monticulo() -> Heap {
+    return Heap { key: vec_new(), order: vec_new(), value: vec_new(), n: 0, counter: 0 }
+}
+
+# a va antes que b: menor clave, y a igual clave el que entró primero (así el resultado no depende de
+# cómo se acomoda el montículo)
+fn _antes(h: Heap, a: i32, b: i32) -> bool {
+    let ka = h.key.get(a).unwrap_or(0.0)
+    let kb = h.key.get(b).unwrap_or(0.0)
+    if ka != kb {
+        return ka < kb
+    }
+    return h.order.get(a).unwrap_or(0) < h.order.get(b).unwrap_or(0)
+}
+
+fn _cambiar(h: Heap, a: i32, b: i32) {
+    let k = h.key.get(a).unwrap_or(0.0)
+    let o = h.order.get(a).unwrap_or(0)
+    let v = h.value.get(a).unwrap_or(0)
+    h.key.set(a, h.key.get(b).unwrap_or(0.0))
+    h.order.set(a, h.order.get(b).unwrap_or(0))
+    h.value.set(a, h.value.get(b).unwrap_or(0))
+    h.key.set(b, k)
+    h.order.set(b, o)
+    h.value.set(b, v)
+}
+
+fn _meter(h: Heap, clave: f64, valor: i32) {
+    if h.n < h.key.len() {
+        h.key.set(h.n, clave)
+        h.order.set(h.n, h.counter)
+        h.value.set(h.n, valor)
+    } else {
+        h.key.push(clave)
+        h.order.push(h.counter)
+        h.value.push(valor)
+    }
+    h.counter = h.counter + 1
+    let mut i = h.n
+    h.n = h.n + 1
+    while i > 0 {
+        let p = (i - 1) / 2
+        if _antes(h, i, p) {
+            _cambiar(h, i, p)
+            i = p
+        } else {
+            i = 0
+        }
+    }
+}
+
+# saca el primero y devuelve su valor (antes de llamarla, h.n > 0); su clave queda en h.key[h.n]
+fn _sacar(h: Heap) -> i32 {
+    let v = h.value.get(0).unwrap_or(0)
+    h.n = h.n - 1
+    _cambiar(h, 0, h.n)
+    let mut i = 0
+    let mut sigue = true
+    while sigue {
+        let a = 2 * i + 1
+        let b = 2 * i + 2
+        let mut m = i
+        if a < h.n and _antes(h, a, m) {
+            m = a
+        }
+        if b < h.n and _antes(h, b, m) {
+            m = b
+        }
+        if m == i {
+            sigue = false
+        } else {
+            _cambiar(h, i, m)
+            i = m
+        }
+    }
+    return v
+}
+
+# ---- caminos más cortos ------------------------------------------------------------------
+
+# El resultado de dijkstra: la distancia a cada nodo y de qué nodo se llega (-1 en el origen y en los
+# que no se alcanzan).
+struct Paths {
+    source: i32
+    dist: Vec<f64>
+    prev: Vec<i32>
+    reached: Vec<i32>
+}
+
+# dijkstra(g, origen) -> Paths. Los pesos negativos no están permitidos (es un panic).
+fn dijkstra(g: Graph, origen: i32) -> Paths {
+    for e in 0..g.weight.len() {
+        if g.weight.get(e).unwrap_or(0.0) < 0.0 {
+            panic("graph.dijkstra: hay una arista con peso negativo")
+        }
+    }
+    let dist: Vec<f64> = vec_new()
+    for i in 0..g.n {
+        dist.push(0.0)
+    }
+    let previo = _llenos(g.n, 0 - 1)
+    let llega = _llenos(g.n, 0)
+    let listo = _llenos(g.n, 0)
+    let h = _monticulo()
+    llega.set(origen, 1)
+    _meter(h, 0.0, origen)
+    while h.n > 0 {
+        let v = _sacar(h)
+        if listo.get(v).unwrap_or(1) == 0 {
+            listo.set(v, 1)
+            let dv = dist.get(v).unwrap_or(0.0)
+            let mut k = g.first.get(v).unwrap_or(0 - 1)
+            while k >= 0 {
+                let w = g.arc_dest.get(k).unwrap_or(0)
+                let nd = dv + g.weight.get(g.arc_edge.get(k).unwrap_or(0)).unwrap_or(0.0)
+                if listo.get(w).unwrap_or(1) == 0 and (llega.get(w).unwrap_or(0) == 0 or nd < dist.get(w).unwrap_or(0.0)) {
+                    llega.set(w, 1)
+                    dist.set(w, nd)
+                    previo.set(w, v)
+                    _meter(h, nd, w)
+                }
+                k = g.arc_next.get(k).unwrap_or(0 - 1)
+            }
+        }
+    }
+    return Paths { source: origen, dist: dist, prev: previo, reached: llega }
+}
+
+# reaches(c, v) -> bool: se puede llegar a v desde el origen.
+fn reaches(c: Paths, v: i32) -> bool {
+    return c.reached.get(v).unwrap_or(0) == 1
+}
+
+# distance(c, v) -> f64: el largo del camino más corto hasta v (-1.0 si no se llega).
+fn distance(c: Paths, v: i32) -> f64 {
+    if not reaches(c, v) {
+        return 0.0 - 1.0
+    }
+    return c.dist.get(v).unwrap_or(0.0)
+}
+
+# path(c, v) -> Vec<i32>: los nodos del camino más corto desde el origen hasta v, los dos incluidos
+# (vacío si no se llega).
+fn path(c: Paths, v: i32) -> Vec<i32> {
+    let al_reves: Vec<i32> = vec_new()
+    if not reaches(c, v) {
+        return al_reves
+    }
+    let mut x = v
+    while x >= 0 {
+        al_reves.push(x)
+        x = c.prev.get(x).unwrap_or(0 - 1)
+    }
+    let r: Vec<i32> = vec_new()
+    let mut i = al_reves.len() - 1
+    while i >= 0 {
+        r.push(al_reves.get(i).unwrap_or(0))
+        i = i - 1
+    }
+    return r
+}
+
+# ---- árbol de expansión mínima ------------------------------------------------------------
+
+# ordena los números de arista por peso, y a igual peso por número (ordenamiento por mezcla, estable)
+fn _ordenar_por_peso(g: Graph) -> Vec<i32> {
+    let n = g.weight.len()
+    let a = _llenos(n, 0)
+    let b = _llenos(n, 0)
+    for i in 0..n {
+        a.set(i, i)
+    }
+    let mut ancho = 1
+    let mut en_a = true
+    while ancho < n {
+        let mut i = 0
+        while i < n {
+            let medio = min(i + ancho, n)
+            let fin = min(i + 2 * ancho, n)
+            let mut p = i
+            let mut q = medio
+            let mut k = i
+            while k < fin {
+                let mut toma_p = false
+                if p < medio {
+                    if q >= fin {
+                        toma_p = true
+                    } else {
+                        let ep = if en_a { a.get(p).unwrap_or(0) } else { b.get(p).unwrap_or(0) }
+                        let eq = if en_a { a.get(q).unwrap_or(0) } else { b.get(q).unwrap_or(0) }
+                        toma_p = g.weight.get(ep).unwrap_or(0.0) <= g.weight.get(eq).unwrap_or(0.0)
+                    }
+                }
+                let mut e = 0
+                if toma_p {
+                    e = if en_a { a.get(p).unwrap_or(0) } else { b.get(p).unwrap_or(0) }
+                    p = p + 1
+                } else {
+                    e = if en_a { a.get(q).unwrap_or(0) } else { b.get(q).unwrap_or(0) }
+                    q = q + 1
+                }
+                if en_a {
+                    b.set(k, e)
+                } else {
+                    a.set(k, e)
+                }
+                k = k + 1
+            }
+            i = i + 2 * ancho
+        }
+        en_a = not en_a
+        ancho = ancho * 2
+    }
+    if en_a {
+        return a
+    }
+    return b
+}
+
+# min_spanning_tree(g) -> Vec<i32>: los números de las aristas del árbol (o bosque) de expansión mínima,
+# en el orden en que se eligieron (de menor a mayor peso). Mira las aristas sin dirección.
+fn min_spanning_tree(g: Graph) -> Vec<i32> {
+    let orden = _ordenar_por_peso(g)
+    let cj = _conjuntos(g.n)
+    let r: Vec<i32> = vec_new()
+    for i in 0..orden.len() {
+        let e = orden.get(i).unwrap_or(0)
+        if _unir(cj, g.src.get(e).unwrap_or(0), g.dst.get(e).unwrap_or(0)) {
+            r.push(e)
+        }
+    }
+    return r
+}
+
+# total_weight(g, lista) -> f64: la suma de los pesos de esas aristas.
+fn total_weight(g: Graph, lista: Vec<i32>) -> f64 {
+    let mut s = 0.0
+    for i in 0..lista.len() {
+        s = s + g.weight.get(lista.get(i).unwrap_or(0)).unwrap_or(0.0)
+    }
+    return s
+}
+
+# ---- grillas y A* ---------------------------------------------------------------------------
+
+struct Grid {
+    width: i32
+    height: i32
+    walls: Vec<i32>
+}
+
+# grid(ancho, alto) -> Grid: todas las casillas libres. La casilla (x, y) es el número y * ancho + x.
+fn grid(ancho: i32, alto: i32) -> Grid {
+    return Grid { width: ancho, height: alto, walls: _llenos(ancho * alto, 0) }
+}
+
+fn _dentro(gr: Grid, x: i32, y: i32) -> bool {
+    return x >= 0 and y >= 0 and x < gr.width and y < gr.height
+}
+
+# wall(gr, x, y) / remove_wall(gr, x, y): fuera de la grilla no hace nada.
+fn wall(gr: Grid, x: i32, y: i32) {
+    if _dentro(gr, x, y) {
+        gr.walls.set(y * gr.width + x, 1)
+    }
+}
+
+fn remove_wall(gr: Grid, x: i32, y: i32) {
+    if _dentro(gr, x, y) {
+        gr.walls.set(y * gr.width + x, 0)
+    }
+}
+
+# is_free(gr, x, y) -> bool: adentro y sin pared.
+fn is_free(gr: Grid, x: i32, y: i32) -> bool {
+    return _dentro(gr, x, y) and gr.walls.get(y * gr.width + x).unwrap_or(1) == 0
+}
+
+fn cell_x(gr: Grid, c: i32) -> i32 {
+    return c % gr.width
+}
+
+fn cell_y(gr: Grid, c: i32) -> i32 {
+    return c / gr.width
+}
+
+fn _estimar(x: i32, y: i32, x1: i32, y1: i32, diagonal: bool) -> f64 {
+    let dx = abs(x - x1)
+    let dy = abs(y - y1)
+    if not diagonal {
+        return to_f64(dx + dy)
+    }
+    let corto = min(dx, dy)
+    let largo = max(dx, dy)
+    return to_f64(largo - corto) + to_f64(corto) * sqrt(2.0)
+}
+
+# a_star(gr, x0, y0, x1, y1, diagonal) -> Vec<i32>: las casillas del camino más corto de (x0, y0) a
+# (x1, y1), las dos incluidas (vacío si alguna está ocupada o no hay camino). Sin diagonal se mueve en
+# 4 direcciones; con diagonal en 8, sin pasar en diagonal entre dos casillas si una de las dos de al
+# lado es pared.
+fn a_star(gr: Grid, x0: i32, y0: i32, x1: i32, y1: i32, diagonal: bool) -> Vec<i32> {
+    let vacio: Vec<i32> = vec_new()
+    if not is_free(gr, x0, y0) or not is_free(gr, x1, y1) {
+        return vacio
+    }
+    let n = gr.width * gr.height
+    let g_costo: Vec<f64> = vec_new()
+    for i in 0..n {
+        g_costo.push(0.0)
+    }
+    let previo = _llenos(n, 0 - 1)
+    let visto = _llenos(n, 0)
+    let cerrado = _llenos(n, 0)
+    let inicio = y0 * gr.width + x0
+    let meta = y1 * gr.width + x1
+    let h = _monticulo()
+    visto.set(inicio, 1)
+    _meter(h, _estimar(x0, y0, x1, y1, diagonal), inicio)
+    let r2 = sqrt(2.0)
+    let mut hallado = false
+    let mut direcciones = 4
+    if diagonal {
+        direcciones = 8
+    }
+    while h.n > 0 and not hallado {
+        let c = _sacar(h)
+        if c == meta {
+            hallado = true
+        } else {
+            if cerrado.get(c).unwrap_or(1) == 0 {
+                cerrado.set(c, 1)
+                let cx = c % gr.width
+                let cy = c / gr.width
+                for d in 0..direcciones {
+                    # der, abajo, izq, arriba y después las diagonales
+                    let mut dx = 0
+                    let mut dy = 0
+                    if d == 0 {
+                        dx = 1
+                    }
+                    if d == 1 {
+                        dy = 1
+                    }
+                    if d == 2 {
+                        dx = 0 - 1
+                    }
+                    if d == 3 {
+                        dy = 0 - 1
+                    }
+                    if d >= 4 {
+                        dx = if d == 4 or d == 7 { 1 } else { 0 - 1 }
+                        dy = if d == 4 or d == 5 { 1 } else { 0 - 1 }
+                    }
+                    let nx = cx + dx
+                    let ny = cy + dy
+                    let mut puede = is_free(gr, nx, ny)
+                    if puede and d >= 4 {
+                        puede = is_free(gr, cx + dx, cy) and is_free(gr, cx, cy + dy)
+                    }
+                    if puede {
+                        let w = ny * gr.width + nx
+                        let paso = if d >= 4 { r2 } else { 1.0 }
+                        let ng = g_costo.get(c).unwrap_or(0.0) + paso
+                        if cerrado.get(w).unwrap_or(1) == 0 and (visto.get(w).unwrap_or(0) == 0 or ng < g_costo.get(w).unwrap_or(0.0)) {
+                            visto.set(w, 1)
+                            g_costo.set(w, ng)
+                            previo.set(w, c)
+                            _meter(h, ng + _estimar(nx, ny, x1, y1, diagonal), w)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if not hallado {
+        return vacio
+    }
+    let al_reves: Vec<i32> = vec_new()
+    let mut x = meta
+    while x >= 0 {
+        al_reves.push(x)
+        x = previo.get(x).unwrap_or(0 - 1)
+    }
+    let r: Vec<i32> = vec_new()
+    let mut i = al_reves.len() - 1
+    while i >= 0 {
+        r.push(al_reves.get(i).unwrap_or(0))
+        i = i - 1
+    }
+    return r
+}
+
+# cost(gr, ruta) -> f64: lo que cuesta recorrer esa lista de casillas (1 por paso recto, raíz de 2 en
+# diagonal).
+fn cost(gr: Grid, ruta: Vec<i32>) -> f64 {
+    let mut s = 0.0
+    for i in 1..ruta.len() {
+        let a = ruta.get(i - 1).unwrap_or(0)
+        let b = ruta.get(i).unwrap_or(0)
+        if a % gr.width != b % gr.width and a / gr.width != b / gr.width {
+            s = s + sqrt(2.0)
+        } else {
+            s = s + 1.0
+        }
+    }
+    return s
+}

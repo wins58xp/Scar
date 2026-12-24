@@ -123,7 +123,227 @@ fn main() {
 rectángulo de ancho 3.0
 ```
 
-## 5.3 `Option<T>`: puede que haya, puede que no
+## 5.3 Variantes con datos compuestos
+
+Los datos de una variante no tienen que ser números o texto: pueden ser un
+struct, un `Vec`, un `Map`, un `Option`, un `Result` u otro enum.
+
+```scar
+struct Punto {
+    x: i32
+    y: i32
+}
+
+enum Figura {
+    Linea(Punto, Punto)
+    Camino(Vec<Punto>)
+    Etiqueta(str, Option<Punto>)
+}
+
+fn describir(f: Figura) -> str {
+    return match f {
+        Linea(a, b) => "línea de " + to_str(a.x) + " a " + to_str(b.x)
+        Camino(ps) => "camino de " + to_str(ps.len()) + " puntos"
+        Etiqueta(t, _) => "etiqueta " + t
+    }
+}
+
+fn main() {
+    let mut ps: Vec<Punto> = vec_new()
+    ps.push(Punto { x: 0, y: 0 })
+    ps.push(Punto { x: 5, y: 2 })
+    let c = Camino(ps)
+    let l = Linea(Punto { x: 1, y: 1 }, Punto { x: 4, y: 3 })
+    let e = Etiqueta("origen", Some(Punto { x: 0, y: 0 }))
+    print(describir(c))
+    print(describir(l))
+    print(e)
+}
+```
+
+```
+camino de 2 puntos
+línea de 1 a 4
+Etiqueta("origen", Some(Punto(x=0, y=0)))
+```
+
+Un enum es **dueño** de sus datos, como un struct de sus campos (capítulo 8):
+
+- Construirlo **se lleva** lo que recibe. Después de `let c = Camino(ps)`, el
+  `Vec` es de `c` y `ps` ya no se puede usar.
+- En un brazo de `match`, lo que se nombra (`Linea(a, b)`) es una **vista** de
+  adentro del valor: mirarlo no copia nada.
+- Si el brazo **se lleva** un dato (lo guarda en una lista, lo devuelve, se lo
+  pasa a una función que se queda con él), el valor del `match` queda movido:
+  ya no se puede volver a usar entero.
+
+```scar
+struct Punto {
+    x: i32
+    y: i32
+}
+
+enum Figura {
+    Linea(Punto, Punto)
+    Nada
+}
+
+fn main() {
+    let f = Linea(Punto { x: 1, y: 1 }, Punto { x: 4, y: 3 })
+    let mut guardados: Vec<Punto> = vec_new()
+    match f {
+        Linea(a, b) => {
+            print("mide", b.x - a.x)
+            guardados.push(b)
+        }
+        Nada => { }
+    }
+    print(guardados)
+}
+```
+
+```
+mide 3
+[Punto(x=4, y=3)]
+```
+
+## 5.4 Enums recursivos
+
+Una variante puede llevar otro valor del mismo enum. Así se escriben las
+estructuras que se arman con piezas del mismo tipo: una expresión que tiene
+otras expresiones adentro, una lista enlazada, un árbol.
+
+```scar
+enum Expr {
+    Num(i32)
+    Suma(Expr, Expr)
+    Por(Expr, Expr)
+}
+
+fn eval(e: Expr) -> i32 {
+    match e {
+        Num(n) => { return n }
+        Suma(a, b) => { return eval(a) + eval(b) }
+        Por(a, b) => { return eval(a) * eval(b) }
+    }
+}
+
+fn main() {
+    let e = Suma(Num(2), Por(Num(3), Num(4)))
+    print(e)
+    print("vale", eval(e))
+}
+```
+
+```
+Suma(Num(2), Por(Num(3), Num(4)))
+vale 14
+```
+
+También vale que un enum y un struct se nombren entre sí, directo o adentro
+de un `Vec` o un `Option`:
+
+```scar
+struct Carpeta {
+    nombre: str
+    hijos: Vec<Entrada>
+}
+
+enum Entrada {
+    Archivo(str, i32)
+    Dir(Carpeta)
+}
+
+fn tamano(e: Entrada) -> i32 {
+    match e {
+        Archivo(_, bytes) => { return bytes }
+        Dir(c) => {
+            let mut t = 0
+            for i in 0..c.hijos.len() {
+                match c.hijos.get(i) {
+                    Some(h) => { t = t + tamano(h) }
+                    None => { }
+                }
+            }
+            return t
+        }
+    }
+}
+
+fn main() {
+    let mut fotos: Vec<Entrada> = vec_new()
+    fotos.push(Archivo("playa.jpg", 300))
+    fotos.push(Archivo("cerro.jpg", 250))
+    let mut raiz: Vec<Entrada> = vec_new()
+    raiz.push(Dir(Carpeta { nombre: "fotos", hijos: fotos }))
+    raiz.push(Archivo("notas.txt", 12))
+    let todo = Dir(Carpeta { nombre: "casa", hijos: raiz })
+    print(tamano(todo), "bytes")
+}
+```
+
+```
+562 bytes
+```
+
+Hace falta **al menos una variante que corte la cadena**, como `Num(i32)` en
+`Expr`, o un `Vec` o un `Option`, que pueden estar vacíos. Un enum donde
+todas las variantes piden otro del mismo enum no se podría armar nunca, y el
+compilador lo dice:
+
+```scar-error
+enum Bucle {
+    Otro(Bucle)
+}
+
+fn main() {
+    print(1)
+}
+```
+
+Un valor recursivo puede ser **tan profundo como quieras**. Soltarlo,
+copiarlo e imprimirlo no usan recursión, así que una lista de millones de
+nodos no agota la pila. Para recorrerla tampoco hace falta recursión: un
+`while` que baja un nivel por vuelta reasignando el valor del `match`.
+Cuando el brazo termina con `actual = resto`, `resto` no se copia: se saca
+de adentro del nodo viejo, y el nodo viejo se suelta.
+
+```scar
+enum Lista {
+    Fin
+    Nodo(i32, Lista)
+}
+
+fn main() {
+    let mut l = Fin
+    for i in 0..100000 {
+        l = Nodo(i % 10, l)
+    }
+    let mut suma = 0
+    let mut largo = 0
+    let mut actual = l
+    let mut seguir = true
+    while seguir {
+        match actual {
+            Nodo(v, resto) => {
+                suma = suma + v
+                largo = largo + 1
+                actual = resto
+            }
+            Fin => { seguir = false }
+        }
+    }
+    print(largo, "nodos, suman", suma)
+}
+```
+
+```
+100000 nodos, suman 450000
+```
+
+Con un millón de nodos, el binario compilado lo hace en una décima de segundo.
+
+## 5.5 `Option<T>`: puede que haya, puede que no
 
 Muchas veces un valor puede no estar: el primer argumento del programa, el
 elemento 10 de una lista que tiene 3, una clave en un diccionario. SCAR no
@@ -191,7 +411,7 @@ quedan 2
 quedan 1
 ```
 
-## 5.4 `Result<T>`: funciona o dice por qué no
+## 5.6 `Result<T>`: funciona o dice por qué no
 
 SCAR no tiene excepciones. Una función que puede fallar devuelve `Result<T>`:
 `Ok(valor)` si salió bien, `Err(mensaje)` si no.
@@ -224,7 +444,7 @@ error: división por cero
 Igual que `Option`, se puede mirar sin `match`: `r.is_ok()`, `r.is_err()`,
 `r.err()` (el mensaje, o `""` si es `Ok`) y `r.unwrap_or(valor)`.
 
-## 5.5 El operador `?`
+## 5.7 El operador `?`
 
 Revisar cada `Result` con un `match` se vuelve largo cuando una función llama a
 varias que pueden fallar. El operador `?` hace la cuenta por ti: si lo de la
@@ -281,7 +501,7 @@ No hay un `unwrap()` que convierta un error en un cierre del programa sin
 avisar: si tienes un `Result`, lo manejas con `match` o lo propagas con `?`, y
 eso queda escrito en el código.
 
-## 5.6 `panic`: lo que no debería pasar nunca
+## 5.8 `panic`: lo que no debería pasar nunca
 
 `Result` es para los errores que se esperan: un archivo que no existe, un dato
 mal escrito. Para lo que tu programa da por **imposible** está `panic(mensaje)`:
@@ -295,7 +515,7 @@ fn mes(n: i32) -> str {
     if n == 2 {
         return "febrero"
     }
-    panic("mes inválido: " + a_texto(n))
+    panic("mes inválido: " + to_str(n))
 }
 
 fn main() {
@@ -317,7 +537,7 @@ por cero, pasarse del rango de un número, pedir una posición que no existe en
 una lista. El programa termina con código 1. En el capítulo 9 vas a ver qué
 pasa cuando el panic ocurre en una tarea que corre en paralelo.
 
-## 5.7 Ejercicios
+## 5.9 Ejercicios
 
 1. Define `enum Moneda { Peso(i64)  Dolar(f64) }` y una función que pase
    cualquiera de las dos a pesos.
@@ -327,5 +547,9 @@ pasa cuando el panic ocurre en una tarea que corre en paralelo.
    primer múltiplo de `de` mayor que `n` y menor que 1000.
 4. Agrega una variante a un enum que ya tengas y mira qué `match` te marca el
    compilador.
+5. Agrega a `Expr` una variante `Neg(Expr)` y una `Max(Vec<Expr>)`, y
+   complétalas en `eval`.
+6. Escribe una función que cuente los nodos de una `Lista` de la sección 5.4
+   sin recursión, con un `while`.
 
-El programa de este capítulo está en `ejemplos/05_enums_y_errores.scar`.
+El programa de este capítulo está en `tutorial/05_enums_and_errors.scar`.

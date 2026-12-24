@@ -1,0 +1,130 @@
+# lib/plot contra una referencia en Python: lo corre tests/test_plot_python.py.
+# Lee "casos.json" (en la carpeta donde corre) con gráficos de líneas, puntos,
+# barras e histogramas, arma cada uno con lib/plot, escribe su diseño (el
+# rectángulo, los rangos, las marcas y sus etiquetas, las cuentas del histograma)
+# y guarda el PNG como c<número>.png. Python calcula lo mismo por su cuenta, compara
+# los números y mira los píxeles de cada PNG con Pillow.
+
+use "json"
+use "text"
+use "plot"
+
+fn num(d: json.Doc, ruta: str) -> f64 {
+    match text.parse_f64(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            return 0.0 / 0.0
+        }
+    }
+    return 0.0
+}
+
+fn vector(d: json.Doc, ruta: str) -> Vec<f64> {
+    let v: Vec<f64> = vec_new()
+    for i in 0..json.length(d, ruta) {
+        if json.kind(d, ruta + "." + to_str(i)) == "nulo" {
+            v.push(0.0 / 0.0)
+        } else {
+            v.push(num(d, ruta + "." + to_str(i)))
+        }
+    }
+    return v
+}
+
+fn color_de(d: json.Doc, ruta: str) -> i32 {
+    return plot.color_rgb(to_i32(json.get_int(d, ruta + ".0")), to_i32(json.get_int(d, ruta + ".1")), to_i32(json.get_int(d, ruta + ".2")))
+}
+
+fn lista(m: Vec<f64>) -> str {
+    let mut s = ""
+    for i in 0..m.len() {
+        s = s + " " + text.to_fixed(m.get(i).unwrap_or(0.0), 12)
+    }
+    return s
+}
+
+fn caso(d: json.Doc, k: i32, ruta: str) -> Result<i32> {
+    let w = to_i32(json.get_int(d, ruta + ".w"))
+    let h = to_i32(json.get_int(d, ruta + ".h"))
+    let g = plot.new(w, h, json.get_str(d, ruta + ".titulo"))
+    plot.axes(g, json.get_str(d, ruta + ".ex"), json.get_str(d, ruta + ".ey"))
+    let cats: Vec<str> = vec_new()
+    for i in 0..json.length(d, ruta + ".cats") {
+        cats.push(json.get_str(d, ruta + ".cats." + to_str(i)))
+    }
+    if cats.len() > 0 {
+        plot.categories(g, cats)
+    }
+    let mut cuentas_txt = ""
+    for s in 0..json.length(d, ruta + ".series") {
+        let r = ruta + ".series." + to_str(s)
+        let tipo = json.get_str(d, r + ".kind")
+        let nombre = json.get_str(d, r + ".nombre")
+        let c = color_de(d, r + ".color")
+        if tipo == "linea" {
+            plot.line(g, nombre, vector(d, r + ".xs"), vector(d, r + ".ys"), c)
+        }
+        if tipo == "puntos" {
+            plot.scatter(g, nombre, vector(d, r + ".xs"), vector(d, r + ".ys"), c)
+        }
+        if tipo == "barras" {
+            plot.bars(g, nombre, vector(d, r + ".ys"), c)
+        }
+        if tipo == "hist" {
+            let cajas = to_i32(json.get_int(d, r + ".cajas"))
+            plot.histogram(g, nombre, vector(d, r + ".datos"), cajas, c)
+            let cu = plot.bin_counts(vector(d, r + ".datos"), cajas)
+            let mut t = " H"
+            for j in 0..cu.len() {
+                t = t + " " + to_str(cu.get(j).unwrap_or(0))
+            }
+            cuentas_txt = cuentas_txt + t
+            t = " B" + lista(plot.bin_edges(vector(d, r + ".datos"), cajas))
+            cuentas_txt = cuentas_txt + t
+        }
+    }
+    let di = plot.layout(g)
+    print("CASO", k)
+    print("D", di.x0, di.y0, di.x1, di.y1, text.to_fixed(di.xmin, 12), text.to_fixed(di.xmax, 12), text.to_fixed(di.ymin, 12), text.to_fixed(di.ymax, 12), di.categorical)
+    let mut xt = ""
+    for i in 0..plot.ticks_x(di) {
+        xt = xt + " " + text.to_fixed(plot.tick_x(di, i), 12)
+    }
+    print("XT" + xt)
+    let mut yt = ""
+    for i in 0..plot.ticks_y(di) {
+        yt = yt + " " + text.to_fixed(plot.tick_y(di, i), 12)
+    }
+    print("YT" + yt)
+    let mut xl = ""
+    for i in 0..plot.ticks_x(di) {
+        xl = xl + " [" + plot.tick_label_x(di, i) + "]"
+    }
+    print("XL" + xl)
+    let mut yl = ""
+    for i in 0..plot.ticks_y(di) {
+        yl = yl + " [" + plot.tick_label_y(di, i) + "]"
+    }
+    print("YL" + yl)
+    print("HC" + cuentas_txt)
+    let n = plot.save_png(g, "c" + to_str(k) + ".png")?
+    return Ok(n)
+}
+
+fn correr() -> Result<i32> {
+    let d = json.read_file("casos.json")?
+    let n = json.length(d, "casos")
+    for k in 0..n {
+        let _b = caso(d, k, "casos." + to_str(k))?
+    }
+    return Ok(n)
+}
+
+fn main() {
+    let r = correr()
+    if r.is_err() {
+        print("ERROR", r.err())
+    }
+}

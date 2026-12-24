@@ -1,3 +1,3 @@
 """La versión de SCAR, en un solo lugar: la leen `scar --version` y el LSP."""
 
-VERSION = "0.5.2"
+VERSION = "0.6.0"

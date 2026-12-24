@@ -1,9 +1,9 @@
 
-// Sin tasks no hay TaskContext/scar_panic al que recurrir (mismo
-// criterio que idiv_helper/imod_helper de la rama sin tasks, arriba):
-// reportar con un mensaje claro y terminar el proceso directo.
+// Without tasks there is no TaskContext/scar_panic to fall back on (same
+// approach as idiv_helper/imod_helper of the branch without tasks, above):
+// report with a clear message and end the process right away.
 static void scar_extern_report_crash(const char *fnname, int signum) {
-    scar_panic_main("la función extern '%s' terminó con %s",
+    scar_panic_main(SCAR_TR("the extern function '%s' ended with %s", "la función extern '%s' terminó con %s"),
         fnname, scar_extern_signame(signum));
 }
 

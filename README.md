@@ -18,17 +18,22 @@ Tiene enteros con signo (`i16`, `i32`, `i64`) y sin signo (`u8`, `u32`, `u64`,
 para bytes, colores y hashes; se escriben también en hexadecimal, `0xFF`), y
 decimales de 64 bits (`f64`) y de 32 (`f32`): la mitad de memoria, el formato de
 las GPU y de las librerías de IA, y cruza a C como `float`. Para la IA
-también trae `v[i]`, `v.suma()` y `a.punto(b)` (sumas en 16 carriles con SIMD y
+también trae `v[i]`, `v.sum()` y `a.dot(b)` (sumas en 16 carriles con SIMD y
 el mismo resultado bit a bit en las dos maneras de correr), y en `lib/autodiff`
 una cinta de derivadas sobre vectores en `f32`, un nodo por capa y no por número.
 Los pedazos de una lista (`w[a..b]`, sin copiar) se pasan, se guardan, se devuelven
 y se recorren con `for x in v`, y el compilador revisa que la lista no cambie de
 largo mientras alguien la mira.
 
+Tiene structs y enums con cualquier dato (también genéricos y recursivos), métodos
+con `impl`, y `Option` y `Result` para lo que puede faltar o fallar. Y usa la tarjeta
+gráfica para calcular (`gpu_open()`, productos de matrices en la tarjeta), con los
+mismos bits que en la CPU.
+
 Cada programa corre de dos maneras, con la misma salida: con un intérprete
 (`scar run`) o compilado a C y a un binario nativo (`scar build`).
 
-> **Esto es un alfa (0.5.2).** El lenguaje funciona y está probado, pero
+> **Esto es un alfa (0.6.0).** El lenguaje funciona y está probado, pero
 > todavía puede cambiar. Lo que trae cada versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Instalar
@@ -46,7 +51,9 @@ scar --version
 comando `scar` disponible desde cualquier carpeta. No instala nada del sistema
 ni pide contraseña. Para las interfaces gráficas y para HTTPS hacen falta SDL2 y
 libcurl (en Debian o Ubuntu: `sudo apt install libsdl2-dev
-libcurl4-openssl-dev`, y después `./instalar.sh` otra vez).
+libcurl4-openssl-dev`, y después `./instalar.sh` otra vez). Para la tarjeta
+gráfica, las cabeceras de Vulkan (`sudo apt install libvulkan-dev`); sin ellas, un
+programa que la usa calcula en la CPU.
 
 ## Hola, SCAR
 
@@ -64,8 +71,8 @@ fn main() {
 ```
 
 ```
-scar run hola.scar          # con el intérprete
-scar build hola.scar -o hola
+scar run hello.scar          # con el intérprete
+scar build hello.scar -o hola
 ./hola                      # compilado
 ```
 
@@ -76,22 +83,22 @@ hola, SCAR
 
 ## Aprender
 
-- [**El libro de SCAR**](libro/README.md): el lenguaje desde cero, en 17
+- [**El libro de SCAR**](libro/README.md): el lenguaje desde cero, en 18
   capítulos, de lo básico a las tareas, las interfaces gráficas y la IA.
-- [**Ejemplos**](ejemplos/): un programa completo por capítulo.
-  `./ejemplos/probar.sh` los corre todos con el intérprete y compilados, y
+- [**Ejemplos**](tutorial/): un programa completo por capítulo.
+  `./tutorial/probar.sh` los corre todos con el intérprete y compilados, y
   compara.
 - [**La librería estándar**](libro/B_libreria_estandar.md): las librerías de
   `lib/` (texto, JSON, fechas, matemática, gráficos, red, `gui`, `autodiff`…).
 
-- [**Un motor de juego**](juegos/ENGINE.md): un raycaster estilo DOOM escrito
-  en SCAR, paso a paso (`juegos/paso1` a `paso5_mundo.scar`).
+- [**Un motor de juego**](games/ENGINE.md): un raycaster estilo DOOM escrito
+  en SCAR, paso a paso (`games/paso1` a `step5_world.scar`).
 
 ## Quiénes lo hacen
 
 - **wins58xp**: el lenguaje, el compilador, el runtime, la librería estándar
   y el libro.
-- **[ManiacPC](https://github.com/ManiacPC)**: el motor raycaster de `juegos/` y la compilación en
+- **[ManiacPC](https://github.com/ManiacPC)**: el motor raycaster de `games/` y la compilación en
   Windows con MinGW-w64.
 
 ## Licencia

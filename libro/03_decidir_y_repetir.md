@@ -105,7 +105,7 @@ fn main() {
     for fila in 1..4 {
         let mut linea = ""
         for col in 1..4 {
-            linea = linea + a_texto(fila * col) + " "
+            linea = linea + to_str(fila * col) + " "
         }
         print(linea)
     }
@@ -118,7 +118,7 @@ fn main() {
 3 6 9 
 ```
 
-(`a_texto` convierte un número en texto; el capítulo 7 lo cuenta todo sobre
+(`to_str` convierte un número en texto; el capítulo 7 lo cuenta todo sobre
 los textos.)
 
 `for` también recorre una lista, elemento por elemento: `for x in v`. Está en el
@@ -190,4 +190,4 @@ fn main() {
 3. Imprime un triángulo de asteriscos de 5 líneas (`*`, `**`, `***`...).
 4. Reescribe el ejercicio 1 usando un `if` que da un valor.
 
-El programa de este capítulo está en `ejemplos/03_decidir_y_repetir.scar`.
+El programa de este capítulo está en `tutorial/03_decide_and_repeat.scar`.

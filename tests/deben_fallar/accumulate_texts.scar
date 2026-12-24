@@ -1,0 +1,5 @@
+# espera: '.accumulate()' es para un Vec de números (
+fn main() {
+    let e: Vec<str> = ["a", "b"]
+    e.accumulate(e, 2)
+}

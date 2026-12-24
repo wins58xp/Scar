@@ -18,19 +18,19 @@ error respecto de cada peso. Escribirla a mano es tedioso y frágil: cada vez qu
 cambia el modelo, cambia la fórmula.
 
 `lib/autodiff` la calcula sola. Armas la cuenta paso a paso sobre una **cinta**,
-que recuerda cada operación, y `derivar` la recorre al revés aplicando la regla
+que recuerda cada operación, y `backward` la recorre al revés aplicando la regla
 de la cadena:
 
 ```scar
 use "autodiff"
 
 fn main() {
-    let c = autodiff.cinta()
+    let c = autodiff.tape()
     let x = autodiff.variable(c, 3.0)
     let y = autodiff.mul(c, x, x)
-    autodiff.derivar(c, y)
-    print(autodiff.valor(c, y))
-    print(autodiff.gradiente(c, x))
+    autodiff.backward(c, y)
+    print(autodiff.value(c, y))
+    print(autodiff.grad(c, x))
 }
 ```
 
@@ -43,23 +43,23 @@ fn main() {
 salió de la cinta.
 
 Cada valor de la cinta es un número (`i32`) que lo identifica; las operaciones
-reciben y devuelven esos números. Hay `suma`, `resta`, `mul`, `div`, `neg`,
-`escalar` (multiplicar por un número fijo), `cuadrado`, `exponencial`,
-`logaritmo`, `tanh`, `sigmoide` y `relu`. Una cuenta más grande se arma igual:
+reciben y devuelven esos números. Hay `add`, `sub`, `mul`, `div`, `neg`,
+`scale` (multiplicar por un número fijo), `square`, `exponential`,
+`logarithm`, `tanh`, `sigmoid` y `relu`. Una cuenta más grande se arma igual:
 
 ```scar
 use "autodiff"
 
 fn main() {
-    let c = autodiff.cinta()
+    let c = autodiff.tape()
     let x = autodiff.variable(c, 0.5)
     let w = autodiff.variable(c, 2.0)
     # f = sigmoide(w * x) + x²
-    let f = autodiff.suma(c, autodiff.sigmoide(c, autodiff.mul(c, w, x)), autodiff.cuadrado(c, x))
-    autodiff.derivar(c, f)
-    print("f =", autodiff.valor(c, f))
-    print("df/dx =", autodiff.gradiente(c, x))
-    print("df/dw =", autodiff.gradiente(c, w))
+    let f = autodiff.add(c, autodiff.sigmoid(c, autodiff.mul(c, w, x)), autodiff.square(c, x))
+    autodiff.backward(c, f)
+    print("f =", autodiff.value(c, f))
+    print("df/dx =", autodiff.grad(c, x))
+    print("df/dw =", autodiff.grad(c, w))
 }
 ```
 
@@ -69,7 +69,7 @@ df/dx = 1.3932238664829637
 df/dw = 0.09830596662074093
 ```
 
-`derivar` calcula la derivada respecto de **todos** los valores de la cinta de
+`backward` calcula la derivada respecto de **todos** los valores de la cinta de
 una vez, y cuesta lo mismo que hacer la cuenta: por eso este método (el *modo
 reverso*) es el que usan las redes neuronales, que tienen miles de pesos y una
 sola salida.
@@ -93,14 +93,14 @@ fn main() {
         for i in 0..5 {
             let x = to_f64(i) - 2.0
             let y = 2.0 * x + 1.0
-            let c = autodiff.cinta()
+            let c = autodiff.tape()
             let vw = autodiff.variable(c, w)
             let vb = autodiff.variable(c, b)
-            let pred = autodiff.suma(c, autodiff.escalar(c, vw, x), vb)
-            let error = autodiff.resta(c, pred, autodiff.constante(c, y))
-            autodiff.derivar(c, autodiff.cuadrado(c, error))
-            w = w - tasa * autodiff.gradiente(c, vw)
-            b = b - tasa * autodiff.gradiente(c, vb)
+            let pred = autodiff.add(c, autodiff.scale(c, vw, x), vb)
+            let error = autodiff.sub(c, pred, autodiff.constant(c, y))
+            autodiff.backward(c, autodiff.square(c, error))
+            w = w - tasa * autodiff.grad(c, vw)
+            b = b - tasa * autodiff.grad(c, vb)
         }
         vuelta = vuelta + 1
     }
@@ -114,7 +114,7 @@ w = 2.0 b = 1.0
 
 Cada ejemplo arma su propia cinta, que se libera sola al terminar la vuelta del
 `for`, como cualquier otro valor (capítulo 8). Si prefieres reusar una sola
-cinta, `autodiff.limpiar(c)` la vacía.
+cinta, `autodiff.clear(c)` la vacía.
 
 La **tasa de aprendizaje** decide cuánto se mueve cada peso por paso. Muy chica
 y aprende lento; muy grande y salta de un lado a otro sin llegar nunca. Vas a
@@ -145,13 +145,13 @@ struct Modelo {
 }
 
 fn aprender(m: Modelo, x: f64, y: f64, tasa: f64) -> Modelo {
-    let c = autodiff.cinta()
+    let c = autodiff.tape()
     let w = autodiff.variable(c, m.w)
     let b = autodiff.variable(c, m.b)
-    let pred = autodiff.suma(c, autodiff.escalar(c, w, x), b)
-    let error = autodiff.resta(c, pred, autodiff.constante(c, y))
-    autodiff.derivar(c, autodiff.cuadrado(c, error))
-    return Modelo { w: m.w - tasa * autodiff.gradiente(c, w), b: m.b - tasa * autodiff.gradiente(c, b) }
+    let pred = autodiff.add(c, autodiff.scale(c, w, x), b)
+    let error = autodiff.sub(c, pred, autodiff.constant(c, y))
+    autodiff.backward(c, autodiff.square(c, error))
+    return Modelo { w: m.w - tasa * autodiff.grad(c, w), b: m.b - tasa * autodiff.grad(c, b) }
 }
 
 task region(muestras: Chan<Muestra>) -> Modelo {
@@ -225,7 +225,7 @@ w = 1.8000002
 
 La cinta de §17.1 tiene un nodo por cada número: una capa de 256 entradas y 256
 neuronas son más de 130.000 nodos por ejemplo. `lib/autodiff` tiene también una
-**cinta de vectores** en `f32` (`cinta_v` y las funciones `v_`): cada valor es un
+**cinta de vectores** en `f32` (`tape_v` y las funciones `v_`): cada valor es un
 `Vec<f32>` entero, o una matriz guardada fila por fila, y cada operación es un
 solo nodo. La capa `tanh(W·x + b)` son tres:
 
@@ -233,27 +233,27 @@ solo nodo. La capa `tanh(W·x + b)` son tres:
 use "autodiff"
 
 fn main() {
-    let c = autodiff.cinta_v()
-    let w = autodiff.v_parametro(c, 1, 2, [0.0, 0.0])
-    let b = autodiff.v_parametro(c, 1, 1, [0.0])
+    let c = autodiff.tape_v()
+    let w = autodiff.v_param(c, 1, 2, [0.0, 0.0])
+    let b = autodiff.v_param(c, 1, 1, [0.0])
     let xs: Vec<f32> = [1.0, 2.0, -1.0, 0.5, 3.0, -2.0]
     let ys: Vec<f32> = [1.0, 0.0, 1.0]
     let mut vuelta = 0
     while vuelta < 200 {
         let mut i = 0
         while i < 3 {
-            autodiff.v_reiniciar(c)
-            let x = autodiff.v_constante(c, [xs[2 * i], xs[2 * i + 1]])
-            let z = autodiff.v_sigmoide(c, autodiff.v_suma(c, autodiff.v_matvec(c, w, x), b))
-            let objetivo = autodiff.v_constante(c, [ys[i]])
-            let perdida = autodiff.v_ecm(c, z, objetivo)
-            autodiff.v_derivar(c, perdida)
-            autodiff.v_aprender(c, 0.5)
+            autodiff.v_reset(c)
+            let x = autodiff.v_constant(c, [xs[2 * i], xs[2 * i + 1]])
+            let z = autodiff.v_sigmoid(c, autodiff.v_add(c, autodiff.v_matvec(c, w, x), b))
+            let objetivo = autodiff.v_constant(c, [ys[i]])
+            let perdida = autodiff.v_mse(c, z, objetivo)
+            autodiff.v_backward(c, perdida)
+            autodiff.v_learn(c, 0.5)
             i = i + 1
         }
         vuelta = vuelta + 1
     }
-    print("pesos:", autodiff.v_valor_en(c, w, 0) > 0.0, autodiff.v_valor_en(c, w, 1) > 0.0)
+    print("pesos:", autodiff.v_value_at(c, w, 0) > 0.0, autodiff.v_value_at(c, w, 1) > 0.0)
 }
 ```
 
@@ -261,20 +261,20 @@ fn main() {
 pesos: true true
 ```
 
-Los pesos son **parámetros** de la cinta: `v_parametro` los declara una sola
+Los pesos son **parámetros** de la cinta: `v_param` los declara una sola
 vez (de `filas` x `columnas`, guardados fila por fila; un vector es una fila) y
-la cinta se queda con ellos. En cada ejemplo, `v_reiniciar` bota lo calculado
-en el ejemplo anterior y deja los parámetros; `v_constante` agrega un vector
-fijo (una entrada, un objetivo), que no lleva derivada; y `v_aprender` le resta
+la cinta se queda con ellos. En cada ejemplo, `v_reset` bota lo calculado
+en el ejemplo anterior y deja los parámetros; `v_constant` agrega un vector
+fijo (una entrada, un objetivo), que no lleva derivada; y `v_learn` le resta
 a cada parámetro su gradiente por la tasa, en su lugar. Nada se copia de un
 ejemplo al siguiente. (También se puede volver a cargar los pesos en cada
-ejemplo con `v_limpiar`, `v_matriz` y `v_paso`, que devuelve los pesos nuevos:
+ejemplo con `v_clear`, `v_matrix` y `v_step`, que devuelve los pesos nuevos:
 da exactamente lo mismo, pero copia los pesos dos veces por ejemplo, y con una
 red grande eso cuesta más que la cuenta misma.) Entrenando la
 misma red con las dos cintas, en un Ryzen de 12 hilos la de
 vectores es unas 5 veces más rápida con una red chica y más de 20 veces con una
 de 64 neuronas o más, y con 512 entradas y 512 neuronas usa 7 MB en vez de 46 MB. Por dentro, cada fila de `W·x` es un
-`punto` sobre un pedazo de la matriz, y la vuelta hacia atrás usa `acumular`
+`dot` sobre un pedazo de la matriz, y la vuelta hacia atrás usa `accumulate`
 (§6.2). El capítulo 18 lo junta con §17.3: muchas regiones, cada una con su red y
 su cinta de vectores, aprendiendo a la vez.
 
@@ -324,7 +324,7 @@ while let Some(canal) = nuevo {
 }
 ```
 
-El programa de este capítulo, `ejemplos/17_ia_nativa.scar`, lo junta todo: dos
+El programa de este capítulo, `tutorial/17_native_ai.scar`, lo junta todo: dos
 regiones aprenden rectas distintas en paralelo, y a una de ellas `main` le
 inyecta un canal con una tasa de aprendizaje nueva mientras ya está aprendiendo:
 
@@ -351,21 +351,21 @@ aprender y una red con una capa oculta sí:
 use "neuronalgames"
 
 fn main() {
-    let r = neuronalgames.red(2, 7)
-    neuronalgames.capa(r, 4, neuronalgames.tanh())
-    neuronalgames.capa(r, 1, neuronalgames.sigmoide())
-    let d = neuronalgames.datos(2, 1)
-    neuronalgames.ejemplo(d, [0.0, 0.0], [0.0])
-    neuronalgames.ejemplo(d, [0.0, 1.0], [1.0])
-    neuronalgames.ejemplo(d, [1.0, 0.0], [1.0])
-    neuronalgames.ejemplo(d, [1.0, 1.0], [0.0])
-    neuronalgames.entrenar(r, d, 3000, 0.5)
+    let r = neuronalgames.net(2, 7)
+    neuronalgames.layer(r, 4, neuronalgames.tanh())
+    neuronalgames.layer(r, 1, neuronalgames.sigmoid())
+    let d = neuronalgames.dataset(2, 1)
+    neuronalgames.example(d, [0.0, 0.0], [0.0])
+    neuronalgames.example(d, [0.0, 1.0], [1.0])
+    neuronalgames.example(d, [1.0, 0.0], [1.0])
+    neuronalgames.example(d, [1.0, 1.0], [0.0])
+    neuronalgames.train(r, d, 3000, 0.5)
     for a in 0..2 {
         for b in 0..2 {
-            neuronalgames.entrada(r, 0, to_f64(a))
-            neuronalgames.entrada(r, 1, to_f64(b))
-            neuronalgames.calcular(r)
-            print(a, "xor", b, "≈", floor(neuronalgames.salida(r, 0) + 0.5))
+            neuronalgames.set_input(r, 0, to_f64(a))
+            neuronalgames.set_input(r, 1, to_f64(b))
+            neuronalgames.forward(r)
+            print(a, "xor", b, "≈", floor(neuronalgames.output(r, 0) + 0.5))
         }
     }
 }
@@ -378,7 +378,7 @@ fn main() {
 1 xor 1 ≈ 0.0
 ```
 
-`red(2, 7)` es una red de 2 entradas con semilla 7: la misma semilla da siempre
+`net(2, 7)` es una red de 2 entradas con semilla 7: la misma semilla da siempre
 los mismos pesos iniciales, así que el programa da lo mismo en cada corrida, y
 en el intérprete igual que en el binario. El apéndice B tiene el resto de la
 librería: neuroevolución, guardar y leer una red, el error sobre un conjunto de
@@ -390,13 +390,58 @@ con parámetros, una pérdida rara, algo que no es una red. Y cualquiera de los
 dos vive cómodo dentro de una región cognitiva.
 
 Para un modelo grande (millones de pesos, como un transformer) conviene trabajar
-con matrices enteras: `c.acumular_producto(a, b, m, k, n)` (§6.2) hace el
+con matrices enteras: `c.accumulate_product(a, b, m, k, n)` (§6.2) hace el
 producto de dos matrices de `f32` por mosaicos, con las instrucciones vectoriales
 del procesador, y `lib/tensor` trae lo demás (transpuesta, softmax por filas,
 rmsnorm, tanh y sigmoide en `f32`, y una suma en `f64`). Los pesos se guardan y
 se leen con `f.write_f32(v)` y `f.read_f32(n)` (§11.1), bit a bit.
 
-## 17.6 Ejercicios
+## 17.6 La GPU: `Gpu` y `GpuVec`
+
+Entrenar una red grande en la CPU tarda horas; casi todo el tiempo se va en productos de
+matrices, que la tarjeta gráfica hace muchas veces más rápido. `gpu_open()` da la tarjeta:
+
+```scar
+fn main() {
+    match gpu_open() {
+        Ok(g) => {
+            let a = g.upload([1.0, 2.0, 3.0, 4.0])    # 2x2, fila por fila
+            let b = g.upload([5.0, 6.0, 7.0, 8.0])
+            let c: GpuVec<f32> = g.zeros(4)
+            g.accumulate_product(c, a, b, 2, 2, 2)    # c += a·b
+            print(g.download(c))                      # [19.0, 22.0, 43.0, 50.0]
+        }
+        Err(e) => { print(e) }
+    }
+}
+```
+
+- `Gpu` es la tarjeta, **una sola por proceso**: el segundo `gpu_open()` da `Err`. Como un
+  `Socket`, se mueve: se la puede dar a una tarea (la tarea dueña) y quien la dio ya no la usa.
+- `GpuVec<f32>` son números `f32` en la memoria de la tarjeta (también hay `GpuVec<u32>` y
+  `GpuVec<i32>`). La CPU no los indexa: se crean con `g.upload(v)` o con `g.zeros(n)`
+  (escribiendo el tipo: `let x: GpuVec<f32> = g.zeros(n)`), se cambian con
+  `g.upload_into(x, v)` y se leen con `g.download(x)`, que da un `Vec`, o con
+  `g.download_into(x, v)`, que llena un `Vec` que ya existe (del mismo largo). Como un `Shared` (§9.8), copiar uno no copia los
+  números: es otra referencia a los mismos, y la memoria se suelta con la última. Puede ir en
+  un campo de struct (los pesos de una capa).
+- Las cuentas no se esperan: se mandan juntas a la tarjeta cuando hace falta un número en la
+  CPU (`download`, `upload_into` o `g.wait()`). El programa se lee como si cada línea terminara
+  en su lugar.
+- `g.accumulate_product_strided(c, a, b, pasos)` hace muchos productos en un solo envío, con
+  cada matriz en su lugar por pasos: 20 números (`nz1, m, k, n, nz2` y, para a, b y c, el
+  desplazamiento y los pasos de lote, fila y columna). Una matriz traspuesta o las cabezas de la
+  atención son solo otros pasos, sin copiar nada. Si dos elementos de c caen en el mismo lugar,
+  o algo se pasa del final de su `GpuVec`, es un `panic` con el detalle.
+
+**Los mismos bits en todos lados.** Cada elemento de c suma sus productos en orden, redondeando
+cada producto y cada suma a `f32`, en el intérprete, en el binario sin tarjeta y en la tarjeta:
+la salida es la misma, bit a bit. El binario usa la tarjeta solo si promete conservar los
+subnormales, el signo del cero y el redondeo al más cercano; si no (o sin tarjeta), calcula en
+la CPU. `SCAR_GPU=cpu` fuerza la CPU y `SCAR_GPU=nombre` elige una tarjeta por su nombre.
+`g.device_name()` dice cuál quedó y `g.on_gpu()` si es una tarjeta.
+
+## 17.7 Ejercicios
 
 1. En el programa de §17.2 prueba con `tasa = 0.001` y con `tasa = 0.5`. ¿Qué
    pasa con `w` y `b` en cada caso? ¿Por qué?
@@ -407,7 +452,7 @@ se leen con `f.write_f32(v)` y `f.read_f32(n)` (§11.1), bit a bit.
    aprenda las tres seguidas.
 4. Intenta leer `m.w` desde `main` mientras la región de §17.3 corre. ¿Qué dice
    el compilador?
-5. En `ejemplos/17_ia_nativa.scar`, inyecta un segundo `Chan<f64>` a la región A
+5. En `tutorial/17_native_ai.scar`, inyecta un segundo `Chan<f64>` a la región A
    sin que haya recogido el primero. ¿Qué devuelve `inject_chan`?
 6. Con `neuronalgames`, cambia la capa oculta de §17.5 a 2 neuronas y después a
    1. ¿Desde cuántas aprende el XOR?

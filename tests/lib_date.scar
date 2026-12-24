@@ -1,0 +1,83 @@
+# lib/date, probada con
+# lib/testing.
+#
+# El calendario (bisiestos, días por mes, día de la semana, 1970 y antes),
+# instantes y fechas, sumar días y meses, diferencias, ISO 8601 al leer y al
+# escribir, formato en español, y las zonas de Chile en los dos cambios de
+# hora (incluidas la hora que no existe y la que pasa dos veces, y 2022).
+# La comparación grande con datetime y zoneinfo está en
+# tests/test_date_python.py. Termina con el código de salida de prueba.
+
+use "testing"
+use "date"
+
+fn main() -> i32 {
+    let t = testing.new("fecha")
+
+    testing.section(t, "calendario")
+    testing.check(t, date.is_leap_year(2024) and date.is_leap_year(2000) and not date.is_leap_year(1900), "bisiestos")
+    testing.check_eq_i32(t, date.days_in_month(2024, 2), 29, "febrero bisiesto")
+    testing.check_eq_i32(t, date.days_in_month(2023, 2), 28, "febrero")
+    testing.check_eq_i32(t, date.days_in_month(2026, 9), 30, "septiembre")
+    testing.check_eq_i64(t, date.days_from_civil(1970, 1, 1), 0, "el día 0")
+    testing.check_eq_i64(t, date.days_from_civil(2000, 3, 1), 11017, "2000-03-01")
+    testing.check_eq_i32(t, date.weekday(date.new(2026, 10, 26, 0, 0, 0)), 1, "26-10-2026 es lunes")
+    testing.check_eq_i32(t, date.weekday(date.new(1969, 12, 31, 0, 0, 0)), 3, "31-12-1969 fue miércoles")
+    testing.check_eq_i32(t, date.day_of_year(date.new(2024, 12, 31, 0, 0, 0)), 366, "día 366")
+
+    testing.section(t, "instantes")
+    testing.check_eq_str(t, date.iso(0), "1970-01-01T00:00:00Z", "el instante 0")
+    testing.check_eq_str(t, date.iso(0 - 1), "1969-12-31T23:59:59Z", "un segundo antes")
+    testing.check_eq_str(t, date.iso(1700000000), "2023-11-14T22:13:20Z", "1700000000")
+    testing.check_eq_i64(t, date.to_seconds(date.new(2038, 1, 19, 3, 14, 8)), 2147483648, "2038, después del i32")
+    let f = date.new(2024, 1, 31, 10, 0, 0)
+    testing.check_eq_str(t, date.format(date.add_months(f, 1), "%Y-%m-%d"), "2024-02-29", "31 de enero más un mes")
+    testing.check_eq_str(t, date.format(date.add_months(f, 0 - 2), "%Y-%m-%d"), "2023-11-30", "menos dos meses")
+    testing.check_eq_str(t, date.format(date.add_days(f, 30), "%Y-%m-%d %H:%M"), "2024-03-01 10:00", "más 30 días")
+    testing.check_eq_i64(t, date.diff_days(date.new(2026, 1, 1, 0, 0, 0), date.new(2026, 12, 25, 0, 0, 0)), 358,
+                             "días hasta navidad")
+    testing.check_eq_i64(t, date.diff_days(date.new(2026, 1, 2, 0, 0, 0), date.new(2026, 1, 1, 12, 0, 0)), 0 - 1,
+                             "diferencia negativa, hacia abajo")
+
+    testing.section(t, "ISO 8601")
+    match date.parse_iso("2026-10-26T16:30:00-03:00") {
+        Ok(s) => { testing.check_eq_str(t, date.iso(s), "2026-10-26T19:30:00Z", "con desfase") }
+        Err(e) => { testing.check(t, false, e) }
+    }
+    match date.parse_iso("2026-10-26 16:30:05.75Z") {
+        Ok(s) => { testing.check_eq_str(t, date.iso(s), "2026-10-26T16:30:05Z", "con espacio, fracción y Z") }
+        Err(e) => { testing.check(t, false, e) }
+    }
+    match date.parse_iso("2026-10-26") {
+        Ok(s) => { testing.check_eq_str(t, date.iso(s), "2026-10-26T00:00:00Z", "solo la fecha") }
+        Err(e) => { testing.check(t, false, e) }
+    }
+    testing.check(t, date.parse_iso("2023-02-29").is_err(), "29 de febrero de un año común")
+    testing.check(t, date.parse_iso("2026-10-26T24:00").is_err(), "hora 24")
+
+    testing.section(t, "formato")
+    let g = date.new(2026, 9, 18, 9, 5, 3)
+    testing.check_eq_str(t, date.format(g, "%A %d de %B de %Y, %H:%M:%S"), "viernes 18 de septiembre de 2026, 09:05:03", "largo")
+    testing.check_eq_str(t, date.format(g, "%a %b %j %%"), "vie sep 261 %", "corto")
+
+    testing.section(t, "Chile")
+    let chile = date.chile()
+    # 2026: el verano termina el domingo 5 de abril a las 03:00 UTC y empieza el 6 de septiembre a las 04:00 UTC
+    testing.check_eq_i32(t, date.offset(chile, date.to_seconds(date.new(2026, 4, 5, 2, 59, 59))), 0 - 180, "verano")
+    testing.check_eq_i32(t, date.offset(chile, date.to_seconds(date.new(2026, 4, 5, 3, 0, 0))), 0 - 240, "invierno")
+    testing.check_eq_i32(t, date.offset(chile, date.to_seconds(date.new(2026, 9, 6, 4, 0, 0))), 0 - 180, "verano otra vez")
+    testing.check_eq_i32(t, date.offset(date.easter_island(), date.to_seconds(date.new(2026, 7, 1, 0, 0, 0))), 0 - 360, "Pascua en invierno")
+    testing.check_eq_i32(t, date.offset(date.magallanes(), date.to_seconds(date.new(2026, 7, 1, 0, 0, 0))), 0 - 180, "Magallanes")
+    # 2022: el verano empezó el 11 de septiembre, no el 4
+    testing.check_eq_i32(t, date.offset(chile, date.to_seconds(date.new(2022, 9, 5, 12, 0, 0))), 0 - 240, "2022, todavía invierno")
+    # las 23:30 del sábado 4 de abril pasan dos veces: la primera (verano)
+    testing.check_eq_str(t, date.iso(date.instant(date.new(2026, 4, 4, 23, 30, 0), chile)), "2026-04-05T02:30:00Z",
+                             "la hora que pasa dos veces")
+    # las 00:30 del domingo 6 de septiembre no existen: con el desfase de antes
+    testing.check_eq_str(t, date.iso(date.instant(date.new(2026, 9, 6, 0, 30, 0), chile)), "2026-09-06T04:30:00Z",
+                             "la hora que no existe")
+    testing.check_eq_str(t, date.iso_local(date.to_seconds(date.new(2026, 10, 26, 19, 30, 0)), chile),
+                             "2026-10-26T16:30:00-03:00", "iso con desfase")
+
+    return testing.finish(t)
+}

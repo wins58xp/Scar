@@ -1,9 +1,9 @@
-// Mide s una vez (largo en caracteres UTF-8 = los bytes que
-// no son de continuación 10xxxxxx, igual que len() del intérprete; y
-// si es todo ASCII). Cada hilo recuerda los dos últimos str medidos
-// (dos, para recorrer dos a la vez: a[i] == b[i]); si s es uno de
-// ellos no recorre nada. Si no, ocupa el que se usó hace más tiempo.
-static inline ScarStrc* scar_strc_medir(const char* s) {
+// Measures s once (length in UTF-8 characters = the bytes that
+// are not continuation bytes 10xxxxxx, same as the interpreter's len(); and
+// whether it is all ASCII). Each thread remembers the last two measured strs
+// (two, to walk two at once: a[i] == b[i]); if s is one of
+// them nothing is walked. Otherwise it takes the one used longest ago.
+static inline ScarStrc* scar_strc_measure(const char* s) {
     if (s == scar_strc[0].p) { scar_strc_ult = 0; return &scar_strc[0]; }
     if (s == scar_strc[1].p) { scar_strc_ult = 1; return &scar_strc[1]; }
     int u = 1 - scar_strc_ult;
@@ -11,7 +11,7 @@ static inline ScarStrc* scar_strc_medir(const char* s) {
     e->p = NULL;
     const unsigned char* q = (const unsigned char*)s;
     size_t b0 = 0;
-    while ((q[b0] & 0xC0) == 0x80) b0++;  // UTF-8 inválido al principio
+    while ((q[b0] & 0xC0) == 0x80) b0++;  // invalid UTF-8 at the start
     int32_t n = 0;
     int ascii = 1;
     for (; *q; q++) {
@@ -28,5 +28,5 @@ static inline ScarStrc* scar_strc_medir(const char* s) {
     return e;
 }
 static inline int32_t scar_utf8_len(const char* s) {
-    return scar_strc_medir(s)->len;
+    return scar_strc_measure(s)->len;
 }

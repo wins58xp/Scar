@@ -1,0 +1,235 @@
+# lib/canvas, probada con lib/testing.
+#
+# Propiedades que se pueden comprobar sin mirar: los colores y la mezcla por
+# alfa, que una línea tenga sus extremos y un píxel por columna, que un
+# rectángulo lleno tenga w·h píxeles, que un círculo lleno tenga los puntos de
+# x² + y² <= r² (contados aparte) y sea simétrico, que dos triángulos que
+# comparten un lado no se pisen, que un borde a medias pinte cada píxel una
+# vez, que nada se salga del lienzo, y las letras de la fuente, fila por fila.
+# Las escenas al azar contra Python están en tests/test_canvas_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "canvas"
+
+# Cuántos píxeles del lienzo no son del color de fondo.
+fn pintados(l: canvas.Canvas, fondo: i32) -> i32 {
+    let mut n = 0
+    for y in 0..canvas.height(l) {
+        for x in 0..canvas.width(l) {
+            if canvas.get(l, x, y) != fondo {
+                n = n + 1
+            }
+        }
+    }
+    return n
+}
+
+# La fila y de la letra escrita en (x0, y0), como los bits de la fuente.
+fn fila_de_letra(l: canvas.Canvas, x0: i32, y0: i32, fila: i32) -> i32 {
+    let mut bits = 0
+    for col in 0..8 {
+        if canvas.get(l, x0 + col, y0 + fila) != canvas.black() {
+            bits = bits | (1 << col)
+        }
+    }
+    return bits
+}
+
+fn main() -> i32 {
+    let t = testing.new("lienzo")
+    let negro = canvas.black()
+    let blanco = canvas.white()
+
+    testing.section(t, "colores")
+    let c = canvas.color_alpha(10, 20, 30, 40)
+    testing.check_eq_i32(t, canvas.channel_r(c), 10, "rojo")
+    testing.check_eq_i32(t, canvas.channel_g(c), 20, "verde")
+    testing.check_eq_i32(t, canvas.channel_b(c), 30, "azul")
+    testing.check_eq_i32(t, canvas.channel_a(c), 40, "alfa")
+    testing.check_eq_i32(t, canvas.channel_a(blanco), 255, "el blanco es opaco (y negativo como i32)")
+    testing.check(t, blanco < 0, "0xFFFFFFFF es -1")
+    testing.check_eq_i32(t, canvas.blend(negro, blanco), blanco, "opaco tapa")
+    testing.check_eq_i32(t, canvas.blend(negro, canvas.transparent()), negro, "transparente no cambia")
+    let medio = canvas.blend(negro, canvas.color_alpha(255, 255, 255, 128))
+    testing.check_eq_i32(t, canvas.channel_r(medio), 128, "blanco a medias sobre negro: 128")
+    testing.check_eq_i32(t, canvas.channel_a(medio), 255, "sobre opaco queda opaco")
+    let sobre_nada = canvas.blend(canvas.transparent(), canvas.color_alpha(200, 100, 50, 128))
+    testing.check_eq_i32(t, canvas.channel_r(sobre_nada), 200, "sobre transparente el color queda")
+    testing.check_eq_i32(t, canvas.channel_a(sobre_nada), 128, "y el alfa también")
+
+    testing.section(t, "píxeles")
+    let l = canvas.new(32, 24, negro)
+    canvas.set(l, 3, 4, blanco)
+    testing.check_eq_i32(t, canvas.get(l, 3, 4), blanco, "poner y leer")
+    testing.check_eq_i32(t, canvas.get(l, 0 - 1, 4), 0, "afuera da transparente")
+    canvas.set(l, 99, 99, blanco)
+    canvas.paint(l, 0 - 5, 2, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 1, "afuera no se dibuja")
+    canvas.clear(l, negro)
+    testing.check_eq_i32(t, pintados(l, negro), 0, "limpiar")
+
+    testing.section(t, "líneas")
+    canvas.line(l, 2, 3, 29, 17, blanco)
+    testing.check_eq_i32(t, canvas.get(l, 2, 3), blanco, "primer extremo")
+    testing.check_eq_i32(t, canvas.get(l, 29, 17), blanco, "último extremo")
+    testing.check_eq_i32(t, pintados(l, negro), 28, "un píxel por columna")
+    canvas.clear(l, negro)
+    canvas.line(l, 5, 20, 5, 2, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 19, "vertical, hacia arriba")
+    canvas.clear(l, negro)
+    canvas.line(l, 0 - 100, 10, 200, 10, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 32, "recortada por el lienzo")
+    canvas.clear(l, negro)
+    canvas.line(l, 7, 7, 7, 7, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 1, "una línea de un punto")
+
+    testing.section(t, "rectángulos")
+    canvas.clear(l, negro)
+    canvas.fill_rect(l, 4, 5, 10, 7, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 70, "lleno: w·h")
+    canvas.clear(l, negro)
+    canvas.rect(l, 4, 5, 10, 7, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 30, "borde: 2·(w + h) - 4")
+    canvas.clear(l, negro)
+    canvas.rect(l, 4, 5, 1, 1, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 1, "borde de 1x1")
+    canvas.clear(l, negro)
+    canvas.fill_rect(l, 0 - 10, 0 - 10, 100, 100, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 32 * 24, "más grande que el lienzo")
+
+    testing.section(t, "círculos")
+    canvas.clear(l, negro)
+    canvas.fill_circle(l, 15, 12, 7, blanco)
+    let mut esperados = 0
+    for dy in 0 - 7..8 {
+        for dx in 0 - 7..8 {
+            if dx * dx + dy * dy <= 49 {
+                esperados = esperados + 1
+            }
+        }
+    }
+    testing.check_eq_i32(t, pintados(l, negro), esperados, "lleno: los puntos de x² + y² <= r²")
+    let mut simetrico = true
+    for dy in 0 - 8..9 {
+        for dx in 0 - 8..9 {
+            let p = canvas.get(l, 15 + dx, 12 + dy)
+            if p != canvas.get(l, 15 - dx, 12 + dy) or p != canvas.get(l, 15 + dy, 12 + dx) {
+                simetrico = false
+            }
+        }
+    }
+    testing.check(t, simetrico, "simétrico")
+    canvas.clear(l, negro)
+    canvas.circle(l, 15, 12, 7, canvas.color_alpha(255, 255, 255, 100))
+    let mut parejo = true
+    for y in 0..24 {
+        for x in 0..32 {
+            let p = canvas.get(l, x, y)
+            if p != negro and p != canvas.blend(negro, canvas.color_alpha(255, 255, 255, 100)) {
+                parejo = false
+            }
+        }
+    }
+    testing.check(t, parejo, "borde a medias: cada píxel pintado una vez")
+    testing.check_eq_i32(t, canvas.get(l, 22, 12), canvas.get(l, 8, 12), "izquierda y derecha")
+    canvas.clear(l, negro)
+    canvas.circle(l, 15, 12, 0, blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 1, "radio 0: un punto")
+
+    testing.section(t, "polígonos")
+    canvas.clear(l, negro)
+    canvas.fill_polygon(l, [4, 14, 14, 4], [5, 5, 12, 12], blanco)
+    testing.check_eq_i32(t, pintados(l, negro), 70, "un rectángulo como polígono: w·h")
+    canvas.clear(l, negro)
+    let medio_blanco = canvas.color_alpha(255, 255, 255, 128)
+    canvas.fill_triangle(l, 2, 2, 28, 2, 2, 20, medio_blanco)
+    canvas.fill_triangle(l, 28, 2, 28, 20, 2, 20, medio_blanco)
+    let un_toque = canvas.blend(negro, medio_blanco)
+    let mut sin_pisar = true
+    let mut cubiertos = 0
+    for y in 0..24 {
+        for x in 0..32 {
+            let p = canvas.get(l, x, y)
+            if p != negro {
+                cubiertos = cubiertos + 1
+                if p != un_toque {
+                    sin_pisar = false
+                }
+            }
+        }
+    }
+    testing.check(t, sin_pisar, "dos triángulos con un lado en común no se pisan")
+    testing.check_eq_i32(t, cubiertos, 26 * 18, "y entre los dos cubren el rectángulo")
+    canvas.clear(l, negro)
+    canvas.polygon(l, [3, 20, 3, 20], [3, 15, 15, 3], medio_blanco)
+    let mut una_vez = true
+    for y in 0..24 {
+        for x in 0..32 {
+            let p = canvas.get(l, x, y)
+            if p != negro and p != un_toque {
+                una_vez = false
+            }
+        }
+    }
+    testing.check(t, una_vez, "un borde que se cruza pinta el cruce una vez")
+    canvas.clear(l, negro)
+    canvas.fill_polygon(l, [15, 21, 5, 25, 9], [1, 21, 9, 9, 21], blanco)
+    testing.check_eq_i32(t, canvas.get(l, 15, 13), negro, "par-impar: el centro de una estrella queda afuera")
+    testing.check_eq_i32(t, canvas.get(l, 15, 5), blanco, "y las puntas adentro")
+
+    testing.section(t, "copiar")
+    let chico = canvas.new(4, 3, canvas.red())
+    canvas.set(chico, 0, 0, canvas.transparent())
+    canvas.clear(l, negro)
+    canvas.blit(l, chico, 30, 22)
+    testing.check_eq_i32(t, pintados(l, negro), 3, "copiar recorta en el borde")
+    canvas.blit(l, chico, 1, 1)
+    testing.check_eq_i32(t, canvas.get(l, 1, 1), negro, "lo transparente no tapa")
+    testing.check_eq_i32(t, canvas.get(l, 2, 1), canvas.red(), "lo opaco sí")
+
+    testing.section(t, "texto")
+    canvas.clear(l, negro)
+    canvas.draw_text(l, 0, 0, "Añ", blanco)
+    let a = [12, 30, 51, 51, 63, 51, 51, 0]
+    let ene = [0, 31, 0, 31, 51, 51, 51, 0]
+    let mut a_bien = true
+    let mut ene_bien = true
+    for f in 0..8 {
+        if fila_de_letra(l, 0, 0, f) != a.get(f).unwrap_or(0 - 1) {
+            a_bien = false
+        }
+        if fila_de_letra(l, 8, 0, f) != ene.get(f).unwrap_or(0 - 1) {
+            ene_bien = false
+        }
+    }
+    testing.check(t, a_bien, "la A, fila por fila")
+    testing.check(t, ene_bien, "la ñ, fila por fila")
+    canvas.clear(l, negro)
+    canvas.draw_text(l, 0, 0, "€", blanco)
+    canvas.draw_text(l, 8, 0, "?", canvas.red())
+    let mut igual = true
+    for f in 0..8 {
+        let a1 = fila_de_letra(l, 0, 0, f)
+        let a2 = fila_de_letra(l, 8, 0, f)
+        if a1 != a2 {
+            igual = false
+        }
+    }
+    testing.check(t, igual, "lo que no está en la fuente sale como ?")
+    canvas.clear(l, negro)
+    canvas.draw_text_scaled(l, 0, 0, "I\nI", blanco, 2)
+    testing.check_eq_i32(t, canvas.get(l, 4, 16), canvas.get(l, 4, 0), "\\n baja 8·escala")
+    testing.check_eq_i32(t, canvas.text_width("hola\nmundo!", 2), 96, "ancho del texto")
+
+    testing.section(t, "suma de control")
+    let d1 = canvas.new(16, 16, negro)
+    let d2 = canvas.new(16, 16, negro)
+    canvas.fill_circle(d1, 8, 8, 5, canvas.blue())
+    canvas.fill_circle(d2, 8, 8, 5, canvas.blue())
+    testing.check_eq_i64(t, canvas.checksum(d1), canvas.checksum(d2), "dos dibujos iguales")
+    canvas.set(d2, 0, 0, blanco)
+    testing.check(t, canvas.checksum(d1) != canvas.checksum(d2), "un píxel la cambia")
+
+    return testing.finish(t)
+}

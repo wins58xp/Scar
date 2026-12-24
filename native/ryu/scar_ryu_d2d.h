@@ -1,4 +1,4 @@
-// Generado por scripts/amalgamar_ryu.py -- NO editar a mano.
+// Generado por scripts/amalgamate_ryu.py -- NO editar a mano.
 // Fuente: https://github.com/ulfjack/ryu (commit 4c0618b0e44f7ef027ebae05d2cc7812048f7c8f).
 // Ryu (c) 2018 Ulf Adams, bajo Apache-2.0 o Boost-1.0 (a elección);
 // ver native/ryu/LICENSE-Apache2 y native/ryu/LICENSE-Boost.

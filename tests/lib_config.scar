@@ -1,0 +1,143 @@
+# lib/config, probado con lib/testing.
+#
+# Lee INI (como configparser), TOML (como tomllib, sin fechas) y las líneas "clave valor"
+# del sismógrafo, y los escribe de vuelta. La comparación con configparser y tomllib de
+# Python, con miles de archivos al azar y estropeados, está en tests/test_config_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "json"
+use "config"
+
+fn error_toml(t: str) -> str {
+    let r = config.parse_toml(t)
+    if r.is_err() {
+        return "error"
+    }
+    return "ok"
+}
+
+fn error_ini(t: str) -> str {
+    let r = config.parse_ini(t)
+    if r.is_err() {
+        return "error"
+    }
+    return "ok"
+}
+
+fn correr(t: testing.Test) -> Result<i32> {
+    testing.section(t, "ini: secciones, claves y valores")
+    let ini = config.parse_ini("# configuración\n[DEFAULT]\nidioma = es\n\n[servidor]\nHost = geofon.gfz-potsdam.de\npuerto: 18000\nnota = una linea\n    y otra\n\n    y una tercera\n\n[ui]\noscuro = YES\nescala = 1.5\n; comentario\nidioma = en\n")?
+    testing.check_eq_str(t, json.get_str(ini, "servidor.host"), "geofon.gfz-potsdam.de", "la clave se baja a minúsculas")
+    testing.check_eq_str(t, json.get_str(ini, "servidor.nota"), "una linea\ny otra\n\ny una tercera", "valor en varias líneas")
+    testing.check_eq_i32(t, json.length(ini, ""), 3, "DEFAULT y dos secciones")
+    testing.check_eq_str(t, config.ini_str(ini, "servidor", "idioma", "?"), "es", "respaldo en DEFAULT")
+    testing.check_eq_str(t, config.ini_str(ini, "ui", "idioma", "?"), "en", "la sección manda sobre DEFAULT")
+    testing.check_eq_str(t, config.ini_str(ini, "ui", "nada", "?"), "?", "clave que no está")
+    testing.check_eq_str(t, config.ini_str(ini, "otra", "idioma", "?"), "?", "sección que no está")
+    testing.check_eq_i64(t, config.ini_int(ini, "servidor", "puerto", 80), 18000, "entero con :")
+    testing.check_eq_i64(t, config.ini_int(ini, "servidor", "host", 80), 80, "no es un entero")
+    testing.check(t, config.ini_bool(ini, "ui", "OSCURO", false), "booleano YES, clave en mayúsculas")
+    testing.check(t, config.ini_bool(ini, "ui", "otro", true), "booleano que falta")
+    testing.check_near(t, config.ini_float(ini, "ui", "escala", 0.0), 1.5, 1e-12, "decimal")
+    testing.check(t, config.ini_has(ini, "ui", "idioma"), "ini_tiene")
+    testing.check(t, config.ini_has(ini, "ui", "puerto") == false, "ini_tiene que no")
+    let secs = config.ini_sections(ini)
+    testing.check_eq_i32(t, secs.len(), 2, "secciones sin DEFAULT")
+
+    testing.section(t, "ini: errores")
+    testing.check_eq_str(t, error_ini("k = v\n"), "error", "valor antes de una sección")
+    testing.check_eq_str(t, error_ini("[a]\nk\n"), "error", "línea sin = ni :")
+    testing.check_eq_str(t, error_ini("[a]\n= v\n"), "error", "clave vacía")
+    testing.check_eq_str(t, error_ini("[a]\n[a]\n"), "error", "sección repetida")
+    testing.check_eq_str(t, error_ini("[a]\nk=1\nK=2\n"), "error", "clave repetida (sin importar mayúsculas)")
+    testing.check_eq_str(t, error_ini("[a]\nk=1\n[b]\nk=2\n"), "ok", "la misma clave en otra sección")
+    testing.check_eq_str(t, error_ini(""), "ok", "texto vacío")
+
+    testing.section(t, "ini: escribir")
+    let salida = config.write_ini(ini)?
+    testing.check_eq_str(t, salida, "[DEFAULT]\nidioma = es\n\n[servidor]\nhost = geofon.gfz-potsdam.de\npuerto = 18000\nnota = una linea\n\ty otra\n\t\n\ty una tercera\n\n[ui]\noscuro = YES\nescala = 1.5\nidioma = en\n\n", "escribir_ini")
+    let otra = config.parse_ini(salida)?
+    testing.check_eq_str(t, config.write_ini(otra)?, salida, "lo escrito se lee y se escribe igual")
+
+    testing.section(t, "toml: valores")
+    let toml = config.parse_toml("# sismógrafo\ntitulo = \"Red \\\"CX\\\"\"\nactivo = true\npuerto = 18_000\nmascara = 0xFF\numbral = 2.5e-3\ninfinito = -inf\n\n[servidor]\nhost = 'geofon'\nsegundos = [1, 2, 3]\nmezcla = [ 1, 'dos', [3.5], { x = 4 } ]\n\n[servidor.opciones]\nreintentos = 3\nlargo = \"\"\"\nuna\ndos\"\"\"\n\n[[estacion]]\nnombre = \"PB06\"\ncanal.z = \"BHZ\"\n\n[[estacion]]\nnombre = \"PB03\"\n")?
+    testing.check_eq_str(t, json.get_str(toml, "titulo"), "Red \"CX\"", "cadena con escape")
+    testing.check(t, json.get_bool(toml, "activo"), "booleano")
+    testing.check_eq_str(t, json.get_str(toml, "puerto"), "18000", "entero con guiones bajos")
+    testing.check_eq_str(t, json.get_str(toml, "mascara"), "255", "entero hexadecimal")
+    testing.check_near(t, json.get_number(toml, "umbral"), 0.0025, 1e-15, "flotante")
+    testing.check_eq_str(t, json.get_str(toml, "infinito"), "-inf", "infinito")
+    testing.check_eq_str(t, json.get_str(toml, "servidor.host"), "geofon", "cadena literal")
+    testing.check_eq_i32(t, json.length(toml, "servidor.segundos"), 3, "arreglo")
+    testing.check_eq_i64(t, json.get_int(toml, "servidor.mezcla.3.x"), 4, "tabla en línea dentro de un arreglo")
+    testing.check_near(t, json.get_number(toml, "servidor.mezcla.2.0"), 3.5, 1e-12, "arreglo dentro de un arreglo")
+    testing.check_eq_str(t, json.get_str(toml, "servidor.opciones.largo"), "una\ndos", "cadena de varias líneas")
+    testing.check_eq_i32(t, json.length(toml, "estacion"), 2, "arreglo de tablas")
+    testing.check_eq_str(t, json.get_str(toml, "estacion.0.canal.z"), "BHZ", "clave con puntos")
+    testing.check_eq_str(t, json.get_str(toml, "estacion.1.nombre"), "PB03", "segundo elemento")
+
+    testing.section(t, "toml: errores")
+    testing.check_eq_str(t, error_toml("a = 1\na = 2\n"), "error", "clave repetida")
+    testing.check_eq_str(t, error_toml("[a]\n[a]\n"), "error", "tabla repetida")
+    testing.check_eq_str(t, error_toml("[a.b]\n[a]\nc = 1\n"), "ok", "tabla de arriba después de la de abajo")
+    testing.check_eq_str(t, error_toml("a.b = 1\n[a]\n"), "error", "tabla ya definida con puntos")
+    testing.check_eq_str(t, error_toml("a = {b = 1}\na.c = 2\n"), "error", "tabla en línea no se toca")
+    testing.check_eq_str(t, error_toml("a = [1]\n[[a]]\n"), "error", "arreglo fijo no se extiende")
+    testing.check_eq_str(t, error_toml("a = 01\n"), "error", "ceros a la izquierda")
+    testing.check_eq_str(t, error_toml("a = [1 2]\n"), "error", "arreglo sin coma")
+    testing.check_eq_str(t, error_toml("a = {b = 1,}\n"), "error", "coma final en tabla en línea")
+    testing.check_eq_str(t, error_toml("a = \"sin cerrar\n"), "error", "cadena sin cerrar")
+    testing.check_eq_str(t, error_toml("a = \"\\q\"\n"), "error", "escape que no existe")
+    testing.check_eq_str(t, error_toml("a = 1979-05-27\n"), "error", "las fechas no están soportadas")
+    testing.check_eq_str(t, error_toml("a = [1,]\n"), "ok", "coma final en arreglo")
+    let dolor = config.parse_toml("a = 1979-05-27\n")
+    testing.check(t, dolor.is_err(), "error de fecha")
+
+    testing.section(t, "toml: escribir")
+    let escrito = config.write_toml(toml)?
+    let de_nuevo = config.parse_toml(escrito)?
+    testing.check_eq_str(t, json.get_str(de_nuevo, "estacion.0.canal.z"), "BHZ", "lo escrito se lee igual (tabla)")
+    testing.check_eq_str(t, json.get_str(de_nuevo, "servidor.opciones.largo"), "una\ndos", "lo escrito se lee igual (texto)")
+    testing.check_eq_i64(t, json.get_int(de_nuevo, "servidor.mezcla.3.x"), 4, "lo escrito se lee igual (arreglo)")
+    testing.check_eq_str(t, json.write(toml), json.write(de_nuevo), "el mismo árbol en JSON")
+    let chico = config.parse_toml("b = 1\n[t]\nx = \"a\\tb\"\n[[l]]\nk = 1\n[[l]]\nk = 2\n")?
+    testing.check_eq_str(t, config.write_toml(chico)?, "b = 1\n\n[t]\nx = \"a\\tb\"\n\n[[l]]\nk = 1\n\n[[l]]\nk = 2\n", "escribir_toml")
+
+    testing.section(t, "líneas: el formato de sismografo_vivo.conf")
+    let lin = config.parse_lines("# ajustes\nservidor geofon.gfz-potsdam.de 18000\nestacion PB06 CX BHZ\nestacion PB03 CX BHZ\n\nhora chile\nhora  utc  \n")
+    testing.check_eq_str(t, config.last(lin, "servidor", ""), "geofon.gfz-potsdam.de 18000", "una línea")
+    testing.check_eq_str(t, config.field(config.last(lin, "servidor", ""), 1), "18000", "campo")
+    testing.check_eq_str(t, config.last(lin, "hora", "?"), "utc", "si se repite, manda la última")
+    testing.check_eq_str(t, config.last(lin, "nada", "?"), "?", "clave que no está")
+    let est = config.all(lin, "estacion")
+    testing.check_eq_i32(t, est.len(), 2, "todas las líneas de una clave")
+    testing.check_eq_str(t, config.field("PB06 CX BHZ", 2), "BHZ", "tercer campo")
+    testing.check_eq_str(t, config.field("PB06 CX BHZ", 3), "", "campo que no hay")
+    testing.check_eq_str(t, config.write_lines(lin)?, "servidor geofon.gfz-potsdam.de 18000\nestacion PB06 CX BHZ\nestacion PB03 CX BHZ\nhora chile\nhora utc\n", "escribir_lineas")
+
+    testing.section(t, "convertir textos")
+    testing.check_eq_i64(t, config.int_or(" 1_000 ", 0), 1000, "entero con guion bajo")
+    testing.check_eq_i64(t, config.int_or("1__0", 7), 7, "dos guiones bajos")
+    testing.check_eq_i64(t, config.int_or("-12", 7), 0 - 12, "negativo")
+    testing.check_eq_i64(t, config.int_or("99999999999999999999", 7), 7, "más de 63 bits")
+    testing.check(t, config.bool_or("Off", true) == false, "off")
+    testing.check(t, config.bool_or("talvez", true), "no reconocido")
+    testing.check_near(t, config.float_or("2.75", 0.0), 2.75, 1e-12, "decimal_de")
+    return Ok(testing.finish(t))
+}
+
+fn main() -> i32 {
+    let t = testing.new("lib/config")
+    let r = correr(t)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR: " + e)
+            return 1
+        }
+    }
+    return 1
+}

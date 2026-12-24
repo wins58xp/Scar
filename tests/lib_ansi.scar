@@ -1,0 +1,102 @@
+# lib/ansi, probada con lib/testing.
+#
+# Secuencias de 24 bits, de 256 y de 16 colores, estilos, quitar las secuencias, medir el
+# texto visible, degradados y barras, con resultados que se saben a mano. La comparación
+# con una referencia en Python sobre 288 casos está en tests/test_ansi_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "colors"
+use "ansi"
+
+fn e(s: str) -> str {
+    return ansi.esc() + s
+}
+
+fn correr(p: testing.Test) -> Result<i32> {
+    testing.section(p, "24 bits")
+    let naranja = colors.rgb(255, 128, 0)
+    testing.check_eq_str(p, ansi.fg(naranja), e("[38;2;255;128;0m"), "color del texto")
+    testing.check_eq_str(p, ansi.bg(naranja), e("[48;2;255;128;0m"), "color del fondo")
+    testing.check_eq_str(p, ansi.paint("hola", naranja), e("[38;2;255;128;0mhola") + e("[39m"), "pintar cierra el color")
+    testing.check_eq_str(p, ansi.paint_bg("hola", naranja), e("[48;2;255;128;0mhola") + e("[49m"), "pintar_fondo cierra el fondo")
+    testing.check_eq_str(p, ansi.reset(), e("[0m"), "reiniciar")
+    testing.check_eq_i32(p, ord(ansi.esc()), 27, "el carácter de escape")
+
+    testing.section(p, "estilos")
+    testing.check_eq_str(p, ansi.bold("x"), e("[1mx") + e("[22m"), "negrita")
+    testing.check_eq_str(p, ansi.dim("x"), e("[2mx") + e("[22m"), "tenue")
+    testing.check_eq_str(p, ansi.italic("x"), e("[3mx") + e("[23m"), "cursiva")
+    testing.check_eq_str(p, ansi.underline("x"), e("[4mx") + e("[24m"), "subrayado")
+    testing.check_eq_str(p, ansi.reverse("x"), e("[7mx") + e("[27m"), "invertido")
+    testing.check_eq_str(p, ansi.strike("x"), e("[9mx") + e("[29m"), "tachado")
+
+    testing.section(p, "paletas de 256 y de 16")
+    testing.check_eq_str(p, colors.to_hex(ansi.rgb_from_256(16)), "#000000", "16 es el primero del cubo")
+    testing.check_eq_str(p, colors.to_hex(ansi.rgb_from_256(196)), "#ff0000", "196 es rojo puro")
+    testing.check_eq_str(p, colors.to_hex(ansi.rgb_from_256(231)), "#ffffff", "231 es blanco")
+    testing.check_eq_str(p, colors.to_hex(ansi.rgb_from_256(232)), "#080808", "232 es el primer gris")
+    testing.check_eq_str(p, colors.to_hex(ansi.rgb_from_256(255)), "#eeeeee", "255 es el último gris")
+    testing.check_eq_i32(p, ansi.to_256(colors.rgb(255, 0, 0)), 196, "el rojo cae en 196")
+    testing.check_eq_i32(p, ansi.to_256(colors.rgb(95, 135, 175)), 67, "un color del cubo")
+    testing.check_eq_i32(p, ansi.to_256(colors.rgb(128, 128, 128)), 244, "el gris medio cae en la rampa")
+    testing.check_eq_i32(p, ansi.to_256(colors.rgb(255, 255, 255)), 231, "el blanco")
+    testing.check_eq_i32(p, ansi.to_16(colors.rgb(255, 0, 0)), 9, "rojo brillante en 16 colores")
+    testing.check_eq_i32(p, ansi.to_16(colors.rgb(0, 0, 0)), 0, "negro")
+    testing.check_eq_i32(p, ansi.to_16(colors.rgb(250, 250, 250)), 15, "blanco")
+    testing.check_eq_str(p, ansi.paint_256("x", colors.rgb(255, 0, 0)), e("[38;5;196mx") + e("[39m"), "pintar_256")
+    testing.check_eq_str(p, ansi.paint_16("x", colors.rgb(255, 0, 0)), e("[91mx") + e("[39m"), "pintar_16 usa 90 a 97 para los brillantes")
+    testing.check_eq_str(p, ansi.fg_16(4), e("[34m"), "azul normal")
+    testing.check_eq_str(p, ansi.bg_16(12), e("[104m"), "fondo azul brillante")
+    testing.check_eq_str(p, ansi.fg_256(999), e("[38;5;255m"), "se recorta a 255")
+
+    testing.section(p, "quitar y medir")
+    let t = ansi.bold(ansi.paint("año ñandú", naranja))
+    testing.check_eq_str(p, ansi.strip(t), "año ñandú", "quitar deja solo el texto")
+    testing.check_eq_i32(p, ansi.visible_len(t), 9, "largo visible")
+    testing.check_eq_str(p, ansi.strip("sin color"), "sin color", "sin secuencias, igual")
+    testing.check_eq_str(p, ansi.strip(e("[12")), e("[12"), "una secuencia que no termina se deja")
+    testing.check_eq_str(p, ansi.strip("a" + e("[2K") + "b"), "ab", "también otras secuencias CSI")
+    testing.check_eq_str(p, ansi.pad_right(ansi.paint("ab", naranja), 5), ansi.paint("ab", naranja) + "   ", "rellenar mide solo lo visible")
+    testing.check_eq_str(p, ansi.pad_right("abcdef", 3), "abcdef", "no recorta")
+
+    testing.section(p, "degradado y barra")
+    let g = ansi.gradient_text("ab", colors.rgb(255, 0, 0), colors.rgb(0, 0, 255))
+    testing.check_eq_str(p, ansi.strip(g), "ab", "el degradado conserva el texto")
+    testing.check(p, g.len() > 30, "lleva una secuencia por letra")
+    testing.check_eq_str(p, ansi.gradient_text("", naranja, naranja), e("[39m"), "texto vacío: solo el cierre")
+    let b = ansi.bar(0.5, 10, colors.rgb(0, 200, 100), colors.rgb(255, 60, 60))
+    testing.check_eq_i32(p, ansi.visible_len(b), 10, "la barra mide su ancho")
+    let mut llenas = 0
+    let mut vacias = 0
+    let limpio = ansi.strip(b)
+    for i in 0..limpio.len() {
+        if ord(limpio[i]) == 9608 {
+            llenas = llenas + 1
+        }
+        if ord(limpio[i]) == 9617 {
+            vacias = vacias + 1
+        }
+    }
+    testing.check_eq_i32(p, llenas, 5, "la mitad llena")
+    testing.check_eq_i32(p, vacias, 5, "la mitad vacía")
+    testing.check_eq_i32(p, ansi.visible_len(ansi.bar(2.0, 8, naranja, naranja)), 8, "una fracción de más se recorta")
+    testing.check_eq_i32(p, ansi.strip(ansi.bar(0.0, 4, naranja, naranja)).len(), 4, "barra vacía")
+
+    return Ok(testing.finish(p))
+}
+
+fn main() -> i32 {
+    let p = testing.new("lib/ansi")
+    let r = correr(p)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR:", e)
+            return 1
+        }
+    }
+    return 1
+}

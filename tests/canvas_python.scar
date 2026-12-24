@@ -1,0 +1,96 @@
+# lib/canvas contra una referencia en Python: lo corre
+# tests/test_canvas_python.py. Dibuja escenas al azar (líneas, rectángulos,
+# círculos, polígonos y copias, con colores opacos y a medias sobre fondos
+# opacos y transparentes) y escribe cada operación y el lienzo final, píxel por
+# píxel, para que Python lo dibuje de nuevo con su propia implementación.
+
+use "math"
+use "canvas"
+
+fn hex(p: i32) -> str {
+    let d = "0123456789abcdef"
+    let mut r = ""
+    for k in 0..8 {
+        let n = (p >> (28 - 4 * k)) & 15
+        r = r + d[n]
+    }
+    return r
+}
+
+fn color_al_azar(g: math.Rng) -> i32 {
+    let tipo = math.rng_int(g, 0, 3)
+    let a = if tipo == 0 { 255 } else if tipo == 1 { 128 } else if tipo == 2 { math.rng_int(g, 1, 254) } else { 0 }
+    return canvas.color_alpha(math.rng_int(g, 0, 255), math.rng_int(g, 0, 255), math.rng_int(g, 0, 255), a)
+}
+
+fn main() {
+    let g = math.rng(4242)
+    for k in 0..60 {
+        let w = math.rng_int(g, 1, 40)
+        let h = math.rng_int(g, 1, 30)
+        let fondo = if math.rng_int(g, 0, 1) == 0 { canvas.color(10, 20, 30) } else { color_al_azar(g) }
+        let l = canvas.new(w, h, fondo)
+        print("L", k, w, h, fondo)
+        for o in 0..10 {
+            let tipo = math.rng_int(g, 0, 8)
+            let c = color_al_azar(g)
+            let x0 = math.rng_int(g, 0 - 8, w + 8)
+            let y0 = math.rng_int(g, 0 - 8, h + 8)
+            let x1 = math.rng_int(g, 0 - 8, w + 8)
+            let y1 = math.rng_int(g, 0 - 8, h + 8)
+            let r = math.rng_int(g, 0 - 1, 15)
+            if tipo == 0 {
+                canvas.line(l, x0, y0, x1, y1, c)
+                print("OP", k, "linea", x0, y0, x1, y1, c)
+            } else if tipo == 1 {
+                canvas.rect(l, x0, y0, r, x1 - x0, c)
+                print("OP", k, "rect", x0, y0, r, x1 - x0, c)
+            } else if tipo == 2 {
+                canvas.fill_rect(l, x0, y0, r, x1 - x0, c)
+                print("OP", k, "rect_lleno", x0, y0, r, x1 - x0, c)
+            } else if tipo == 3 {
+                canvas.circle(l, x0, y0, r, c)
+                print("OP", k, "circulo", x0, y0, r, c)
+            } else if tipo == 4 {
+                canvas.fill_circle(l, x0, y0, r, c)
+                print("OP", k, "circulo_lleno", x0, y0, r, c)
+            } else if tipo == 5 or tipo == 6 {
+                let n = math.rng_int(g, 1, 6)
+                let mut xs: Vec<i32> = vec_new()
+                let mut ys: Vec<i32> = vec_new()
+                let mut txt = ""
+                for i in 0..n {
+                    let px = math.rng_int(g, 0 - 8, w + 8)
+                    let py = math.rng_int(g, 0 - 8, h + 8)
+                    xs.push(px)
+                    ys.push(py)
+                    txt = txt + " " + to_str(px) + " " + to_str(py)
+                }
+                if tipo == 5 {
+                    canvas.polygon(l, xs, ys, c)
+                    print("OP", k, "poligono", c, n, txt)
+                } else {
+                    canvas.fill_polygon(l, xs, ys, c)
+                    print("OP", k, "poligono_lleno", c, n, txt)
+                }
+            } else if tipo == 7 {
+                canvas.fill_triangle(l, x0, y0, x1, y1, r, r * 2, c)
+                print("OP", k, "poligono_lleno", c, 3, x0, y0, x1, y1, r, r * 2)
+            } else {
+                let sw = math.rng_int(g, 1, 6)
+                let sh = math.rng_int(g, 1, 6)
+                let s = canvas.new(sw, sh, c)
+                canvas.set(s, 0, 0, canvas.transparent())
+                canvas.blit(l, s, x0, y0)
+                print("OP", k, "copiar", sw, sh, c, x0, y0)
+            }
+        }
+        let mut todo = ""
+        for y in 0..h {
+            for x in 0..w {
+                todo = todo + hex(canvas.get(l, x, y))
+            }
+        }
+        print("BUF", k, canvas.checksum(l), todo)
+    }
+}

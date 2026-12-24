@@ -56,7 +56,7 @@ cuentan números, no bytes: `write_f32` devuelve cuántos escribió, y `read_f32
 lee hasta `n` (menos si se acaba el archivo, un `Vec` vacío al final). Si el
 archivo termina a mitad de un número, es un `Err`. Los bits vuelven exactos, así
 que un modelo guardado y leído de nuevo es el mismo, número por número. Para uno
-suelto están `bits_f32(x)` y `f32_de_bits(u)` (apéndice A).
+suelto están `bits_f32(x)` y `f32_from_bits(u)` (apéndice A).
 
 ```scar
 fn guardar(ruta: str, pesos: Vec<f32>) -> Result<i32> {
@@ -107,20 +107,20 @@ no se pudo abrir '/tmp/no_existe_de_verdad.txt': No such file or directory
 
 La entrada estándar es un archivo más: `file_open("/dev/stdin", "r")` lee lo
 que le llega al programa por la terminal o por una tubería
-(`echo hola | scar run programa.scar`). Para escribir en la salida de errores, `file_open("/dev/stderr",
+(`echo hola | scar run program.scar`). Para escribir en la salida de errores, `file_open("/dev/stderr",
 "a")`: con `"a"`, porque `"w"` vaciaría el archivo si la salida está redirigida
 a uno.
 
 ## 11.2 Leer línea por línea
 
-`read_all` da todo el texto; con `texto.lineas` (capítulo 10) se parte en
-líneas, y con `texto.dividir` cada línea en sus partes:
+`read_all` da todo el texto; con `text.lines` (capítulo 10) se parte en
+líneas, y con `text.split` cada línea en sus partes:
 
 ```scar
-use "texto"
+use "text"
 
 fn mostrar(linea: str) {
-    let partes = texto.dividir(linea, " ")
+    let partes = text.split(linea, " ")
     match partes.get(0) {
         Some(nombre) => {
             match partes.get(1) {
@@ -138,7 +138,7 @@ fn main() -> Result<i32> {
     f.close()
 
     let g = file_open("/tmp/scar_notas.txt", "r")?
-    let lineas = texto.lineas(g.read_all()?)
+    let lineas = text.lines(g.read_all()?)
     g.close()
     for i in 0..lineas.len() {
         match lineas.get(i) {
@@ -163,7 +163,7 @@ espera una, y `tcp_connect(host, puerto)` se conecta a un servidor. Del otro
 lado de cada conexión hay un `Socket`, con `.write(texto)`, `.read()` y
 `.close()`.
 
-Con `tcp_listen(0)` el sistema elige un puerto libre, y `listener.puerto()` dice
+Con `tcp_listen(0)` el sistema elige un puerto libre, y `listener.port()` dice
 cuál eligió. Para un servidor y un cliente del mismo programa (una prueba, un
 servidor de prueba en otra tarea) es lo que conviene: con un número fijo, el
 puerto puede estar ocupado, por otro programa que escucha ahí o por una conexión
@@ -175,7 +175,7 @@ fuera de eso, `tcp_listen` y `tcp_connect` dan un `Err`.
 ```scar
 fn conversar() -> Result<str> {
     let servidor = tcp_listen(0)?          # 0: un puerto libre, que elige el sistema
-    let puerto = servidor.puerto()         # el que eligió
+    let puerto = servidor.port()         # el que eligió
     let cliente = tcp_connect("127.0.0.1", puerto)?
     let conexion = servidor.accept()?
 
@@ -231,7 +231,7 @@ Para hablar con servidores web están las librerías `web` (HTTP) y `https`
 use "https"
 
 fn main() {
-    match https.obtener("https://example.com") {
+    match https.get("https://example.com") {
         Ok(r) => print(r.codigo, r.motivo)
         Err(e) => print("error:", e)
     }
@@ -250,4 +250,4 @@ El apéndice B describe cómo mandar cabeceras, formularios y JSON.
    clientes, cada uno en su propia tarea.
 4. ¿Qué pasa si haces `accept()` y nadie se conecta? Pruébalo.
 
-El programa de este capítulo está en `ejemplos/11_archivos_y_red.scar`.
+El programa de este capítulo está en `tutorial/11_files_and_net.scar`.

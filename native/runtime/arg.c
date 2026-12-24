@@ -1,6 +1,6 @@
 static int scar_argc_prog = 0;
 static char** scar_argv_prog = NULL;
-static int scar_utf8_valido(const unsigned char* p) {
+static int scar_utf8_valid(const unsigned char* p) {
     while (*p) {
         unsigned c = *p;
         int n; unsigned cp;
@@ -21,8 +21,8 @@ static int scar_utf8_valido(const unsigned char* p) {
 }
 static @@OPT@@ scar_arg(int32_t i) {
     if (i < 0 || i >= scar_argc_prog) return @@OPT@@_None();
-    if (!scar_utf8_valido((const unsigned char*)scar_argv_prog[i]))
-        @@PANIC@@("arg(%d): el argumento no es UTF-8 válido", i);
+    if (!scar_utf8_valid((const unsigned char*)scar_argv_prog[i]))
+        @@PANIC@@(SCAR_TR("arg(%d): the argument is not valid UTF-8", "arg(%d): el argumento no es UTF-8 válido"), i);
     return @@OPT@@_Some(scar_argv_prog[i]);
 }
 

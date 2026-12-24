@@ -1,0 +1,9 @@
+# espera: es una variante del enum 'Result' y choca con este nombre
+# Some, None, Ok and Err are variants (step 7b), not keywords: an fn with that name
+# clashes with them (before this was caught, Ok(2) silently built the variant).
+fn Ok(x: i32) -> i32 {
+    return x
+}
+fn main() {
+    print(Ok(2))
+}

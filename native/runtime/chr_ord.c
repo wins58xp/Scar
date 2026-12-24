@@ -1,6 +1,6 @@
 static char* scar_chr(int32_t n) {
     if (n < 1 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF))
-        @@PANIC@@("chr: código inválido (%d)", n);
+        @@PANIC@@(SCAR_TR("chr: invalid code (%d)", "chr: código inválido (%d)"), n);
     char* out = scar_malloc(5);
     unsigned char* p = (unsigned char*)out;
     if (n < 0x80) { p[0] = (unsigned char)n; p[1] = 0; }
@@ -11,7 +11,7 @@ static char* scar_chr(int32_t n) {
 }
 static int32_t scar_ord(const char* s) {
     const unsigned char* p = (const unsigned char*)s;
-    if (p[0] == 0) @@PANIC@@("ord: str vacío");
+    if (p[0] == 0) @@PANIC@@(SCAR_TR("ord: empty str", "ord: str vacío"));
     if (p[0] < 0x80) return p[0];
     if ((p[0] & 0xE0) == 0xC0) return ((p[0] & 31) << 6) | (p[1] & 63);
     if ((p[0] & 0xF0) == 0xE0) return ((p[0] & 15) << 12) | ((p[1] & 63) << 6) | (p[2] & 63);

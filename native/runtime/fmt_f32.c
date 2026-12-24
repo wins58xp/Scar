@@ -1,9 +1,9 @@
-// Un f32 como texto: el decimal más corto (de 1 a 9 cifras, bien redondeado)
-// que vuelve al mismo f32, con la forma de un f64 (`0.1`, `2.0`, `1e+20`).
-// Igual que types_.fmt_f32 del intérprete, paso por paso: las cifras salen de
-// printf("%.*e") sobre el valor como double, y la vuelta se comprueba leyendo
-// el texto como double y redondeándolo a float (no con strtof: así las dos
-// implementaciones redondean en el mismo orden).
+// An f32 as text: the shortest decimal (1 to 9 digits, correctly rounded)
+// that goes back to the same f32, shaped like an f64 (`0.1`, `2.0`, `1e+20`).
+// Same as the interpreter's types_.fmt_f32, step by step: the digits come from
+// printf("%.*e") on the value as a double, and the round trip is checked by reading
+// the text as a double and rounding it to float (not with strtof: that way both
+// implementations round in the same order).
 static char* scar_fmt_f32(float f) {
     char* buf = scar_malloc(64);
     if (isnan(f)) { strcpy(buf, "nan"); return buf; }

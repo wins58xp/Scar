@@ -1,0 +1,183 @@
+# lib/algebra para tests/test_algebra_python.py: arma matrices al azar y escribe cada operación con
+# todos los decimales ("NOMBRE filas cols v00 v01 ...").
+use "math"
+use "algebra"
+
+fn mat(nombre: str, m: algebra.Matrix) {
+    let mut s = nombre + " " + to_str(algebra.rows(m)) + " " + to_str(algebra.cols(m))
+    for i in 0..algebra.rows(m) {
+        for j in 0..algebra.cols(m) {
+            s = s + " " + to_str(algebra.get(m, i, j))
+        }
+    }
+    print(s)
+}
+
+fn al_azar(g: math.Rng, f: i32, c: i32, enteros: bool) -> algebra.Matrix {
+    let m = algebra.matrix(f, c)
+    for i in 0..f {
+        for j in 0..c {
+            if enteros {
+                algebra.set(m, i, j, to_f64(math.rng_int(g, 0 - 9, 9)))
+            } else {
+                algebra.set(m, i, j, math.rng_range(g, 0.0 - 10.0, 10.0))
+            }
+        }
+    }
+    return m
+}
+
+fn resolver(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
+    let x = algebra.solve(a, b)?
+    mat("X", x)
+    return Ok(0)
+}
+
+fn inversa(a: algebra.Matrix) -> Result<i32> {
+    let x = algebra.inv(a)?
+    mat("INV", x)
+    return Ok(0)
+}
+
+fn mc(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
+    let x = algebra.lstsq(a, b)?
+    mat("MC", x)
+    return Ok(0)
+}
+
+fn propios(a: algebra.Matrix) -> Result<i32> {
+    let p = algebra.eig(a)?
+    mat("VALORES", p.values)
+    mat("VECTORES", p.vectors)
+    return Ok(0)
+}
+
+fn malcond(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
+    let x = algebra.solve(a, b)?
+    mat("MALCOND", x)
+    print("MALCOND_RANGO", algebra.rank(a), algebra.det(a))
+    return Ok(0)
+}
+
+fn texto(s: str) -> Result<i32> {
+    let m = algebra.from_str(s)?
+    mat("TEXTO", m)
+    return Ok(0)
+}
+
+fn main() {
+    let g = math.rng(1357)
+    for caso in 0..40 {
+        let n = math.rng_int(g, 1, 7)
+        let enteros = caso % 2 == 0
+        print("CASO", caso, n, enteros)
+        let a = al_azar(g, n, n, enteros)
+        let b = al_azar(g, n, n, enteros)
+        let k = math.rng_int(g, 1, 3)
+        let v = al_azar(g, n, k, enteros)
+        let p = math.rng_int(g, 1, 6)
+        let c = al_azar(g, n, p, enteros)
+        mat("A", a)
+        mat("B", b)
+        mat("V", v)
+        mat("C", c)
+        mat("SUMA", algebra.add(a, b))
+        mat("RESTA", algebra.sub(a, b))
+        mat("ESCALA", algebra.scale(a, 0.0 - 2.5))
+        mat("PROD", algebra.mul(a, c))
+        mat("TRANS", algebra.transpose(c))
+        print("TRAZA", algebra.trace(a), "NORMA", algebra.norm(c))
+        print("DET", algebra.det(a))
+        print("RANGO", algebra.rank(a), algebra.rank(c))
+        let r1 = resolver(a, v)
+        if r1.is_err() {
+            print("X ERR")
+        }
+        let r2 = inversa(a)
+        if r2.is_err() {
+            print("INV ERR")
+        }
+        # una de rango r < n (producto de n x r por r x n, con enteros: el rango es exacto)
+        if n >= 2 {
+            let r = math.rng_int(g, 1, n - 1)
+            let u = al_azar(g, n, r, true)
+            let w = al_azar(g, r, n, true)
+            let s = algebra.mul(u, w)
+            mat("SING", s)
+            print("SING_RANGO", algebra.rank(s), "DET", algebra.det(s))
+            if resolver(s, v).is_err() {
+                print("SING_X ERR")
+            } else {
+                print("SING_X OK")
+            }
+        }
+        # mínimos cuadrados: más ecuaciones que incógnitas
+        let filas = n + math.rng_int(g, 0, 6)
+        let am = al_azar(g, filas, n, false)
+        let bm = al_azar(g, filas, k, false)
+        mat("AM", am)
+        mat("BM", bm)
+        let r3 = mc(am, bm)
+        if r3.is_err() {
+            print("MC ERR")
+        }
+        # simétrica: a + a^T
+        let sim = algebra.add(a, algebra.transpose(a))
+        mat("SIM", sim)
+        let r4 = propios(sim)
+        if r4.is_err() {
+            print("PROPIOS ERR")
+        }
+        if n >= 2 {
+            let r5 = propios(a)
+            if r5.is_err() {
+                print("NOSIM ERR")
+            } else {
+                print("NOSIM OK")
+            }
+        }
+    }
+    # mal condicionadas pero regulares: se tienen que resolver
+    let h = algebra.matrix(6, 6)
+    for i in 0..6 {
+        for j in 0..6 {
+            algebra.set(h, i, j, 1.0 / to_f64(i + j + 1))
+        }
+    }
+    let unos = algebra.matrix(6, 1)
+    for i in 0..6 {
+        algebra.set(unos, i, 0, 1.0)
+    }
+    mat("HILBERT", h)
+    mat("UNOS", unos)
+    if malcond(h, unos).is_err() {
+        print("MALCOND ERR")
+    }
+    let d = algebra.identity(2)
+    algebra.set(d, 1, 1, 1.0e-9)
+    mat("HILBERT", d)
+    let dos = algebra.matrix(2, 1)
+    algebra.set(dos, 0, 0, 1.0)
+    algebra.set(dos, 1, 0, 1.0)
+    mat("UNOS", dos)
+    if malcond(d, dos).is_err() {
+        print("MALCOND ERR")
+    }
+    let t1 = texto("1 2 3; 4 5 6")
+    let t2 = texto("  -1.5, 2e3\n 0.25 -4E-2 ")
+    let t3 = texto("7")
+    if texto("1 2; 3").is_err() {
+        print("TEXTO_MAL filas ERR")
+    }
+    if texto("1 x").is_err() {
+        print("TEXTO_MAL numero ERR")
+    }
+    if texto("").is_err() {
+        print("TEXTO_MAL vacio ERR")
+    }
+    print("ATEXTO", algebra.format_matrix(algebra.identity(2), 2))
+    let mc0 = mc(al_azar(g, 2, 3, false), al_azar(g, 2, 1, false))
+    if mc0.is_err() {
+        print("MC_POCAS ERR")
+    }
+}

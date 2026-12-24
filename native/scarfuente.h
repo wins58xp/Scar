@@ -1,4 +1,4 @@
-/* native/scarfuente.h -- GENERADO por pruebas/gen_fuente.py; no editar a mano.
+/* native/scarfuente.h -- GENERADO por tests/gen_font.py; no editar a mano.
  *
  * Glifos rasterizados de DejaVu Sans (https://dejavu-fonts.github.io/).
  * Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.

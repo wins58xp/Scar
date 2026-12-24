@@ -1,0 +1,973 @@
+# lib/collections.scar: pila, cola, mapa y conjunto con orden de inserción,
+# y ordenar (use "collections").
+#
+#   use "collections"
+#
+#   let p = collections.stack(0)                 # Stack<i32>: el 0 solo dice el tipo
+#   collections.push(p, 7)
+#   let c = collections.queue("")                # Queue<str>
+#   collections.enqueue(c, "hola")
+#
+#   let m = collections.dict(0)                 # claves str, valores i32
+#   collections.add_to(m, "pan", 2)              # pan: 2
+#   collections.set(m, "leche", 1)
+#   for i in 0..collections.size(m) {          # en el orden en que entraron
+#       print(collections.key(m, i), collections.value(m, i))
+#   }
+#
+#   let v = collections.sort(numeros)        # quicksort, Numeric
+#   let t = collections.sort_strs(nombres) # quicksort, str
+#   let e = collections.sort_by(personas, menor_edad)   # mergesort estable
+#
+# Por qué hay mapa si el lenguaje ya trae Map<K,V>: Map no se puede recorrer
+# (no tiene keys()), y estos sí, en el orden de inserción, como un dict de
+# Python: sacar una clave y volver a ponerla la manda al final. Está hecho como
+# el dict de Python desde 3.6: las entradas van en vectores en orden, y una
+# tabla de cubetas (encadenadas por índice) apunta a ellas.
+#
+# - Dict<V> tiene claves str; IntDict<V> claves i32 (las funciones terminan en
+#   _ent). Set y IntSet, lo mismo, con unión, intersección y
+#   diferencia (que dejan el orden del primero, y después lo nuevo del segundo).
+# - Lo que se saca queda marcado hasta que se reconstruye la tabla; key(m, i)
+#   y value(m, i) primero la compactan si hace falta (una vez), así que recorrer
+#   después de sacar cuesta lo mismo que recorrer.
+# - obtener y valor devuelven Option<V>: se lee con match (o unwrap_or si V es
+#   un número). quitar devuelve si estaba.
+# - ordenar y ordenar_textos no son estables (quicksort con partición en tres,
+#   que no se pone lento con muchos repetidos); ordenar_por sí (mergesort, sobre
+#   los índices; después mueve los elementos sin copiarlos). Los textos se
+#   comparan carácter por carácter por su código, como los str de Python. Un
+#   NaN no tiene orden: con NaN, ordenar no garantiza nada.
+# - Todo lo que recibe un Vec se lo queda (como cualquier fn de SCAR) y lo
+#   devuelve ordenado: v = collections.sort(v).
+
+# ---- Stack ----------------------------------------------------------------------
+
+struct Stack<T> {
+    items: Vec<T>
+}
+
+# Una pila vacía. El argumento no se guarda: solo dice de qué tipo es.
+fn stack<T>(ejemplo: T) -> Stack<T> {
+    let v: Vec<T> = vec_new()
+    return Stack { items: v }
+}
+
+fn push<T>(p: Stack<T>, x: T) {
+    p.items.push(x)
+}
+
+fn pop<T>(p: Stack<T>) -> Option<T> {
+    return p.items.pop()
+}
+
+# El de arriba, sin sacarlo (None si está vacía).
+fn peek<T>(p: Stack<T>) -> Option<T> {
+    return p.items.get(p.items.len() - 1)
+}
+
+fn stack_len<T>(p: Stack<T>) -> i32 {
+    return p.items.len()
+}
+
+fn stack_empty<T>(p: Stack<T>) -> bool {
+    return p.items.len() == 0
+}
+
+# ---- Queue ----------------------------------------------------------------------
+# Dos pilas: se encola en `entrada`; para desencolar, si `salida` está vacía se
+# le pasa todo `entrada` dado vuelta. Cada elemento se mueve una vez: O(1) por
+# operación, en promedio.
+
+struct Queue<T> {
+    inbox: Vec<T>
+    outbox: Vec<T>
+}
+
+fn queue<T>(ejemplo: T) -> Queue<T> {
+    let a: Vec<T> = vec_new()
+    let b: Vec<T> = vec_new()
+    return Queue { inbox: a, outbox: b }
+}
+
+fn enqueue<T>(c: Queue<T>, x: T) {
+    c.inbox.push(x)
+}
+
+fn _pasar<T>(c: Queue<T>) {
+    if c.outbox.len() == 0 {
+        while let Some(x) = c.inbox.pop() {
+            c.outbox.push(x)
+        }
+    }
+}
+
+fn dequeue<T>(c: Queue<T>) -> Option<T> {
+    _pasar(c)
+    return c.outbox.pop()
+}
+
+# El primero, sin sacarlo (None si está vacía).
+fn front<T>(c: Queue<T>) -> Option<T> {
+    _pasar(c)
+    return c.outbox.get(c.outbox.len() - 1)
+}
+
+fn queue_len<T>(c: Queue<T>) -> i32 {
+    return c.inbox.len() + c.outbox.len()
+}
+
+fn queue_empty<T>(c: Queue<T>) -> bool {
+    return queue_len(c) == 0
+}
+
+# ---- hash y comparación ------------------------------------------------------------
+
+# Polinomial sobre los códigos de los caracteres, módulo un primo (en i64, sin
+# desbordar: h < 2^31 y el código < 2^21).
+fn _hash_texto(s: str) -> i32 {
+    let mut h: i64 = to_i64(5381)
+    let p = to_i64(2147483629)
+    for i in 0..len(s) {
+        h = (h * to_i64(131) + to_i64(ord(s[i]))) % p
+    }
+    return to_i32(h)
+}
+
+# Multiplicativo (Knuth) y los 31 bits de arriba, siempre >= 0.
+fn _hash_ent(k: i32) -> i32 {
+    let x = to_i64(k) * to_i64(2654435761)
+    let m = to_i64(4294967296)
+    let r = ((x % m) + m) % m
+    return to_i32(r / to_i64(2))
+}
+
+# -1, 0 o 1: a antes, igual o después que b (por códigos de carácter, como
+# Python: "Z" < "a" < "ñ"; un prefijo va antes).
+fn compare(a: str, b: str) -> i32 {
+    let na = len(a)
+    let nb = len(b)
+    let mut i = 0
+    while i < na and i < nb {
+        let x = ord(a[i])
+        let y = ord(b[i])
+        if x != y {
+            if x < y {
+                return 0 - 1
+            }
+            return 1
+        }
+        i = i + 1
+    }
+    if na < nb {
+        return 0 - 1
+    }
+    if na > nb {
+        return 1
+    }
+    return 0
+}
+
+fn str_less(a: str, b: str) -> bool {
+    return compare(a, b) < 0
+}
+
+# ---- Dict (claves str) ------------------------------------------------------------
+
+struct Dict<V> {
+    keys: Vec<str>
+    values: Vec<V>
+    alive: Vec<bool>
+    hashes: Vec<i32>
+    next: Vec<i32>           # la entrada siguiente en la misma cubeta, o -1
+    buckets: Vec<i32>       # la primera entrada de cada cubeta, o -1
+    count: i32            # las vivas
+}
+
+fn dict<V>(ejemplo: V) -> Dict<V> {
+    let k: Vec<str> = vec_new()
+    let v: Vec<V> = vec_new()
+    let vi: Vec<bool> = vec_new()
+    let h: Vec<i32> = vec_new()
+    let s: Vec<i32> = vec_new()
+    let c: Vec<i32> = vec_new()
+    for i in 0..8 {
+        c.push(0 - 1)
+    }
+    return Dict { keys: k, values: v, alive: vi, hashes: h, next: s, buckets: c, count: 0 }
+}
+
+fn _indice<V>(m: Dict<V>, k: str) -> i32 {
+    let h = _hash_texto(k)
+    let mut i = m.buckets.get(h % m.buckets.len()).unwrap_or(0 - 1)
+    while i >= 0 {
+        if m.hashes.get(i).unwrap_or(0) == h and m.alive.get(i).unwrap_or(false) {
+            let mut igual = false
+            match m.keys.get(i) {
+                Some(c) => {
+                    igual = c == k
+                }
+                None => {}
+            }
+            if igual {
+                return i
+            }
+        }
+        i = m.next.get(i).unwrap_or(0 - 1)
+    }
+    return 0 - 1
+}
+
+# Rehace las cubetas para `n` (potencia de 2) con las entradas que hay.
+fn _encadenar<V>(m: Dict<V>, n: i32) {
+    let c: Vec<i32> = vec_new()
+    for i in 0..n {
+        c.push(0 - 1)
+    }
+    m.buckets = c
+    for i in 0..m.keys.len() {
+        let b = m.hashes.get(i).unwrap_or(0) % n
+        m.next.set(i, m.buckets.get(b).unwrap_or(0 - 1))
+        m.buckets.set(b, i)
+    }
+}
+
+# Saca de verdad las entradas muertas, sin cambiar el orden de las vivas: se
+# vacían los vectores con pop() (al revés) a otros y de vuelta (al derecho).
+fn _compactar<V>(m: Dict<V>) {
+    let ck: Vec<str> = vec_new()
+    let cv: Vec<V> = vec_new()
+    let ch: Vec<i32> = vec_new()
+    while let Some(vivo) = m.alive.pop() {
+        let k = m.keys.pop()
+        let v = m.values.pop()
+        let h = m.hashes.pop().unwrap_or(0)
+        m.next.pop()
+        if vivo {
+            match k {
+                Some(x) => ck.push(x)
+                None => {}
+            }
+            match v {
+                Some(x) => cv.push(x)
+                None => {}
+            }
+            ch.push(h)
+        }
+    }
+    while let Some(h) = ch.pop() {
+        m.hashes.push(h)
+        m.alive.push(true)
+        m.next.push(0 - 1)
+    }
+    while let Some(k) = ck.pop() {
+        m.keys.push(k)
+    }
+    while let Some(v) = cv.pop() {
+        m.values.push(v)
+    }
+    _encadenar(m, m.buckets.len())
+}
+
+fn set<V>(m: Dict<V>, k: str, v: V) {
+    let i = _indice(m, k)
+    if i >= 0 {
+        m.values.set(i, v)
+        return
+    }
+    if (m.keys.len() + 1) * 4 > m.buckets.len() * 3 {
+        if m.count < m.keys.len() {
+            _compactar(m)
+        }
+        if (m.keys.len() + 1) * 4 > m.buckets.len() * 3 {
+            _encadenar(m, m.buckets.len() * 2)
+        }
+    }
+    let h = _hash_texto(k)
+    let b = h % m.buckets.len()
+    m.keys.push(k)
+    m.values.push(v)
+    m.alive.push(true)
+    m.hashes.push(h)
+    m.next.push(m.buckets.get(b).unwrap_or(0 - 1))
+    m.buckets.set(b, m.keys.len() - 1)
+    m.count = m.count + 1
+}
+
+fn get<V>(m: Dict<V>, k: str) -> Option<V> {
+    let i = _indice(m, k)
+    if i < 0 {
+        return None
+    }
+    return m.values.get(i)
+}
+
+fn contains<V>(m: Dict<V>, k: str) -> bool {
+    return _indice(m, k) >= 0
+}
+
+fn remove<V>(m: Dict<V>, k: str) -> bool {
+    let i = _indice(m, k)
+    if i < 0 {
+        return false
+    }
+    m.alive.set(i, false)
+    m.count = m.count - 1
+    return true
+}
+
+# Suma d al valor de k (si no estaba, lo pone en d): para contar.
+fn add_to<V: Numeric>(m: Dict<V>, k: str, d: V) {
+    let i = _indice(m, k)
+    if i < 0 {
+        set(m, k, d)
+        return
+    }
+    let viejo = m.values.get(i).unwrap_or(d)
+    m.values.set(i, viejo + d)
+}
+
+fn size<V>(m: Dict<V>) -> i32 {
+    return m.count
+}
+
+# La clave número i, en orden de inserción (0 <= i < size(m)).
+fn key<V>(m: Dict<V>, i: i32) -> str {
+    if m.count < m.keys.len() {
+        _compactar(m)
+    }
+    let mut r = ""
+    match m.keys.get(i) {
+        Some(c) => {
+            r = c + ""
+        }
+        None => panic("collections.key: índice fuera del mapa")
+    }
+    return r
+}
+
+fn value<V>(m: Dict<V>, i: i32) -> Option<V> {
+    if m.count < m.keys.len() {
+        _compactar(m)
+    }
+    return m.values.get(i)
+}
+
+# Las claves en orden de inserción (una copia).
+fn keys<V>(m: Dict<V>) -> Vec<str> {
+    let r: Vec<str> = vec_new()
+    for i in 0..m.keys.len() {
+        if m.alive.get(i).unwrap_or(false) {
+            match m.keys.get(i) {
+                Some(c) => r.push(c + "")
+                None => {}
+            }
+        }
+    }
+    return r
+}
+
+# ---- IntDict (claves i32) ----------------------------------------------------------
+
+struct IntDict<V> {
+    keys: Vec<i32>
+    values: Vec<V>
+    alive: Vec<bool>
+    next: Vec<i32>
+    buckets: Vec<i32>
+    count: i32
+}
+
+fn int_dict<V>(ejemplo: V) -> IntDict<V> {
+    let k: Vec<i32> = vec_new()
+    let v: Vec<V> = vec_new()
+    let vi: Vec<bool> = vec_new()
+    let s: Vec<i32> = vec_new()
+    let c: Vec<i32> = vec_new()
+    for i in 0..8 {
+        c.push(0 - 1)
+    }
+    return IntDict { keys: k, values: v, alive: vi, next: s, buckets: c, count: 0 }
+}
+
+fn _indice_ent<V>(m: IntDict<V>, k: i32) -> i32 {
+    let mut i = m.buckets.get(_hash_ent(k) % m.buckets.len()).unwrap_or(0 - 1)
+    while i >= 0 {
+        if m.keys.get(i).unwrap_or(0) == k and m.alive.get(i).unwrap_or(false) {
+            return i
+        }
+        i = m.next.get(i).unwrap_or(0 - 1)
+    }
+    return 0 - 1
+}
+
+fn _encadenar_ent<V>(m: IntDict<V>, n: i32) {
+    let c: Vec<i32> = vec_new()
+    for i in 0..n {
+        c.push(0 - 1)
+    }
+    m.buckets = c
+    for i in 0..m.keys.len() {
+        let b = _hash_ent(m.keys.get(i).unwrap_or(0)) % n
+        m.next.set(i, m.buckets.get(b).unwrap_or(0 - 1))
+        m.buckets.set(b, i)
+    }
+}
+
+fn _compactar_ent<V>(m: IntDict<V>) {
+    let ck: Vec<i32> = vec_new()
+    let cv: Vec<V> = vec_new()
+    while let Some(vivo) = m.alive.pop() {
+        let k = m.keys.pop().unwrap_or(0)
+        let v = m.values.pop()
+        m.next.pop()
+        if vivo {
+            ck.push(k)
+            match v {
+                Some(x) => cv.push(x)
+                None => {}
+            }
+        }
+    }
+    while let Some(k) = ck.pop() {
+        m.keys.push(k)
+        m.alive.push(true)
+        m.next.push(0 - 1)
+    }
+    while let Some(v) = cv.pop() {
+        m.values.push(v)
+    }
+    _encadenar_ent(m, m.buckets.len())
+}
+
+fn set_int<V>(m: IntDict<V>, k: i32, v: V) {
+    let i = _indice_ent(m, k)
+    if i >= 0 {
+        m.values.set(i, v)
+        return
+    }
+    if (m.keys.len() + 1) * 4 > m.buckets.len() * 3 {
+        if m.count < m.keys.len() {
+            _compactar_ent(m)
+        }
+        if (m.keys.len() + 1) * 4 > m.buckets.len() * 3 {
+            _encadenar_ent(m, m.buckets.len() * 2)
+        }
+    }
+    let b = _hash_ent(k) % m.buckets.len()
+    m.keys.push(k)
+    m.values.push(v)
+    m.alive.push(true)
+    m.next.push(m.buckets.get(b).unwrap_or(0 - 1))
+    m.buckets.set(b, m.keys.len() - 1)
+    m.count = m.count + 1
+}
+
+fn get_int<V>(m: IntDict<V>, k: i32) -> Option<V> {
+    let i = _indice_ent(m, k)
+    if i < 0 {
+        return None
+    }
+    return m.values.get(i)
+}
+
+fn contains_int<V>(m: IntDict<V>, k: i32) -> bool {
+    return _indice_ent(m, k) >= 0
+}
+
+fn remove_int<V>(m: IntDict<V>, k: i32) -> bool {
+    let i = _indice_ent(m, k)
+    if i < 0 {
+        return false
+    }
+    m.alive.set(i, false)
+    m.count = m.count - 1
+    return true
+}
+
+fn add_to_int<V: Numeric>(m: IntDict<V>, k: i32, d: V) {
+    let i = _indice_ent(m, k)
+    if i < 0 {
+        set_int(m, k, d)
+        return
+    }
+    let viejo = m.values.get(i).unwrap_or(d)
+    m.values.set(i, viejo + d)
+}
+
+fn size_int<V>(m: IntDict<V>) -> i32 {
+    return m.count
+}
+
+fn key_int<V>(m: IntDict<V>, i: i32) -> i32 {
+    if m.count < m.keys.len() {
+        _compactar_ent(m)
+    }
+    if i < 0 or i >= m.keys.len() {
+        panic("collections.key_int: índice fuera del mapa")
+    }
+    return m.keys.get(i).unwrap_or(0)
+}
+
+fn value_int<V>(m: IntDict<V>, i: i32) -> Option<V> {
+    if m.count < m.keys.len() {
+        _compactar_ent(m)
+    }
+    return m.values.get(i)
+}
+
+fn keys_int<V>(m: IntDict<V>) -> Vec<i32> {
+    let r: Vec<i32> = vec_new()
+    for i in 0..m.keys.len() {
+        if m.alive.get(i).unwrap_or(false) {
+            r.push(m.keys.get(i).unwrap_or(0))
+        }
+    }
+    return r
+}
+
+# ---- Set (str) y IntSet (i32) ------------------------------------------------
+
+struct Set {
+    m: Dict<bool>
+}
+
+fn new_set() -> Set {
+    return Set { m: dict(true) }
+}
+
+fn insert(c: Set, x: str) {
+    if not contains(c.m, x) {
+        set(c.m, x, true)
+    }
+}
+
+fn has(c: Set, x: str) -> bool {
+    return contains(c.m, x)
+}
+
+fn discard(c: Set, x: str) -> bool {
+    return remove(c.m, x)
+}
+
+fn cardinality(c: Set) -> i32 {
+    return size(c.m)
+}
+
+# El elemento número i, en orden de inserción.
+fn item(c: Set, i: i32) -> str {
+    return key(c.m, i)
+}
+
+fn union(a: Set, b: Set) -> Set {
+    let r = new_set()
+    for i in 0..cardinality(a) {
+        insert(r, item(a, i))
+    }
+    for i in 0..cardinality(b) {
+        insert(r, item(b, i))
+    }
+    return r
+}
+
+fn intersection(a: Set, b: Set) -> Set {
+    let r = new_set()
+    for i in 0..cardinality(a) {
+        let x = item(a, i)
+        if has(b, x) {
+            insert(r, x)
+        }
+    }
+    return r
+}
+
+fn difference(a: Set, b: Set) -> Set {
+    let r = new_set()
+    for i in 0..cardinality(a) {
+        let x = item(a, i)
+        if not has(b, x) {
+            insert(r, x)
+        }
+    }
+    return r
+}
+
+struct IntSet {
+    m: IntDict<bool>
+}
+
+fn new_int_set() -> IntSet {
+    return IntSet { m: int_dict(true) }
+}
+
+fn insert_int(c: IntSet, x: i32) {
+    if not contains_int(c.m, x) {
+        set_int(c.m, x, true)
+    }
+}
+
+fn has_int(c: IntSet, x: i32) -> bool {
+    return contains_int(c.m, x)
+}
+
+fn discard_int(c: IntSet, x: i32) -> bool {
+    return remove_int(c.m, x)
+}
+
+fn cardinality_int(c: IntSet) -> i32 {
+    return size_int(c.m)
+}
+
+fn item_int(c: IntSet, i: i32) -> i32 {
+    return key_int(c.m, i)
+}
+
+fn union_int(a: IntSet, b: IntSet) -> IntSet {
+    let r = new_int_set()
+    for i in 0..cardinality_int(a) {
+        insert_int(r, item_int(a, i))
+    }
+    for i in 0..cardinality_int(b) {
+        insert_int(r, item_int(b, i))
+    }
+    return r
+}
+
+fn intersection_int(a: IntSet, b: IntSet) -> IntSet {
+    let r = new_int_set()
+    for i in 0..cardinality_int(a) {
+        let x = item_int(a, i)
+        if has_int(b, x) {
+            insert_int(r, x)
+        }
+    }
+    return r
+}
+
+fn difference_int(a: IntSet, b: IntSet) -> IntSet {
+    let r = new_int_set()
+    for i in 0..cardinality_int(a) {
+        let x = item_int(a, i)
+        if not has_int(b, x) {
+            insert_int(r, x)
+        }
+    }
+    return r
+}
+
+# ---- ordenar ---------------------------------------------------------------------
+
+# (uso interno de ordenar)
+struct Span<T> {
+    xs: Vec<T>
+}
+
+struct Indices {
+    xs: Vec<i32>
+}
+
+fn _en(a: Indices, i: i32) -> i32 {
+    return a.xs.get(i).unwrap_or(0)
+}
+
+# Cambia de lugar xs[i] y xs[j] sin copiar: el último elemento hace de
+# comodín mientras tanto (replace mueve).
+fn _cambiar<T>(a: Span<T>, i: i32, j: i32) {
+    if i == j {
+        return
+    }
+    let n = a.xs.len()
+    match a.xs.pop() {
+        Some(t) => {
+            if i == n - 1 {
+                a.xs.push(a.xs.replace(j, t))
+            } else {
+                if j == n - 1 {
+                    a.xs.push(a.xs.replace(i, t))
+                } else {
+                    let x = a.xs.replace(i, t)
+                    let y = a.xs.replace(j, x)
+                    a.xs.push(a.xs.replace(i, y))
+                }
+            }
+        }
+        None => {}
+    }
+}
+
+# Quicksort de xs[desde..hasta) con partición en tres (< pivote, ==, >),
+# pivote la mediana de tres; recursión en la parte chica, ciclo en la grande.
+fn _rapido<T: Numeric>(a: Span<T>, desde: i32, hasta: i32, cero: T) {
+    let mut lo = desde
+    let mut hi = hasta
+    while hi - lo > 1 {
+        if hi - lo <= 12 {
+            # inserción
+            let mut i = lo + 1
+            while i < hi {
+                let mut j = i
+                while j > lo and a.xs.get(j).unwrap_or(cero) < a.xs.get(j - 1).unwrap_or(cero) {
+                    let t = a.xs.get(j).unwrap_or(cero)
+                    a.xs.set(j, a.xs.get(j - 1).unwrap_or(cero))
+                    a.xs.set(j - 1, t)
+                    j = j - 1
+                }
+                i = i + 1
+            }
+            return
+        }
+        let x = a.xs.get(lo).unwrap_or(cero)
+        let y = a.xs.get(lo + (hi - lo) / 2).unwrap_or(cero)
+        let z = a.xs.get(hi - 1).unwrap_or(cero)
+        let mut p = y
+        if x < y {
+            if z < x {
+                p = x
+            } else {
+                if z < y {
+                    p = z
+                }
+            }
+        } else {
+            if z < y {
+                p = y
+            } else {
+                if z < x {
+                    p = z
+                } else {
+                    p = x
+                }
+            }
+        }
+        # [lo, lt) < p, [lt, i) == p, [gt, hi) > p
+        let mut lt = lo
+        let mut i = lo
+        let mut gt = hi
+        while i < gt {
+            let v = a.xs.get(i).unwrap_or(cero)
+            if v < p {
+                a.xs.set(i, a.xs.get(lt).unwrap_or(cero))
+                a.xs.set(lt, v)
+                lt = lt + 1
+                i = i + 1
+            } else {
+                if p < v {
+                    gt = gt - 1
+                    a.xs.set(i, a.xs.get(gt).unwrap_or(cero))
+                    a.xs.set(gt, v)
+                } else {
+                    i = i + 1
+                }
+            }
+        }
+        if lt - lo < hi - gt {
+            _rapido(a, lo, lt, cero)
+            lo = gt
+        } else {
+            _rapido(a, gt, hi, cero)
+            hi = lt
+        }
+    }
+}
+
+# Ordena de menor a mayor (quicksort, no estable).
+fn sort<T: Numeric>(v: Vec<T>) -> Vec<T> {
+    let a = Span { xs: v }
+    match a.xs.get(0) {
+        Some(c) => _rapido(a, 0, a.xs.len(), c)
+        None => {}
+    }
+    return a.xs
+}
+
+# Igual, de mayor a menor.
+fn sort_desc<T: Numeric>(v: Vec<T>) -> Vec<T> {
+    let a = Span { xs: sort(v) }
+    let n = a.xs.len()
+    for i in 0..n / 2 {
+        _cambiar(a, i, n - 1 - i)
+    }
+    return a.xs
+}
+
+fn _cmp_en(a: Span<str>, i: i32, j: i32) -> i32 {
+    let mut r = 0
+    match a.xs.get(i) {
+        Some(x) => {
+            match a.xs.get(j) {
+                Some(y) => {
+                    r = compare(x, y)
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    return r
+}
+
+fn _rapido_textos(a: Span<str>, desde: i32, hasta: i32) {
+    let mut lo = desde
+    let mut hi = hasta
+    while hi - lo > 1 {
+        if hi - lo <= 12 {
+            let mut i = lo + 1
+            while i < hi {
+                let mut j = i
+                while j > lo and _cmp_en(a, j, j - 1) < 0 {
+                    _cambiar(a, j, j - 1)
+                    j = j - 1
+                }
+                i = i + 1
+            }
+            return
+        }
+        # mediana de tres, que queda en lo
+        let m = lo + (hi - lo) / 2
+        if _cmp_en(a, m, lo) < 0 {
+            _cambiar(a, m, lo)
+        }
+        if _cmp_en(a, hi - 1, lo) < 0 {
+            _cambiar(a, hi - 1, lo)
+        }
+        if _cmp_en(a, hi - 1, m) < 0 {
+            _cambiar(a, hi - 1, m)
+        }
+        _cambiar(a, lo, m)
+        # el pivote está en lo; [lo, lt) < p, [lt, i) == p (el pivote se mueve
+        # con ellos, siempre en lt), [gt, hi) > p
+        let mut lt = lo
+        let mut i = lo + 1
+        let mut gt = hi
+        while i < gt {
+            let c = _cmp_en(a, i, lt)
+            if c < 0 {
+                _cambiar(a, i, lt)
+                lt = lt + 1
+                i = i + 1
+            } else {
+                if c > 0 {
+                    gt = gt - 1
+                    _cambiar(a, i, gt)
+                } else {
+                    i = i + 1
+                }
+            }
+        }
+        if lt - lo < hi - gt {
+            _rapido_textos(a, lo, lt)
+            lo = gt
+        } else {
+            _rapido_textos(a, gt, hi)
+            hi = lt
+        }
+    }
+}
+
+# Ordena textos por código de carácter (quicksort, no estable).
+fn sort_strs(v: Vec<str>) -> Vec<str> {
+    let a = Span { xs: v }
+    _rapido_textos(a, 0, a.xs.len())
+    return a.xs
+}
+
+fn _menor_en<T>(a: Span<T>, i: i32, j: i32, menor: fn(T, T) -> bool) -> bool {
+    let mut r = false
+    match a.xs.get(i) {
+        Some(x) => {
+            match a.xs.get(j) {
+                Some(y) => {
+                    r = menor(x, y)
+                }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    return r
+}
+
+# Ordena con menor(a, b) ("a va antes que b"), estable: los que empatan quedan
+# en el orden en que estaban. Mergesort de abajo hacia arriba sobre los
+# índices; después cada elemento se mueve a su lugar siguiendo los ciclos de la
+# permutación, sin copiar ninguno.
+fn sort_by<T>(v: Vec<T>, menor: fn(T, T) -> bool) -> Vec<T> {
+    let a = Span { xs: v }
+    let n = a.xs.len()
+    let p = Indices { xs: vec_new() }
+    let q = Indices { xs: vec_new() }
+    for i in 0..n {
+        p.xs.push(i)
+        q.xs.push(i)
+    }
+    let mut ancho = 1
+    let mut en_p = true
+    while ancho < n {
+        let mut lo = 0
+        while lo < n {
+            let medio = min(lo + ancho, n)
+            let hi = min(lo + 2 * ancho, n)
+            let mut i = lo
+            let mut j = medio
+            let mut k = lo
+            while k < hi {
+                let mut tomar_i = false
+                if i < medio {
+                    if j >= hi {
+                        tomar_i = true
+                    } else {
+                        # el de la derecha pasa solo si es estrictamente menor
+                        if en_p {
+                            tomar_i = not _menor_en(a, _en(p, j), _en(p, i), menor)
+                        } else {
+                            tomar_i = not _menor_en(a, _en(q, j), _en(q, i), menor)
+                        }
+                    }
+                }
+                if en_p {
+                    if tomar_i {
+                        q.xs.set(k, _en(p, i))
+                        i = i + 1
+                    } else {
+                        q.xs.set(k, _en(p, j))
+                        j = j + 1
+                    }
+                } else {
+                    if tomar_i {
+                        p.xs.set(k, _en(q, i))
+                        i = i + 1
+                    } else {
+                        p.xs.set(k, _en(q, j))
+                        j = j + 1
+                    }
+                }
+                k = k + 1
+            }
+            lo = hi
+        }
+        en_p = not en_p
+        ancho = ancho * 2
+    }
+    # orden[k] = de qué posición viene el elemento que va en k
+    let orden = Indices { xs: vec_new() }
+    for k in 0..n {
+        if en_p {
+            orden.xs.push(_en(p, k))
+        } else {
+            orden.xs.push(_en(q, k))
+        }
+    }
+    # ciclos: en cada ciclo se va trayendo a k el que le corresponde
+    for k in 0..n {
+        let mut actual = k
+        let mut viene = _en(orden, actual)
+        while viene != k {
+            _cambiar(a, actual, viene)
+            orden.xs.set(actual, actual)
+            actual = viene
+            viene = _en(orden, actual)
+        }
+        orden.xs.set(actual, actual)
+    }
+    return a.xs
+}

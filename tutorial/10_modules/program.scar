@@ -1,0 +1,22 @@
+# Capítulo 10: módulos propios y la librería estándar.
+#
+#   scar run tutorial/10_modules/program.scar
+
+use "geo"           # geo.scar, al lado de este archivo
+use "stats"   # de la librería estándar
+use "text"
+
+fn main() {
+    let triangulo: Vec<geo.Punto> = vec_new()
+    triangulo.push(geo.punto(0.0, 0.0))
+    triangulo.push(geo.punto(3.0, 0.0))
+    triangulo.push(geo.punto(3.0, 4.0))
+    print("perímetro del triángulo:", geo.perimetro(triangulo))
+
+    # una Serie guarda la lista dentro de un struct: así se presta a cada
+    # función en vez de entregarse (capítulo 8)
+    let notas = stats.series([5.5, 6.0, 4.8, 7.0, 6.3])
+    print("media:", text.to_fixed(stats.mean(notas), 2))
+    print("mediana:", stats.median(notas))
+    print("desviación:", text.to_fixed(stats.stdev(notas), 3))
+}

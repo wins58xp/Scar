@@ -1,0 +1,115 @@
+# lib/json completo, probado con
+# lib/testing.
+#
+# Lee un JSON a un árbol, busca por ruta ("sismos.0.lugar"), arma documentos
+# nuevos y los escribe (en una línea, con sangría, en ASCII). La comparación con
+# el módulo json de Python, con cientos de documentos al azar, documentos
+# estropeados y rutas que no existen, está en tests/test_json_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "json"
+
+fn error_de(texto: str) -> str {
+    let r = json.parse(texto)
+    if r.is_err() {
+        return r.err()
+    }
+    return "(sin error)"
+}
+
+fn correr(t: testing.Test) -> Result<i32> {
+    testing.section(t, "leer y buscar por ruta")
+    let d = json.parse("{\"sismos\": [{\"lugar\": \"Calama\", \"mag\": 2.9, \"prof\": 110, \"revisado\": true, \"nota\": null}, {\"lugar\": \"Ovalle\", \"mag\": 4.1}], \"fuente\": \"GEOFON\", \"vacio\": {}, \"lista\": []}")?
+    testing.check_eq_str(t, json.get_str(d, "sismos.0.lugar"), "Calama", "texto con ruta")
+    testing.check_eq_str(t, json.get_str(d, "sismos.1.lugar"), "Ovalle", "segundo elemento")
+    testing.check_near(t, json.get_number(d, "sismos.0.mag"), 2.9, 1e-12, "numero")
+    testing.check_eq_i64(t, json.get_int(d, "sismos.0.prof"), 110, "entero")
+    testing.check_eq_i64(t, json.get_int(d, "sismos.1.mag"), 4, "entero de un decimal se trunca")
+    testing.check(t, json.get_bool(d, "sismos.0.revisado"), "booleano true")
+    testing.check(t, json.get_bool(d, "sismos.1.revisado") == false, "booleano que falta es false")
+    testing.check_eq_str(t, json.kind(d, "sismos"), "arreglo", "tipo arreglo")
+    testing.check_eq_str(t, json.kind(d, ""), "objeto", "tipo de la raíz")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.nota"), "nulo", "tipo nulo")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.mag"), "numero", "tipo numero")
+    testing.check_eq_str(t, json.kind(d, "fuente"), "texto", "tipo texto")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.revisado"), "booleano", "tipo booleano")
+    testing.check_eq_str(t, json.kind(d, "no.esta"), "", "tipo de lo que no existe")
+    testing.check_eq_i32(t, json.length(d, "sismos"), 2, "largo de un arreglo")
+    testing.check_eq_i32(t, json.length(d, "sismos.0"), 5, "largo de un objeto")
+    testing.check_eq_i32(t, json.length(d, "vacio"), 0, "objeto vacío")
+    testing.check_eq_i32(t, json.length(d, "lista"), 0, "arreglo vacío")
+    testing.check_eq_i32(t, json.length(d, "fuente"), 0, "un texto no tiene largo")
+    testing.check_eq_str(t, json.key(d, "sismos.0", 1), "mag", "clave número 1")
+    testing.check_eq_str(t, json.key(d, "", 0), "sismos", "primera clave de la raíz")
+    testing.check(t, json.has(d, "sismos.1.mag"), "existe")
+    testing.check(t, json.has(d, "sismos.2") == false, "no existe más allá del arreglo")
+    testing.check(t, json.has(d, "sismos.01") == false, "'01' no es una posición")
+    testing.check(t, json.has(d, "sismos.-1") == false, "'-1' no es una posición")
+    testing.check(t, json.has(d, "fuente.x") == false, "no se entra a un texto")
+    testing.check_eq_str(t, json.get_str_or(d, "sismos.1.nota", "sin nota"), "sin nota", "texto_o con valor por defecto")
+    testing.check_near(t, json.get_number_or(d, "sismos.1.prof", 0.0 - 1.0), 0.0 - 1.0, 1e-12, "numero_o con valor por defecto")
+    testing.check_eq_str(t, json.write_node(d, "sismos.1"), "{\"lugar\":\"Ovalle\",\"mag\":4.1}", "escribir_nodo")
+
+    testing.section(t, "escribir lo leído")
+    testing.check_eq_str(t, json.write(d), "{\"sismos\":[{\"lugar\":\"Calama\",\"mag\":2.9,\"prof\":110,\"revisado\":true,\"nota\":null},{\"lugar\":\"Ovalle\",\"mag\":4.1}],\"fuente\":\"GEOFON\",\"vacio\":{},\"lista\":[]}", "en una línea")
+    let p = json.parse("{\"a\":[1,{\"b\":[]}],\"c\":{}}")?
+    testing.check_eq_str(t, json.write_pretty(p, 2), "{\n  \"a\": [\n    1,\n    {\n      \"b\": []\n    }\n  ],\n  \"c\": {}\n}", "con sangría de 2")
+    let u = json.parse("[\"año 😀 \\u00e9\\n\"]")?
+    testing.check_eq_str(t, json.write(u), "[\"año 😀 é\\n\"]", "UTF-8 y escapes")
+    testing.check_eq_str(t, json.write_ascii(u), "[\"a\\u00f1o \\ud83d\\ude00 \\u00e9\\n\"]", "ASCII con par sustituto")
+    let nums = json.parse("[1.50, 1E5, -0, 0.1e-2]")?
+    testing.check_eq_str(t, json.write(nums), "[1.50,1E5,-0,0.1e-2]", "los números salen como entraron")
+
+    testing.section(t, "armar un documento")
+    let n = json.new_object()
+    json.set_str(n, 0, "lugar", "Calama \"norte\"")
+    json.set_number(n, 0, "mag", 2.5)
+    json.set_int(n, 0, "prof", 110)
+    json.set_bool(n, 0, "revisado", true)
+    json.set_null(n, 0, "nota")
+    let arr = json.set_array(n, 0, "estaciones")
+    json.push_str(n, arr, "A")
+    json.push_int(n, arr, 7)
+    json.push_bool(n, arr, false)
+    json.push_null(n, arr)
+    let sub = json.push_object(n, arr)
+    json.set_number_str(n, sub, "x", "1.0")
+    json.set_number_str(n, sub, "y", "no es numero")
+    testing.check_eq_str(t, json.write(n), "{\"lugar\":\"Calama \\\"norte\\\"\",\"mag\":2.5,\"prof\":110,\"revisado\":true,\"nota\":null,\"estaciones\":[\"A\",7,false,null,{\"x\":1.0,\"y\":null}]}", "documento armado")
+    testing.check_eq_str(t, json.get_str(n, "estaciones.0"), "A", "se puede buscar lo armado")
+    json.set_str(n, 0, "lugar", "Ovalle")
+    testing.check_eq_str(t, json.get_str(n, "lugar"), "Ovalle", "poner una clave repetida la reemplaza")
+    testing.check_eq_str(t, json.key(n, "", 0), "lugar", "y la deja en su lugar")
+    testing.check_eq_i32(t, json.length(n, ""), 6, "sin claves de más")
+    let vuelta = json.parse(json.write(n))?
+    testing.check_eq_str(t, json.write(vuelta), json.write(n), "escribir y leer da lo mismo")
+    testing.check_eq_i32(t, json.set_str(n, json.node(n, "prof"), "x", "y"), 0 - 1, "no se pone dentro de un número o texto")
+
+    testing.section(t, "errores")
+    testing.check_eq_str(t, error_de("{\"a\": 1,}"), "JSON: se esperaba el nombre de un campo en el byte 8", "coma de más")
+    testing.check(t, error_de("[1, 2").len() > 0, "arreglo sin cerrar")
+    testing.check(t, error_de("{\"a\" 1}").len() > 0, "falta ':'")
+    testing.check(t, error_de("[01]").len() > 0, "cero a la izquierda")
+    testing.check(t, error_de("\"sin cerrar").len() > 0, "texto sin cerrar")
+    testing.check(t, error_de("\"a\nb\"").len() > 0, "salto de línea sin escapar")
+    testing.check(t, error_de("[NaN]").len() > 0, "NaN no es JSON")
+    testing.check(t, error_de("[1] 2").len() > 0, "sobra texto")
+    testing.check(t, error_de("").len() > 0, "vacío")
+    testing.check_eq_str(t, error_de("[1] x"), "JSON: sobra texto en el byte 4", "sobra texto: dónde")
+    testing.check_eq_str(t, error_de("  [ ]  "), "(sin error)", "espacios alrededor valen")
+    let hondo = json.parse("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
+    testing.check(t, hondo.is_err(), "más de 64 niveles de profundidad se rechaza")
+
+    return Ok(testing.finish(t))
+}
+
+fn main() -> i32 {
+    let t = testing.new("lib/json")
+    let r = correr(t)
+    if r.is_err() {
+        print("ERROR:", r.err())
+        return 1
+    }
+    return 0
+}

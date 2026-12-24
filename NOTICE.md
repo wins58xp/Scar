@@ -34,7 +34,7 @@ Sans y DejaVu Sans Mono, ya dibujados en píxeles, que usa la interfaz gráfica.
 
 ## Tablas de colores
 
-`lib/colores.scar` trae tablas de colores tomadas de Matplotlib, para dar los
+`lib/colors.scar` trae tablas de colores tomadas de Matplotlib, para dar los
 mismos colores que esa librería:
 
 - las paletas `set1`, `set2`, `set3`, `dark2`, `paired`, `accent`, `pastel1`,

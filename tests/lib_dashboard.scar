@@ -1,0 +1,60 @@
+# lib/dashboard (dashboard sobre lib/gui): tarjetas de indicador, medidores,
+# barras de nivel, semáforos, mini gráfico, botones grandes e interruptor. El guion
+# (gui/302_dashboard.guion) hace clic en un botón grande y en el interruptor; la salida dice
+# qué pasó. Con SCAR_SDL_CAPTURE=captura.bmp queda una foto de la ventana para mirarla.
+# ci-env: SCAR_SDL_GUION=./gui/302_dashboard.guion
+# ci-env: SCAR_SDL_MAX_FRAMES=8
+use "gui"
+use "dashboard"
+
+fn main() {
+    let ui = gui.window("Tablero", 900, 760)
+    gui.dark_theme(ui)
+    let hist = gui.series()
+    for i in 0..40 {
+        gui.series_add(hist, 20.0 + 8.0 * sin(to_f64(i) * 0.4) + to_f64(i % 5))
+    }
+    let mut alarma = false
+    let mut reinicios = 0
+    while gui.is_open(ui) {
+        dashboard.header(ui, "Red sísmica", "Estaciones CX · actualizado hace 3 s")
+        gui.row(ui)
+        let w = dashboard.cell_width(ui, 4)
+        dashboard.card(ui, w, "Sismos hoy", "128", "", "últimas 24 h", dashboard.blue())
+        dashboard.card_delta(ui, w, "Magnitud máxima", "5.8", "Mw", 0.4, 1, false, "vs ayer")
+        dashboard.card_delta(ui, w, "Estaciones activas", "21", "/ 22", -1.0, 0, true, "")
+        dashboard.card(ui, w, "Datos recibidos", dashboard.compact(3420000.0), "muestras", "desde las 00:00", dashboard.green())
+        gui.end_row(ui)
+        gui.row(ui)
+        let w3 = dashboard.cell_width(ui, 3)
+        dashboard.gauge(ui, w3, "CPU", 62.0, 0.0, 100.0, 70.0, 90.0, " %")
+        dashboard.gauge(ui, w3, "Temperatura", 83.0, 0.0, 100.0, 70.0, 90.0, " °C")
+        dashboard.gauge(ui, w3, "Batería", 18.0, 0.0, 100.0, 40.0, 20.0, " %")
+        gui.end_row(ui)
+        gui.row(ui)
+        let w2 = dashboard.cell_width(ui, 2)
+        dashboard.level(ui, w2, "Disco", 71.0, 0.0, 100.0, 80.0, 95.0, " %")
+        dashboard.level(ui, w2, "Red", 12.5, 0.0, 100.0, 0.0, 0.0, " MB/s")
+        gui.end_row(ui)
+        gui.row(ui)
+        dashboard.traffic_light(ui, "GEOFON", 0)
+        dashboard.traffic_light(ui, "USGS", 1)
+        dashboard.traffic_light(ui, "IOC", 2)
+        dashboard.traffic_light(ui, "EMSC", 3)
+        gui.end_row(ui)
+        dashboard.sparkline(ui, 0, 70, hist, dashboard.violet())
+        gui.row(ui)
+        if dashboard.big_button(ui, 220, 64, "Reiniciar", "las 22 estaciones", dashboard.red()) {
+            reinicios = reinicios + 1
+            print("reiniciar", reinicios)
+        }
+        dashboard.big_button(ui, 220, 64, "Exportar", "CSV de hoy", -1)
+        gui.end_row(ui)
+        let a = dashboard.toggle(ui, "Alarma sonora", alarma)
+        if a != alarma {
+            alarma = a
+            print("alarma", alarma)
+        }
+    }
+    print("fin", reinicios, alarma)
+}

@@ -2,15 +2,15 @@
 #
 #   use "audio"
 #
-#   let la = audio.seno(440.0, 0.5, 1.0, 44100)          # La 440 Hz, medio volumen, 1 s
+#   let la = audio.sine(440.0, 0.5, 1.0, 44100)          # La 440 Hz, medio volumen, 1 s
 #   audio.adsr(la, 0.01, 0.1, 0.7, 0.2)                    # que no empiece ni termine de golpe
-#   let acorde = audio.mezclar(la, audio.seno(554.37, 0.4, 1.0, 44100))
-#   audio.guardar_wav(acorde, "/tmp/acorde.wav")?
+#   let acorde = audio.mix(la, audio.sine(554.37, 0.4, 1.0, 44100))
+#   audio.save_wav(acorde, "/tmp/acorde.wav")?
 #
-# Un Sonido son muestras f64 entre -1 y 1, con sus canales intercalados (en
+# Un Sound son muestras f64 entre -1 y 1, con sus canales intercalados (en
 # estéreo: izquierda, derecha, izquierda, derecha...) y su tasa de muestreo.
 # Todo se calcula en SCAR. Se guarda como WAV, o suena en vivo con
-# parlante.sonar(s) (lib/parlante.scar).
+# speaker.play(s) (lib/speaker.scar).
 #
 # Las formas de onda, con t = i / tasa y fase = la parte fraccionaria de f·t:
 #   seno: a·sin(2π·f·t)   cuadrada: a si fase < 0,5, si no -a
@@ -19,40 +19,40 @@
 # WAV: PCM de 16 bits, mono o estéreo. Una muestra x se guarda como
 # round(x·32767), recortada a ±32767, y se lee como v / 32767.
 
-use "mate"
+use "math"
 
-struct Sonido {
-    canales: i32
-    tasa: i32
-    datos: Vec<f64>
+struct Sound {
+    channels: i32
+    rate: i32
+    data: Vec<f64>
 }
 
 # Silencio: `duracion` segundos con `canales` canales.
-fn silencio(canales: i32, tasa: i32, duracion: f64) -> Sonido {
+fn silence(canales: i32, tasa: i32, duracion: f64) -> Sound {
     let n = to_i32(floor(duracion * to_f64(tasa) + 0.5)) * canales
-    let s = Sonido { canales: canales, tasa: tasa, datos: vec_new(n) }
+    let s = Sound { channels: canales, rate: tasa, data: vec_new(n) }
     for i in 0..n {
-        s.datos.push(0.0)
+        s.data.push(0.0)
     }
     return s
 }
 
 # Cuántas muestras tiene cada canal.
-fn largo(s: Sonido) -> i32 {
-    return s.datos.len() / s.canales
+fn frames(s: Sound) -> i32 {
+    return s.data.len() / s.channels
 }
 
-fn duracion(s: Sonido) -> f64 {
-    return to_f64(largo(s)) / to_f64(s.tasa)
+fn duration(s: Sound) -> f64 {
+    return to_f64(frames(s)) / to_f64(s.rate)
 }
 
 # La muestra i del canal c.
-fn muestra(s: Sonido, i: i32, c: i32) -> f64 {
-    return s.datos.get(i * s.canales + c).unwrap_or(0.0)
+fn sample(s: Sound, i: i32, c: i32) -> f64 {
+    return s.data.get(i * s.channels + c).unwrap_or(0.0)
 }
 
-fn poner(s: Sonido, i: i32, c: i32, v: f64) {
-    s.datos.set(i * s.canales + c, v)
+fn set_sample(s: Sound, i: i32, c: i32, v: f64) {
+    s.data.set(i * s.channels + c, v)
 }
 
 # ---- ondas ---------------------------------------------------------------------------
@@ -63,11 +63,11 @@ fn _fase(f: f64, i: i32, tasa: i32) -> f64 {
 }
 
 # tipo: 0 seno, 1 cuadrada, 2 sierra, 3 triángulo.
-fn _onda(tipo: i32, f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
-    let s = silencio(1, tasa, dur)
-    for i in 0..largo(s) {
+fn _onda(tipo: i32, f: f64, a: f64, dur: f64, tasa: i32) -> Sound {
+    let s = silence(1, tasa, dur)
+    for i in 0..frames(s) {
         let v = if tipo == 0 {
-            a * sin(2.0 * mate.pi() * f * to_f64(i) / to_f64(tasa))
+            a * sin(2.0 * math.pi() * f * to_f64(i) / to_f64(tasa))
         } else if tipo == 1 {
             if _fase(f, i, tasa) < 0.5 { a } else { 0.0 - a }
         } else if tipo == 2 {
@@ -75,34 +75,34 @@ fn _onda(tipo: i32, f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
         } else {
             a * (1.0 - 4.0 * abs(_fase(f, i, tasa) - 0.5))
         }
-        s.datos.set(i, v)
+        s.data.set(i, v)
     }
     return s
 }
 
 # Una onda de frecuencia f (Hz), amplitud a (0 a 1) y `dur` segundos, mono.
-fn seno(f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
+fn sine(f: f64, a: f64, dur: f64, tasa: i32) -> Sound {
     return _onda(0, f, a, dur, tasa)
 }
 
-fn cuadrada(f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
+fn square(f: f64, a: f64, dur: f64, tasa: i32) -> Sound {
     return _onda(1, f, a, dur, tasa)
 }
 
-fn sierra(f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
+fn sawtooth(f: f64, a: f64, dur: f64, tasa: i32) -> Sound {
     return _onda(2, f, a, dur, tasa)
 }
 
-fn triangulo(f: f64, a: f64, dur: f64, tasa: i32) -> Sonido {
+fn triangle(f: f64, a: f64, dur: f64, tasa: i32) -> Sound {
     return _onda(3, f, a, dur, tasa)
 }
 
 # Ruido blanco de amplitud a; la misma semilla da el mismo ruido.
-fn ruido(a: f64, dur: f64, tasa: i32, semilla: i32) -> Sonido {
-    let s = silencio(1, tasa, dur)
-    let g = mate.azar(semilla)
-    for i in 0..largo(s) {
-        s.datos.set(i, mate.azar_entre(g, 0.0 - a, a))
+fn noise(a: f64, dur: f64, tasa: i32, semilla: i32) -> Sound {
+    let s = silence(1, tasa, dur)
+    let g = math.rng(semilla)
+    for i in 0..frames(s) {
+        s.data.set(i, math.rng_range(g, 0.0 - a, a))
     }
     return s
 }
@@ -113,7 +113,7 @@ fn ruido(a: f64, dur: f64, tasa: i32, semilla: i32) -> Sonido {
 # a 1 en `ataque`, baja a `sostenido` en `decaimiento`, se queda ahí y baja a 0
 # en los últimos `liberacion` segundos (si el sonido es más corto que todo eso,
 # la liberación arranca desde donde esté).
-fn envolvente(t: f64, dur: f64, ataque: f64, decaimiento: f64, sostenido: f64, liberacion: f64) -> f64 {
+fn envelope(t: f64, dur: f64, ataque: f64, decaimiento: f64, sostenido: f64, liberacion: f64) -> f64 {
     let suelta = dur - liberacion
     if liberacion > 0.0 and t >= suelta {
         return _ads(max(suelta, 0.0), ataque, decaimiento, sostenido) * max(0.0, (dur - t) / liberacion)
@@ -133,65 +133,65 @@ fn _ads(t: f64, ataque: f64, decaimiento: f64, sostenido: f64) -> f64 {
 }
 
 # Le aplica la envolvente ADSR a s (en el lugar, a todos los canales).
-fn adsr(s: Sonido, ataque: f64, decaimiento: f64, sostenido: f64, liberacion: f64) {
-    let n = largo(s)
-    let dur = duracion(s)
+fn adsr(s: Sound, ataque: f64, decaimiento: f64, sostenido: f64, liberacion: f64) {
+    let n = frames(s)
+    let dur = duration(s)
     for i in 0..n {
-        let e = envolvente(to_f64(i) / to_f64(s.tasa), dur, ataque, decaimiento, sostenido, liberacion)
-        for c in 0..s.canales {
-            poner(s, i, c, muestra(s, i, c) * e)
+        let e = envelope(to_f64(i) / to_f64(s.rate), dur, ataque, decaimiento, sostenido, liberacion)
+        for c in 0..s.channels {
+            set_sample(s, i, c, sample(s, i, c) * e)
         }
     }
 }
 
 # Multiplica todo por k (en el lugar).
-fn ganancia(s: Sonido, k: f64) {
-    for i in 0..s.datos.len() {
-        s.datos.set(i, s.datos.get(i).unwrap_or(0.0) * k)
+fn gain(s: Sound, k: f64) {
+    for i in 0..s.data.len() {
+        s.data.set(i, s.data.get(i).unwrap_or(0.0) * k)
     }
 }
 
 # La suma de a y b, recortada a [-1, 1]; dura lo que el más largo. Tienen que
 # tener los mismos canales y la misma tasa.
-fn mezclar(a: Sonido, b: Sonido) -> Sonido {
-    if a.canales != b.canales or a.tasa != b.tasa {
-        panic("audio.mezclar: los dos sonidos tienen que tener los mismos canales y la misma tasa")
+fn mix(a: Sound, b: Sound) -> Sound {
+    if a.channels != b.channels or a.rate != b.rate {
+        panic("audio.mix: los dos sonidos tienen que tener los mismos canales y la misma tasa")
     }
-    let n = max(a.datos.len(), b.datos.len())
-    let s = Sonido { canales: a.canales, tasa: a.tasa, datos: vec_new(n) }
+    let n = max(a.data.len(), b.data.len())
+    let s = Sound { channels: a.channels, rate: a.rate, data: vec_new(n) }
     for i in 0..n {
-        let v = a.datos.get(i).unwrap_or(0.0) + b.datos.get(i).unwrap_or(0.0)
-        s.datos.push(mate.recortar(v, 0.0 - 1.0, 1.0))
+        let v = a.data.get(i).unwrap_or(0.0) + b.data.get(i).unwrap_or(0.0)
+        s.data.push(math.clamp(v, 0.0 - 1.0, 1.0))
     }
     return s
 }
 
 # a y después b.
-fn concatenar(a: Sonido, b: Sonido) -> Sonido {
-    if a.canales != b.canales or a.tasa != b.tasa {
-        panic("audio.concatenar: los dos sonidos tienen que tener los mismos canales y la misma tasa")
+fn concat(a: Sound, b: Sound) -> Sound {
+    if a.channels != b.channels or a.rate != b.rate {
+        panic("audio.concat: los dos sonidos tienen que tener los mismos canales y la misma tasa")
     }
-    let s = Sonido { canales: a.canales, tasa: a.tasa, datos: vec_new(a.datos.len() + b.datos.len()) }
-    for i in 0..a.datos.len() {
-        s.datos.push(a.datos.get(i).unwrap_or(0.0))
+    let s = Sound { channels: a.channels, rate: a.rate, data: vec_new(a.data.len() + b.data.len()) }
+    for i in 0..a.data.len() {
+        s.data.push(a.data.get(i).unwrap_or(0.0))
     }
-    for i in 0..b.datos.len() {
-        s.datos.push(b.datos.get(i).unwrap_or(0.0))
+    for i in 0..b.data.len() {
+        s.data.push(b.data.get(i).unwrap_or(0.0))
     }
     return s
 }
 
 # Un sonido estéreo con izq en el canal izquierdo y der en el derecho (dos
 # sonidos mono de la misma tasa; dura lo que el más largo).
-fn estereo(izq: Sonido, der: Sonido) -> Sonido {
-    if izq.canales != 1 or der.canales != 1 or izq.tasa != der.tasa {
-        panic("audio.estereo: hacen falta dos sonidos mono de la misma tasa")
+fn stereo(izq: Sound, der: Sound) -> Sound {
+    if izq.channels != 1 or der.channels != 1 or izq.rate != der.rate {
+        panic("audio.stereo: hacen falta dos sonidos mono de la misma tasa")
     }
-    let n = max(izq.datos.len(), der.datos.len())
-    let s = Sonido { canales: 2, tasa: izq.tasa, datos: vec_new(2 * n) }
+    let n = max(izq.data.len(), der.data.len())
+    let s = Sound { channels: 2, rate: izq.rate, data: vec_new(2 * n) }
     for i in 0..n {
-        s.datos.push(izq.datos.get(i).unwrap_or(0.0))
-        s.datos.push(der.datos.get(i).unwrap_or(0.0))
+        s.data.push(izq.data.get(i).unwrap_or(0.0))
+        s.data.push(der.data.get(i).unwrap_or(0.0))
     }
     return s
 }
@@ -221,14 +221,14 @@ fn _texto4(b: Bytes, s: str) {
 }
 
 # Una muestra como entero de 16 bits.
-fn a_16(x: f64) -> i32 {
-    let v = to_i32(floor(mate.recortar(x, 0.0 - 1.0, 1.0) * 32767.0 + 0.5))
+fn to_pcm16(x: f64) -> i32 {
+    let v = to_i32(floor(math.clamp(x, 0.0 - 1.0, 1.0) * 32767.0 + 0.5))
     return max(0 - 32767, min(32767, v))
 }
 
 # Los bytes de un WAV PCM de 16 bits con el sonido s.
-fn a_wav(s: Sonido) -> Vec<i32> {
-    let n = s.datos.len()
+fn to_wav(s: Sound) -> Vec<i32> {
+    let n = s.data.len()
     let b = Bytes { v: vec_new(44 + 2 * n) }
     _texto4(b, "RIFF")
     _le32(b, 36 + 2 * n)
@@ -236,15 +236,15 @@ fn a_wav(s: Sonido) -> Vec<i32> {
     _texto4(b, "fmt ")
     _le32(b, 16)
     _le16(b, 1)                             # PCM
-    _le16(b, s.canales)
-    _le32(b, s.tasa)
-    _le32(b, s.tasa * s.canales * 2)        # bytes por segundo
-    _le16(b, s.canales * 2)                 # bytes por cuadro
+    _le16(b, s.channels)
+    _le32(b, s.rate)
+    _le32(b, s.rate * s.channels * 2)        # bytes por segundo
+    _le16(b, s.channels * 2)                 # bytes por cuadro
     _le16(b, 16)
     _texto4(b, "data")
     _le32(b, 2 * n)
     for i in 0..n {
-        _le16(b, a_16(s.datos.get(i).unwrap_or(0.0)))
+        _le16(b, to_pcm16(s.data.get(i).unwrap_or(0.0)))
     }
     let mut out: Vec<i32> = vec_new(b.v.len())
     for i in 0..b.v.len() {
@@ -254,8 +254,8 @@ fn a_wav(s: Sonido) -> Vec<i32> {
 }
 
 # Guarda s como WAV; devuelve cuántos bytes escribió.
-fn guardar_wav(s: Sonido, ruta: str) -> Result<i32> {
-    let bytes = a_wav(s)
+fn save_wav(s: Sound, ruta: str) -> Result<i32> {
+    let bytes = to_wav(s)
     let n = bytes.len()
     let f = file_open(ruta, "w")?
     f.write_bytes(bytes)?
@@ -292,7 +292,7 @@ fn _nombre(b: Bytes, i: i32) -> str {
 # El sonido de los bytes de un WAV PCM de 16 bits (mono o estéreo; los chunks
 # que no son fmt ni data se saltan). Como toda fn que recibe un Vec, se queda
 # con él.
-fn de_wav(bytes: Vec<i32>) -> Result<Sonido> {
+fn from_wav(bytes: Vec<i32>) -> Result<Sound> {
     let b = Bytes { v: bytes }
     let n = b.v.len()
     if n < 12 or not _es(b, 0, "RIFF") or not _es(b, 8, "WAVE") {
@@ -315,7 +315,7 @@ fn de_wav(bytes: Vec<i32>) -> Result<Sonido> {
             tasa = _u32(b, pos + 12)
             bits = _u16(b, pos + 22)
             if formato != 1 {
-                return Err("audio: WAV con formato " + a_texto(formato) + " (solo PCM, 1)")
+                return Err("audio: WAV con formato " + to_str(formato) + " (solo PCM, 1)")
             }
         } else if _es(b, pos, "data") {
             desde = pos + 8
@@ -327,28 +327,28 @@ fn de_wav(bytes: Vec<i32>) -> Result<Sonido> {
         return Err("audio: WAV sin chunk fmt")
     }
     if bits != 16 {
-        return Err("audio: WAV de " + a_texto(bits) + " bits por muestra todavía no (solo 16)")
+        return Err("audio: WAV de " + to_str(bits) + " bits por muestra todavía no (solo 16)")
     }
     if canales != 1 and canales != 2 {
-        return Err("audio: WAV de " + a_texto(canales) + " canales todavía no (solo 1 o 2)")
+        return Err("audio: WAV de " + to_str(canales) + " canales todavía no (solo 1 o 2)")
     }
     if desde < 0 {
         return Err("audio: WAV sin chunk data")
     }
     let cuantas = (tam_datos / (2 * canales)) * canales
-    let s = Sonido { canales: canales, tasa: tasa, datos: vec_new(cuantas) }
+    let s = Sound { channels: canales, rate: tasa, data: vec_new(cuantas) }
     for i in 0..cuantas {
         let mut v = _u16(b, desde + 2 * i)
         if v >= 32768 {
             v = v - 65536
         }
-        s.datos.push(max(0.0 - 1.0, to_f64(v) / 32767.0))
+        s.data.push(max(0.0 - 1.0, to_f64(v) / 32767.0))
     }
     return Ok(s)
 }
 
 # Lee un WAV PCM de 16 bits.
-fn leer_wav(ruta: str) -> Result<Sonido> {
+fn load_wav(ruta: str) -> Result<Sound> {
     let f = file_open(ruta, "r")?
     let mut todo: Vec<i32> = vec_new()
     let mut sigue = true
@@ -362,5 +362,5 @@ fn leer_wav(ruta: str) -> Result<Sonido> {
         }
     }
     f.close()
-    return de_wav(todo)
+    return from_wav(todo)
 }

@@ -1,0 +1,130 @@
+# lib/testing.scar: un mini framework de pruebas (use "testing").
+#
+# Para que una librería se pruebe a sí misma desde SCAR:
+#
+#   use "testing"
+#
+#   fn main() -> i32 {
+#       let t = testing.new("mate")
+#       testing.section(t, "vectores")
+#       testing.check_eq_i32(t, 2 + 2, 4, "suma")
+#       testing.check_near(t, sqrt(2.0) * sqrt(2.0), 2.0, 1e-12, "raíz")
+#       return testing.finish(t)
+#   }
+#
+# Cada afirmación cuenta una prueba; si falla, imprime qué se esperaba y qué
+# salió, y sigue. `finish` imprime el resumen y devuelve el código de salida
+# (0 si todo pasó, 1 si algo falló) para que `main` lo devuelva: así la CI ve
+# la falla aunque el programa no se caiga.
+#
+# Límites del lenguaje: no hay igualdad genérica, así que hay una función por
+# tipo (check_eq_i32, _i64, _f64, _str, _bool), y un panic no se puede
+# atrapar: una prueba que panickea corta el programa entero (y la CI lo ve por
+# el código de salida). Para probar que algo panickea, va como programa
+# aparte.
+
+struct Test {
+    name: str
+    total: i32
+    failures: i32
+    section: str
+}
+
+# Un conjunto de pruebas nuevo, sin nada contado.
+fn new(nombre: str) -> Test {
+    return Test { name: nombre, total: 0, failures: 0, section: "" }
+}
+
+# Marca el comienzo de un grupo de pruebas: las fallas de acá en adelante
+# dicen a qué sección pertenecen.
+fn section(t: Test, nombre: str) {
+    t.section = nombre
+}
+
+fn _fallo(t: Test, que: str) {
+    t.failures = t.failures + 1
+    if len(t.section) > 0 {
+        print("FALLA [" + t.section + "]", que)
+    } else {
+        print("FALLA", que)
+    }
+}
+
+# La condición tiene que ser verdadera.
+fn check(t: Test, cond: bool, que: str) {
+    t.total = t.total + 1
+    if not cond {
+        _fallo(t, que)
+    }
+}
+
+fn check_eq_i32(t: Test, obtenido: i32, esperado: i32, que: str) {
+    t.total = t.total + 1
+    if obtenido != esperado {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido)
+    }
+}
+
+fn check_eq_i64(t: Test, obtenido: i64, esperado: i64, que: str) {
+    t.total = t.total + 1
+    if obtenido != esperado {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido)
+    }
+}
+
+# Igualdad exacta de dos f64 (para resultados que tienen que ser exactos; para
+# cuentas con redondeo, afirmar_cerca).
+fn check_eq_f64(t: Test, obtenido: f64, esperado: f64, que: str) {
+    t.total = t.total + 1
+    if obtenido != esperado {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido)
+    }
+}
+
+fn check_eq_str(t: Test, obtenido: str, esperado: str, que: str) {
+    t.total = t.total + 1
+    if obtenido != esperado {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido)
+    }
+}
+
+fn check_eq_bool(t: Test, obtenido: bool, esperado: bool, que: str) {
+    t.total = t.total + 1
+    if obtenido != esperado {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido)
+    }
+}
+
+# |obtenido - esperado| <= tolerancia. Un nan nunca está cerca de nada.
+fn check_near(t: Test, obtenido: f64, esperado: f64, tolerancia: f64, que: str) {
+    t.total = t.total + 1
+    let d = abs(obtenido - esperado)
+    if not (d <= tolerancia) {
+        _fallo(t, que)
+        print("    esperado:", esperado, "obtenido:", obtenido, "diferencia:", d, "tolerancia:", tolerancia)
+    }
+}
+
+# Cuántas pruebas se contaron y cuántas fallaron.
+fn total(t: Test) -> i32 {
+    return t.total
+}
+
+fn failures(t: Test) -> i32 {
+    return t.failures
+}
+
+# Imprime el resumen y devuelve el código de salida: 0 si todo pasó, 1 si no.
+fn finish(t: Test) -> i32 {
+    if t.failures == 0 {
+        print("prueba " + t.name + ":", t.total, "pruebas, todas pasaron")
+        return 0
+    }
+    print("prueba " + t.name + ":", t.total, "pruebas,", t.failures, "fallaron")
+    return 1
+}

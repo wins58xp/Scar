@@ -7,7 +7,7 @@ static uint64_t scar_hash_i32(int32_t k) {
 }
 
 static uint64_t scar_hash_i64(int64_t k) {
-    uint64_t x = (uint64_t)k;  // finalizador de splitmix64
+    uint64_t x = (uint64_t)k;  // splitmix64 finalizer
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
     return x ^ (x >> 31);

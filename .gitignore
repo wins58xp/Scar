@@ -4,16 +4,11 @@ __pycache__/
 native/lib/
 *.so
 *.c
-!native/runtime/*.c
-!native/scarsdl.c
-!native/scarhttp.c
-!native/scarproc.c
-!native/scarsyzygy.c
-!native/fathom/*.c
-# los binarios que deja `scar build` (archivos sin extensión en ejemplos/ y pruebas/)
-ejemplos/**/*
-!ejemplos/**/*.*
-!ejemplos/**/
-pruebas/**/*
-!pruebas/**/*.*
-!pruebas/**/
+!native/**/*.c
+# los binarios que deja `scar build` (archivos sin extensión en tutorial/ y tests/)
+tutorial/**/*
+!tutorial/**/*.*
+!tutorial/**/
+tests/**/*
+!tests/**/*.*
+!tests/**/

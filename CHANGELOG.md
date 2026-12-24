@@ -1,5 +1,89 @@
 # Cambios
 
+## 0.6.0
+
+Lo nuevo sobre la 0.5.2: SCAR en inglés, enums completos, métodos, valores por
+valor en el binario y el primer tramo de la tarjeta gráfica.
+
+### Cambios que piden tocar programas viejos
+
+- **Los nombres del lenguaje y de la librería, en inglés.** Lo que escribe quien
+  programa (funciones incorporadas, métodos, tipos, las librerías de `lib/` y sus
+  funciones) va en inglés, como en casi todos los lenguajes; los libros y la
+  documentación siguen en español. `a_texto` es `to_str`, `v.suma()` es `v.sum()`,
+  `lib/texto` es `lib/text`, `Compartida` es `Shared`, `--rapido` es `--fast`. Un
+  nombre anterior ya no compila, y el error dice el nuevo: "'a_texto' es el nombre
+  anterior, en español, que se quitó en SCAR 0.6.0: usa 'to_str'".
+- **Los mensajes salen en inglés**, y en español con `scar --lang es` o
+  `SCAR_LANG=es`. Vale para el compilador, el intérprete y los binarios (el binario
+  lee el idioma al correr, así que el intérprete y el nativo imprimen igual).
+
+### Nuevo
+
+- **Enums con cualquier dato.** Una variante puede llevar structs, `Vec`, `Map`,
+  `str` u otros enums; los enums pueden ser genéricos (`enum Arbol<T>`) y
+  recursivos (una lista o un árbol de sí mismos, sin techo de profundidad: se
+  sueltan sin recursión). `for x in v` y `match v[i]` sobre un `Vec` de enums.
+  `Option` y `Result` son enums como cualquier otro: `Some`, `None`, `Ok` y `Err`
+  dejan de ser palabras reservadas. Libro, capítulo 5 y §13.5.
+- **Structs recursivos** y structs declarados en cualquier orden.
+- **Métodos: `impl Tipo { fn m(self, ...) ... }`.** `x.m(a)` es la llamada
+  `Tipo.m(x, a)`, con las reglas de cualquier parámetro (prestado, y movido si el
+  método se lo queda). `Option` y `Result` traen `is_some`, `is_none`, `is_ok`,
+  `is_err`, `err` y `unwrap_or`, escritos en SCAR.
+- **`match` e `if` dan valor en cualquier lugar de una expresión**, también en la
+  condición de otro `if` o de un `while`.
+- **`eprint(...)`**: como `print`, a la salida de errores (para avisos que no
+  ensucian la salida cuando va a un archivo).
+- **`exp` y `ln` propios de SCAR, con redondeo correcto**: dan el `f64` más
+  cercano al valor exacto, y los mismos bits en el intérprete, el binario y la
+  tarjeta gráfica (antes venían de la libm, que no siempre da el más cercano).
+- **La tarjeta gráfica (primer tramo).** `gpu_open() -> Result<Gpu>` abre la
+  tarjeta (una por proceso). `GpuVec<f32>`, `GpuVec<u32>` y `GpuVec<i32>` son
+  números en su memoria: `g.upload(v)`, `g.zeros(n)`, `g.upload_into(x, v)`,
+  `g.download(x)` y `g.download_into(x, v)`. `g.accumulate_product(c, a, b, m, k, n)`
+  y `g.accumulate_product_strided(c, a, b, pasos)` hacen productos de matrices,
+  muchos en un solo envío y con matrices traspuestas o en pedazos, sin copiar. Las
+  cuentas se juntan y se mandan cuando hace falta un número en la CPU. El intérprete,
+  el binario sin tarjeta y el binario con tarjeta dan los mismos bits; el binario usa
+  la tarjeta solo si promete conservar los subnormales, el signo del cero y el
+  redondeo al más cercano (si no, calcula en la CPU; `SCAR_GPU=cpu` lo fuerza).
+  Usa Vulkan, que se carga al correr; para compilar con la tarjeta hacen falta las
+  cabeceras de Vulkan (sin ellas, el binario calcula en la CPU). Medido en una RX
+  5700 XT: los productos de un paso de entrenamiento de una red transformer, 99
+  envíos y 138 GFLOP en 135 ms (1 TFLOPS), iguales bit a bit a la CPU. Libro §17.6. Las
+  funciones propias que corren en la tarjeta vienen en la próxima versión.
+- **Copiar y pegar en los campos de texto de `gui`**: `Ctrl+C`, `Ctrl+X` y `Ctrl+V`.
+
+### Más rápido
+
+- **Structs y enums por valor en el binario.** Un struct o un enum que no es
+  recursivo va entero en su variable, sin un bloque aparte en el heap. Medido con un
+  struct de dos `f64` que se pasa y se devuelve 20 millones de veces: 6,8 veces más
+  rápido que antes, lo mismo que el C escrito a mano. Un enum cuesta lo mismo que un
+  `Option`.
+
+### Arreglos
+
+- Una función que devuelve el contenido de su parámetro `Option` o `Result` (como
+  `unwrap_or` de un `Result<Vec<T>>`) recibe el valor movido en el binario, como ya
+  decía el compilador: antes lo recibía prestado y quien llamaba soltaba la lista
+  que la función había devuelto (uso de memoria liberada).
+- Lo mismo vale para todo `Option` o `Result` que lleva algo que soltar (un texto, un
+  struct, el mensaje de un `Err`): si la función se lo queda, es suyo. Devolver tal
+  cual un `Result<str>` recibido podía usar memoria liberada.
+- `w = f(w)` con `w` un `Option` o un `Result`: lo que volvía de la función no se
+  soltaba (en un bucle, una pérdida por vuelta).
+- `let mut a = b` con `b` un struct, y después reasignar `a`: quien llamaba a la
+  función no soltaba lo que devolvía.
+- Al reasignar un campo (`v.q = otra(v)`), el valor viejo no se soltaba si la
+  expresión nombraba al dueño.
+- El `Result` de una `extern fn` devuelto por una función de SCAR, y un `Option`
+  nuevo de `pop`/`remove`/`recv` prestado a una función, no se soltaban.
+- `print` de una tarea dentro de un `Option` o un `Vec` salía con el nombre de otra.
+- Un canal vacío (de un struct que se movió) no se soltaba.
+- `unwrap_or` sobre un `Option` de un struct usaba memoria liberada.
+
 ## 0.5.2
 
 Lo nuevo sobre la 0.5.1: el producto de matrices, los decimales en binario y una

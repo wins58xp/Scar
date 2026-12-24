@@ -1,0 +1,9 @@
+# espera: '?' sobre un Option usado dentro de 'f', que no devuelve Option
+# `?` on an Option sends a None back: it goes in a fn that returns Option (Paso 6d.2).
+fn f(o: Option<i32>) -> Result<i32> {
+    let x = o?
+    return Ok(x)
+}
+fn main() {
+    print(f(Some(1)))
+}

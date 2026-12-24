@@ -32,14 +32,33 @@ escribe tus nombres tal cual en el C que genera, así que no chocan con nada de 
 `print(...)` no está en la lista porque no es una función: es una palabra del
 lenguaje, que acepta cualquier cantidad de valores de cualquier tipo.
 
+`eprint(...)` es lo mismo, con los mismos argumentos y el mismo formato, pero
+escribe en la salida de errores (stderr). Sirve para avisos, como el avance de una
+corrida larga, que no ensucian la salida normal cuando esta va a un archivo:
+con `scar run informe.scar > informe.txt`, lo de `print` queda en el archivo y lo
+de `eprint` se ve en la terminal. Antes de escribir vacía la salida normal, así que
+con `> todo.txt 2>&1` las líneas quedan en el orden en que se imprimieron; y cada
+llamada escribe su línea entera de una vez, así que dos tareas no mezclan sus
+líneas (lo mismo vale para `print`). Un ejemplo:
+
+```scar
+fn main() {
+    let total = 3
+    for i in 0..total {
+        eprint("aviso: vuelta", i + 1, "de", total)   # a la terminal
+        print("resultado", i * 10)                    # al archivo, con > informe.txt
+    }
+}
+```
+
 ## A.1 Números
 
 | Función | Qué hace |
 |---|---|
 | `sqrt(x: f64) -> f64` | raíz cuadrada; de un negativo da `nan` |
 | `sin`, `cos`, `tan`, `atan` `(x: f64) -> f64` | trigonometría, en radianes |
-| `exp(x: f64) -> f64` | e elevado a x; si no entra, `inf` |
-| `ln(x: f64) -> f64` | logaritmo natural; `ln(0.0)` es `-inf`, de un negativo `nan` |
+| `exp(x: f64) -> f64` | e elevado a x; si no entra, `inf`. Con redondeo correcto (el `f64` más cercano al valor exacto) y sin depender del sistema: da los mismos bits en `scar run`, en el binario y en la GPU, en Linux o en Windows |
+| `ln(x: f64) -> f64` | logaritmo natural; `ln(0.0)` es `-inf`, de un negativo `nan`. Con redondeo correcto, como `exp` |
 | `log10(x: f64) -> f64` | logaritmo en base 10 (mismas reglas que `ln`) |
 | `pow(x: f64, y: f64) -> f64` | x elevado a y |
 | `floor(x: f64) -> f64` | redondea hacia abajo: `floor(-2.5)` es `-3.0` |
@@ -54,9 +73,9 @@ lenguaje, que acepta cualquier cantidad de valores de cualquier tipo.
 | `to_u64(x) -> u64` | lo mismo que `to_u8`, de 0 a 18.446.744.073.709.551.615 |
 | `to_i16(x) -> i16` | lo mismo que `to_u8`, de -32.768 a 32.767 |
 | `to_i8(x) -> i8` | lo mismo que `to_u8`, de -128 a 127 |
-| `bits_f32(x: f32) -> u32`, `f32_de_bits(u: u32) -> f32` | los 32 bits de un `f32` tal cual (IEEE 754), como `u32`, y de vuelta: `bits_f32(1.0)` es `0x3F800000`. El viaje de ida y vuelta conserva los bits exactos, también con `-0.0`, `inf` y cada `nan` (§11.1) |
-| `bits_f64(x: f64) -> u64`, `f64_de_bits(u: u64) -> f64` | lo mismo con los 64 bits de un `f64` |
-| `suma_ciclica(a, b)`, `resta_ciclica(a, b)`, `mult_ciclica(a, b)` | la cuenta de dos enteros sin signo (`u8`, `u32` o `u64`; con dos de distinto tipo, el más ancho: un `u8` con un `u32` da `u32`) dando la vuelta en vez del panic de desborde: en `u8`, `suma_ciclica(200, 100)` es 44 y `resta_ciclica(3, 5)` es 254 |
+| `bits_f32(x: f32) -> u32`, `f32_from_bits(u: u32) -> f32` | los 32 bits de un `f32` tal cual (IEEE 754), como `u32`, y de vuelta: `bits_f32(1.0)` es `0x3F800000`. El viaje de ida y vuelta conserva los bits exactos, también con `-0.0`, `inf` y cada `nan` (§11.1) |
+| `bits_f64(x: f64) -> u64`, `f64_from_bits(u: u64) -> f64` | lo mismo con los 64 bits de un `f64` |
+| `wrapping_add(a, b)`, `wrapping_sub(a, b)`, `wrapping_mul(a, b)` | la cuenta de dos enteros sin signo (`u8`, `u32` o `u64`; con dos de distinto tipo, el más ancho: un `u8` con un `u32` da `u32`) dando la vuelta en vez del panic de desborde: en `u8`, `wrapping_add(200, 100)` es 44 y `wrapping_sub(3, 5)` es 254 |
 | `rand() -> f64` | número al azar en [0, 1), el mismo generador en los dos backends |
 | `seed(n: i32)` | fija la semilla de `rand()` de la tarea actual (las tareas que cree después derivan la suya de esta) |
 
@@ -69,7 +88,7 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | Función | Qué hace |
 |---|---|
 | `len(s: str) -> i32` | cantidad de caracteres (no de bytes): `len("ñandú")` es 5 |
-| `a_texto(x) -> str` | un `i32`, `i64`, `u8`, `u32`, `f64`, `f32`, `bool` o `str` como texto, igual que lo imprime `print`: `a_texto(2.5)` es `"2.5"` |
+| `to_str(x) -> str` | un `i32`, `i64`, `u8`, `u32`, `f64`, `f32`, `bool` o `str` como texto, igual que lo imprime `print`: `to_str(2.5)` es `"2.5"` |
 | `chr(n: i32) -> str` | el carácter de código Unicode `n`: `chr(8364)` es `"€"` (§7.3) |
 | `ord(s: str) -> i32` | el código del primer carácter: `ord("€")` es 8364 |
 | `int(s: str) -> Result<i32>` | texto a entero: `Ok(42)`, o `Err(...)` si no es un número; acepta espacios al principio y al final y un signo; fuera de `i32` es `Err` |
@@ -80,11 +99,11 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | Función | Qué hace |
 |---|---|
 | `arg(i: i32) -> Option<str>` | el argumento número `i` del programa, desde 0 (§1.6) |
-| `fijar_nucleo(k: i32)` | la tarea que la llama corre siempre en el núcleo `k` del procesador (capítulo 9); en `scar run` no hace nada |
-| `fijar_nucleo_libre() -> i32` | como `fijar_nucleo`, en un núcleo que ninguna otra tarea ni otro programa tenga; da cuál, o -1 si no queda ninguno (en `scar run`, -1) |
+| `pin_core(k: i32)` | la tarea que la llama corre siempre en el núcleo `k` del procesador (capítulo 9); en `scar run` no hace nada |
+| `pin_free_core() -> i32` | como `pin_core`, en un núcleo que ninguna otra tarea ni otro programa tenga; da cuál, o -1 si no queda ninguno (en `scar run`, -1) |
 | `now() -> f64` | segundos de un reloj monotónico: sirve para restar dos lecturas y medir una duración, no como fecha |
 | `sleep(s: f64)` | espera `s` segundos (admite fracciones); si la tarea se cancela, se despierta |
-| `panic(m: str)` | termina la tarea con el mensaje `m`, en cascada hasta `main` (código de salida 1); cuenta como salida para "todos los caminos terminan en `return`" (§5.6) |
+| `panic(m: str)` | termina la tarea con el mensaje `m`, en cascada hasta `main` (código de salida 1); cuenta como salida para "todos los caminos terminan en `return`" (§5.8) |
 
 ## A.4 Colecciones y canales
 
@@ -95,7 +114,8 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | `chan_new() -> Chan<T>`, `chan_new(cap)` | un canal; con `cap > 0`, `send()` espera si está lleno (§9.3) |
 | `inject_chan(t, c) -> Result<()>` | entrega un canal a una `task` que ya está corriendo (§17.4) |
 | `accept_chan() -> Option<Chan<T>>` | dentro de esa `task`, recoge el canal sin esperar (§17.4) |
-| `compartida_nueva(n) -> Compartida` | `n` números `u64` en cero que ven todas las tareas que la tienen: `t.leer(i)`, `t.poner(i, x)`, `t.largo()`, `t.clonar()` (§9.8) |
+| `shared_new(n) -> Shared` | `n` números `u64` en cero que ven todas las tareas que la tienen: `t.get(i)`, `t.set(i, x)`, `t.len()`, `t.clone()` (§9.8) |
+| `gpu_open() -> Result<Gpu>` | la tarjeta gráfica para calcular (una vez por proceso; sin tarjeta, la CPU con los mismos bits): `g.zeros(n)`, `g.upload(v)`, `g.download(x)`, `g.accumulate_product(...)` (§17.6) |
 
 Estas cinco no tienen argumentos de los que se pueda deducir `T`: el tipo sale
 de lo que espera el lugar donde se usan: la anotación del `let`
@@ -109,6 +129,6 @@ conocidos se arma más corto con un literal: `[1, 2, 3]` (§6.1).
 |---|---|
 | `file_open(ruta: str, modo: str) -> Result<File>` | abre un archivo (§11.1) |
 | `tcp_connect(host: str, puerto: i32) -> Result<Socket>` | conexión TCP (§11.3) |
-| `tcp_listen(puerto: i32) -> Result<Listener>` | escucha en un puerto TCP; con 0, en uno libre que elige el sistema, y `listener.puerto()` dice cuál (§11.3) |
+| `tcp_listen(puerto: i32) -> Result<Listener>` | escucha en un puerto TCP; con 0, en uno libre que elige el sistema, y `listener.port()` dice cuál (§11.3) |
 | `pipe_new() -> Pipe` | un pipe del sistema operativo, con un extremo para escribir y otro para leer |
 | `read_pipe(fd: i32) -> Result<str>` | lee de un pipe, con su propio límite de tiempo (§11.4); un descriptor que el programa no tiene es un panic |

@@ -1,0 +1,183 @@
+# lib/signal contra numpy.fft y scipy.signal: lo corre tests/test_signal_python.py.
+# Lee "casos.json" (en la carpeta donde corre) con las listas "fft", "conv",
+# "ventanas", "fir", "butter", "espectro", "remuestreo" y "poly", y escribe cada
+# resultado en una línea "ETIQUETA k valores..." con los f64 en su forma más corta
+# que vuelve idéntica (como repr de Python).
+
+use "json"
+use "text"
+use "stats"
+use "signal"
+
+fn num(d: json.Doc, ruta: str) -> f64 {
+    match text.parse_f64(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            return 0.0 / 0.0
+        }
+    }
+    return 0.0
+}
+
+fn entero_en(d: json.Doc, ruta: str) -> i32 {
+    return to_i32(num(d, ruta))
+}
+
+fn vector(d: json.Doc, ruta: str) -> stats.Series {
+    let s = stats.new()
+    for i in 0..json.length(d, ruta) {
+        stats.push(s, num(d, ruta + "." + to_str(i)))
+    }
+    return s
+}
+
+fn linea(etiqueta: str, k: i32, s: stats.Series) {
+    let mut t = etiqueta + " " + to_str(k)
+    for i in 0..stats.count(s) {
+        t = t + " " + to_str(stats.get(s, i))
+    }
+    print(t)
+}
+
+fn lineaf(etiqueta: str, k: i32, x: f64) {
+    print(etiqueta + " " + to_str(k) + " " + to_str(x))
+}
+
+fn parte(c: signal.Complex, imag: bool) -> stats.Series {
+    let s = stats.new()
+    for i in 0..signal.complex_len(c) {
+        if imag {
+            stats.push(s, signal.imag(c, i))
+        } else {
+            stats.push(s, signal.real(c, i))
+        }
+    }
+    return s
+}
+
+fn caso_fft(d: json.Doc, k: i32) {
+    let x = vector(d, "fft." + to_str(k) + ".x")
+    let c = signal.fft(x)
+    linea("FFTRE", k, parte(c, false))
+    linea("FFTIM", k, parte(c, true))
+    let r = signal.rfft(x)
+    linea("RFFTRE", k, parte(r, false))
+    linea("RFFTIM", k, parte(r, true))
+    linea("IFFT", k, parte(signal.ifft(c), false))
+    linea("IRFFT", k, signal.irfft(r, stats.count(x)))
+    linea("MAG", k, signal.magnitude(c))
+    linea("FASE", k, signal.phase(c))
+    linea("FREQ", k, signal.fftfreq(stats.count(x), 0.25))
+    linea("FREQR", k, signal.rfftfreq(stats.count(x), 0.25))
+}
+
+fn caso_conv(d: json.Doc, k: i32) {
+    let a = vector(d, "conv." + to_str(k) + ".a")
+    let b = vector(d, "conv." + to_str(k) + ".b")
+    linea("CONV", k, signal.convolve(a, b))
+    linea("CONVFFT", k, signal.fftconvolve(a, b))
+    linea("CORR", k, signal.correlate(a, b))
+}
+
+fn caso_ventana(d: json.Doc, k: i32) {
+    let r = "ventanas." + to_str(k)
+    let nombre = json.get_str(d, r + ".nombre")
+    let n = entero_en(d, r + ".n")
+    let sim = json.get_str(d, r + ".sim") == "true"
+    linea("WIN", k, signal.window(nombre, n, sim))
+    linea("KAISER", k, signal.kaiser(n, num(d, r + ".beta"), sim))
+}
+
+fn caso_fir(d: json.Doc, k: i32) {
+    let r = "fir." + to_str(k)
+    let tipo = json.get_str(d, r + ".tipo")
+    let n = entero_en(d, r + ".numtaps")
+    let fs = num(d, r + ".fs")
+    let c = vector(d, r + ".cortes")
+    let mut h = stats.new()
+    if tipo == "pasabajo" {
+        h = signal.fir_lowpass(n, stats.get(c, 0), fs)
+    }
+    if tipo == "pasaalto" {
+        h = signal.fir_highpass(n, stats.get(c, 0), fs)
+    }
+    if tipo == "pasabanda" {
+        h = signal.fir_bandpass(n, stats.get(c, 0), stats.get(c, 1), fs)
+    }
+    if tipo == "rechazabanda" {
+        h = signal.fir_bandstop(n, stats.get(c, 0), stats.get(c, 1), fs)
+    }
+    linea("FIR", k, h)
+}
+
+fn caso_butter(d: json.Doc, k: i32) {
+    let r = "butter." + to_str(k)
+    let tipo = json.get_str(d, r + ".tipo")
+    let fs = num(d, r + ".fs")
+    let f = signal.butter(entero_en(d, r + ".orden"), vector(d, r + ".cortes"), tipo, fs)
+    linea("B", k, f.b)
+    linea("A", k, f.a)
+    let x = vector(d, r + ".x")
+    linea("LFILTER", k, signal.lfilter(f, x))
+    linea("ZI", k, signal.lfilter_zi(f))
+    linea("FILTFILT", k, signal.filtfilt(f, x))
+    let hz = vector(d, r + ".hz")
+    let g = stats.new()
+    for i in 0..stats.count(hz) {
+        stats.push(g, signal.gain(f, stats.get(hz, i), fs))
+    }
+    linea("GAIN", k, g)
+}
+
+fn caso_espectro(d: json.Doc, k: i32) {
+    let r = "espectro." + to_str(k)
+    let e = signal.periodogram(vector(d, r + ".x"), num(d, r + ".fs"), json.get_str(d, r + ".ventana"))
+    linea("PERF", k, e.f)
+    linea("PERP", k, e.p)
+}
+
+fn caso_remuestreo(d: json.Doc, k: i32) {
+    let r = "remuestreo." + to_str(k)
+    linea("RES", k, signal.resample(vector(d, r + ".x"), entero_en(d, r + ".num")))
+}
+
+fn caso_poly(d: json.Doc, k: i32) {
+    let r = "poly." + to_str(k)
+    linea("POLY", k, signal.resample_poly(vector(d, r + ".x"), entero_en(d, r + ".up"), entero_en(d, r + ".down")))
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "fft") {
+                caso_fft(d, k)
+            }
+            for k in 0..json.length(d, "conv") {
+                caso_conv(d, k)
+            }
+            for k in 0..json.length(d, "ventanas") {
+                caso_ventana(d, k)
+            }
+            for k in 0..json.length(d, "fir") {
+                caso_fir(d, k)
+            }
+            for k in 0..json.length(d, "butter") {
+                caso_butter(d, k)
+            }
+            for k in 0..json.length(d, "espectro") {
+                caso_espectro(d, k)
+            }
+            for k in 0..json.length(d, "remuestreo") {
+                caso_remuestreo(d, k)
+            }
+            for k in 0..json.length(d, "poly") {
+                caso_poly(d, k)
+            }
+        }
+    }
+}

@@ -1,0 +1,20 @@
+# espera: después de haber sido movida
+# Pieza 5, Paso 6c.2: the match of an Option or a Result follows the rule of any
+# enum. An arm that takes what it binds (here largo() keeps its parameter) takes
+# it out of the value, without a hidden copy: the value is moved, and using it
+# after the match is an error (before, a Vec bound by the `while let` of an
+# Option was copied in silence).
+fn largo(v: Vec<i32>) -> i32 {
+    let mut w = v
+    w.push(0)
+    return w.len()
+}
+
+fn main() {
+    let r: Result<Vec<i32>> = Ok([1, 2, 3])
+    match r {
+        Ok(b) => { print(largo(b)) }
+        Err(e) => {}
+    }
+    print(r)
+}

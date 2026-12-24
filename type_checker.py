@@ -18,37 +18,42 @@ Alcance de este primer verificador (deliberadamente honesto, no completo):
   - `return` debe coincidir con el tipo de retorno declarado de la función
   - variables no declaradas antes de usarse
 
-Inferencia de T para `None` fuera de un `let` con anotación (en `return
-None` y como argumento de función): `_infer` acepta un `expected_ty`
-opcional que el llamador pasa cuando el tipo esperado en ese sitio se conoce
-de antemano (`ret_ty` de la función en un `return`, o el tipo declarado del
-parámetro en una llamada); `NoneExpr` lo usa si es un `Option<T>` concreto.
-Sin `expected_ty`, o si no es un `Option<T>` con parámetro, queda
-`Option<i32>`, como en un `let` sin anotación.
+The T of a `None` or an `Err(...)` comes from where it goes: `_infer` gets an
+`expected_ty` when the place says it (the annotation of a `let`, the return type
+in a `return`, the parameter in a call, the field of a struct...). Without that
+it cannot be known and it is an error asking to write it, the same rule as for
+the data-less variant of any generic enum (`Nothing` in a `Box<T>`): they are
+variants of the prelude enums (prelude.py). Before, they silently became
+`Option<i32>`/`Result<i32>`; measured over the whole corpus (2026-12-19), no
+program relied on that.
 """
 
-from parser import (marca_new_generico, elemento_de_pop, Parser,
+from i18n import tr
+import prelude
+from parser import (mark_generic_new, Parser,
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, ExprStmt, IfStmt,
-    WhileStmt, WhileLetStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
-    BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit, IfExpr, es_panic,
-    TryExpr, OkExpr, ErrExpr, SomeExpr, NoneExpr, PrintExpr, block_always_returns,
-    BreakStmt, ContinueStmt, block_never_falls_through, Node, hijos, _ATRIBUTOS_NO_HIJOS,
+    WhileStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
+    BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit, IfExpr, is_panic_stmt,
+    TryExpr, PrintExpr, block_always_returns,
+    BreakStmt, ContinueStmt, block_never_falls_through, Node, child_nodes, _NON_CHILD_ATTRS,
+    EnumDecl, EnumNew, EnumTag, EnumPayload,
 )
-from types_ import ESCALARES, ESCALARES_STR, NUMERICOS  # familias de tipos (types_.py)
-from types_ import (T_U8, T_U32, T_U64, T_I16, T_I8, SIN_SIGNO, LITERAL_SE_ADAPTA, se_amplia, literal_entero_cabe, INT_RANGES)
-from types_ import ENTEROS, CRELU_RESULTADO as _CRELU_RESULTADO, arg_vec_leido
+from types_ import SCALAR_TYPES, SCALAR_TYPES_STR, NUMERIC_TYPES  # familias de tipos (types_.py)
+from types_ import (T_U8, T_U32, T_U64, T_I16, T_I8, UNSIGNED_TYPES, LITERAL_ADAPTS, widens_to, int_literal_fits, INT_RANGES)
+from types_ import INTEGER_TYPES, CRELU_RESULT as _CRELU_RESULTADO, vec_arg_is_read
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_BOOL, T_VOID,
-                    int_literal_type, numeric_result, numeric_mix_ok, literal_f32,
+                    int_literal_type, numeric_result, numeric_mix_ok, f32_literal,
                     RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
                     FILE_MARK, SOCKET_MARK, FN_MARK, LISTENER_MARK, FFI_SUPPORTED_TYPES,
-                    COMP_MARK)
-from fresh_owned import (es_compuesto_de_struct, resolve_consumed_option_params, resolve_consumed_params,
-                         resolve_contenedores_prestados, resolve_returned_params, resolve_vec_fijos)
-from enum_match import bajar_enums, bajar_main_result
-from if_expr import bajar as bajar_if_expr, hay_if_expr
-from continuar import bajar as bajar_continue
-import lugares
-import pedazos
+                    COMP_MARK, GPU_MARK, GPUVEC_MARK, GPUVEC_ELEMS)
+import old_names
+from fresh_owned import (is_struct_compound, resolve_consumed_option_params, resolve_consumed_params,
+                         resolve_borrowed_containers, resolve_returned_params, resolve_fixed_vecs)
+from enum_match import lower_enums, lower_main_result
+from if_expr import lower_continue as bajar_if_expr, any_if_expr
+from continue_stmt import lower_continue as bajar_continue
+import places
+import slices
 import re
 import types_
 
@@ -58,19 +63,19 @@ _I32_MAX = 2147483647
 # Los tipos a los que se adapta un número escrito al lado en una operación de
 # bits: solo los enteros (un 1 al lado de un f32 sigue siendo un entero, y el
 # error lo dice así).
-_LITERAL_ENTERO_SE_ADAPTA = tuple(t for t in LITERAL_SE_ADAPTA if t in ENTEROS)
+_INT_LITERAL_ADAPTS = tuple(t for t in LITERAL_ADAPTS if t in INTEGER_TYPES)
 
 
 # Lo que devuelven las lecturas de bytes de File y Socket: read_bytes, un
 # Vec<i32> (de antes de u8; sigue igual); read_u8, un Vec<u8>.
-_ELEM_LEIDO = {"read_bytes": T_I32, "read_u8": T_U8}
+_READ_ELEM = {"read_bytes": T_I32, "read_u8": T_U8}
 
 
 # to_i32, to_i64, to_u8, to_u32, to_f32, to_f64: una por cada tipo numérico.
-_CONVERSIONES = {f"to_{t}": TypeAnn(t) for t in NUMERICOS}
+_CONVERSIONS = {f"to_{t}": TypeAnn(t) for t in NUMERIC_TYPES}
 
 
-def _valor_literal_entero(expr):
+def _int_literal_value(expr):
     """El valor de un número entero escrito (`5`, `-5`, `0xFF`), o None."""
     if isinstance(expr, NumLit) and not isinstance(expr.value, float):
         return expr.value
@@ -80,34 +85,36 @@ def _valor_literal_entero(expr):
     return None
 
 
-def _escrito(expr):
+def _written(expr):
     """Un número escrito como lo escribió el usuario: `0xFF` se cita así, no como
     255 (los decimales, con su valor)."""
     if isinstance(expr, UnaryOp) and expr.op == "-":
-        return "-" + _escrito(expr.expr)
-    if isinstance(expr, NumLit) and expr.escrito:
-        return expr.escrito
+        return "-" + _written(expr.expr)
+    if isinstance(expr, NumLit) and expr.written:
+        return expr.written
     return str(expr.value) if isinstance(expr, NumLit) else "?"
 
 
-def _lista_o(tipos):
-    """("i32", "i64", "u8") -> "i32, i64 o u8": los mensajes que nombran una
+def _or_list(kinds):
+    """("i32", "i64", "u8") -> "i32, i64 o u8" ("or" en inglés): los mensajes que nombran una
     familia de tipos salen de la familia (types_.py), no de una lista escrita."""
-    return ", ".join(tipos[:-1]) + " o " + tipos[-1]
+    return ", ".join(kinds[:-1]) + tr(" or ", " o ") + kinds[-1]
 
 
 class TypeError_(Exception):
     """Error de tipo detectado en tiempo de compilación."""
-    def __init__(self, msg, line=None, col=None, archivo=None):
+    def __init__(self, msg, line=None, col=None, file=None):
         self.msg = msg
         self.line = line
         self.col = col
         # módulos: el archivo, si el error está en un módulo
-        self.archivo = archivo
-        if archivo:
-            loc = f" ({archivo}, línea {line})" if line else f" ({archivo})"
+        self.source_file = file
+        if file:
+            loc = tr(f" ({file}, line {line})",
+                f" ({file}, línea {line})") if line else f" ({file})"
         else:
-            loc = f" (línea {line})" if line else ""
+            loc = tr(f" (line {line})",
+                f" (línea {line})") if line else ""
         super().__init__(f"{msg}{loc}")
 
 
@@ -180,20 +187,20 @@ BUILTIN_FN_TYPES = {
     "to_u32": ([T_F64], T_U32),
     # to_u64(x): lo mismo, de 0 a 18.446.744.073.709.551.615 (tarea 3.5)
     "to_u64": ([T_F64], T_U64),
-    # bits_unos(x): cuántos bits en 1 tiene un u64 (popcount); bit_bajo(x): la
+    # count_ones(x): cuántos bits en 1 tiene un u64 (popcount); trailing_zeros(x): la
     # posición del bit en 1 más bajo (0..63), 64 si x es 0. Para bitboards.
-    "bits_unos": ([T_U64], T_I32),
-    "bit_bajo": ([T_U64], T_I32),
-    # bit_alto(x): la posición del bit en 1 más alto (0..63), -1 si x es 0
-    "bit_alto": ([T_U64], T_I32),
+    "count_ones": ([T_U64], T_I32),
+    "trailing_zeros": ([T_U64], T_I32),
+    # highest_bit(x): la posición del bit en 1 más alto (0..63), -1 si x es 0
+    "highest_bit": ([T_U64], T_I32),
     # bits_f32(x): los 32 bits de un f32 tal cual, como u32 (IEEE 754), y
-    # f32_de_bits(u) el f32 de esos bits; lo mismo con f64 y u64. Para guardar
+    # f32_from_bits(u) el f32 de esos bits; lo mismo con f64 y u64. Para guardar
     # y leer decimales en un archivo binario (los pesos de una red) sin perder
-    # nada: f32_de_bits(bits_f32(x)) es x, bit a bit, también con -0.0, inf y nan.
+    # nada: f32_from_bits(bits_f32(x)) es x, bit a bit, también con -0.0, inf y nan.
     "bits_f32": ([T_F32], T_U32),
-    "f32_de_bits": ([T_U32], T_F32),
+    "f32_from_bits": ([T_U32], T_F32),
     "bits_f64": ([T_F64], T_U64),
-    "f64_de_bits": ([T_U64], T_F64),
+    "f64_from_bits": ([T_U64], T_F64),
     # to_i16(x): de -32.768 a 32.767 (tarea 3.6), con las mismas reglas
     "to_i16": ([T_F64], T_I16),
     # to_i8(x): de -128 a 127 (los pesos de 8 bits de una red NNUE), igual
@@ -201,17 +208,17 @@ BUILTIN_FN_TYPES = {
     # suma_ciclica / resta_ciclica / mult_ciclica: la cuenta de dos enteros sin
     # signo del mismo tipo, dando la vuelta en vez de un panic (hashes, CRC,
     # números al azar). Los revisa su propio bloque en _infer/Call.
-    "suma_ciclica": ([T_U8, T_U8], T_U8),
-    "resta_ciclica": ([T_U8, T_U8], T_U8),
-    "mult_ciclica": ([T_U8, T_U8], T_U8),
+    "wrapping_add": ([T_U8, T_U8], T_U8),
+    "wrapping_sub": ([T_U8, T_U8], T_U8),
+    "wrapping_mul": ([T_U8, T_U8], T_U8),
     # chr(n): el carácter de código Unicode n, como str (propio); ord(s): el
     # código del primer carácter de s. Código inválido (0, sustituto o mayor
     # que 0x10FFFF) o un str vacío son un panic.
     "chr": ([T_I32], T_STR),
-    # a_texto(x): un número, un bool o un str como texto, con el
-    # mismo formato que print (a_texto(2.5) es "2.5", a_texto(true) "true").
+    # to_str(x): un número, un bool o un str como texto, con el
+    # mismo formato que print (to_str(2.5) es "2.5", to_str(true) "true").
     # Su propio bloque en _infer/Call revisa el tipo. El str es propio.
-    "a_texto": ([T_STR], T_STR),
+    "to_str": ([T_STR], T_STR),
     "ord": ([T_STR], T_I32),
     # now(): sin argumentos, f64 -- segundos de un reloj MONOTÓNICO (no reloj
     # de pared), pensado para restar dos llamadas y medir una duración, no
@@ -220,12 +227,12 @@ BUILTIN_FN_TYPES = {
     # independiente de scar_monotonic_now()/tasks) y BUILTINS en
     # interpreter.py (time.monotonic()).
     "now": ([], T_F64),
-    # fijar_nucleo(k): la tarea que la llama queda en el núcleo k (nucleo.c);
+    # pin_core(k): la tarea que la llama queda en el núcleo k (core.c);
     # en el intérprete no hace nada
-    "fijar_nucleo": ([T_I32], T_VOID),
-    # fijar_nucleo_libre(): un núcleo que ninguna otra tarea ni otro proceso
+    "pin_core": ([T_I32], T_VOID),
+    # pin_free_core(): un núcleo que ninguna otra tarea ni otro proceso
     # tenga; da cuál (0 a n - 1) o -1 (en el intérprete, siempre -1)
-    "fijar_nucleo_libre": ([], T_I32),
+    "pin_free_core": ([], T_I32),
     # arg(i): el i-ésimo argumento del programa en la línea de
     # comandos, contando desde 0 (el nombre del programa no es un argumento:
     # `scar run f.scar -- 1000` y `./f 1000` dan arg(0) = Some("1000") en los
@@ -262,11 +269,14 @@ BUILTIN_FN_TYPES = {
     "panic": ([T_STR], T_VOID),
     "read_pipe": ([T_I32], TypeAnn(RESULT, [T_STR])),
     "pipe_new": ([], TypeAnn(PIPE_MARK)),
-    # compartida_nueva(n): una Compartida de n u64 en cero (ver COMP_MARK)
-    "compartida_nueva": ([T_I32], TypeAnn(COMP_MARK)),
+    # shared_new(n): un Shared de n u64 en cero (ver COMP_MARK)
+    "shared_new": ([T_I32], TypeAnn(COMP_MARK)),
     "file_open": ([T_STR, T_STR], TypeAnn(RESULT, [TypeAnn(FILE_MARK)])),
     "tcp_connect": ([T_STR, T_I32], TypeAnn(RESULT, [TypeAnn(SOCKET_MARK)])),
     "tcp_listen": ([T_I32], TypeAnn(RESULT, [TypeAnn(LISTENER_MARK)])),
+    # gpu_open(): la tarjeta (una sola por proceso; sin tarjeta, una que calcula en la CPU
+    # con los mismos bits). Ver GPU_MARK.
+    "gpu_open": ([], TypeAnn(RESULT, [TypeAnn(GPU_MARK)])),
 }
 
 
@@ -279,7 +289,7 @@ BUILTIN_FN_TYPES = {
 # (y no siempre en los dos: `fn abs<T>` corría la del usuario en el nativo y
 # el builtin en el intérprete). scripts/test_builtins_sync.py verifica que el
 # intérprete y codegen implementen exactamente estos nombres.
-NOMBRES_BUILTIN = frozenset(BUILTIN_FN_TYPES) | frozenset(
+BUILTIN_NAMES = frozenset(BUILTIN_FN_TYPES) | frozenset(
     {"chan_new", "vec_new", "inject_chan", "accept_chan"})
 
 
@@ -305,34 +315,33 @@ class TypeEnv:
         # valor recién nacido y se "moviera" (push/set/spawn/chan.send)
         # a un SEGUNDO dueño mientras el contenedor original seguía
         # siendo el primero -- exactamente el aliasing que reprodujo
-        # snake_completo.scar (`cuerpo.get(j)` -> `recortado.push(e)`)
+        # snake_complete.scar (`cuerpo.get(j)` -> `recortado.push(e)`)
         # bajo ASan como `Freed heap region`. `borrowed` es el tercer
         # estado que faltaba junto a `moved`/`owned_alloc`: ver
         # `_is_borrowing_get`/`_move_if_needed`.
         self.borrowed = set()
-        # En `while let Some(p) = o`, p es el CONTENIDO de o
-        # (p -> o): mover p mueve o (el nativo lo saca de o, como
-        # Option::take; sin esto el intérprete seguiría viendo a o lleno).
-        self.payload_of = {}
-        # Lo mismo cuando el Option es un campo (`while let Some(p) = c.quiza`, y
-        # el match sobre c.quiza): p -> "c.quiza". Solo lo usa el movimiento de un
-        # campo de p (_move_if_needed), que deja movido ese camino.
-        self.payload_of_camino = {}
-        # Nombres marcados movidos porque se movió el contenido de un
-        # `while let Some(x) = o` (o queda en None, no colgando): la regla de
-        # los loops (_check_loop_body) no los cuenta.
-        self.moved_por_payload = set()
+        # El dato compuesto que liga un brazo de match sobre un enum (paso 2b
+        # de la 2.7, enum_match._ligaduras) es una vista de adentro del valor:
+        # q -> ("var", "c") o ("camino", "x.forma"). Mover q (o una parte)
+        # mueve el valor entero, y el valor no queda en un estado que se pueda
+        # volver a leer (la casilla del dato vacía).
+        self.enum_payload_of = {}
+        # Nombres marcados movidos porque un brazo de match se llevó un dato
+        # suyo (dato_de_enum): en un loop siguen la regla simple, como un
+        # campo movido (la vuelta siguiente leería la casilla vacía; el nativo
+        # no lo sigue con un flag).
+        self.moved_by_payload = set()
         # Nombres que NO se pueden reasignar EN ESTE scope, con el
         # tipo de declaración para el mensaje ('let', 'param', 'for', 'while let').
-        self.inmutables = {}
+        self.immutables = {}
         self.parent = parent
 
     def define(self, name, ty, mut=True, kind="let"):
         self.vars[name] = ty
         if mut:
-            self.inmutables.pop(name, None)
+            self.immutables.pop(name, None)
         else:
-            self.inmutables[name] = kind
+            self.immutables[name] = kind
         self.moved.discard(name)  # una nueva declaración siempre empieza sin mover
         # también los campos movidos de una declaración anterior
         self.moved = {m for m in self.moved if not m.startswith(name + ".")}
@@ -346,18 +355,19 @@ class TypeEnv:
                 return env.vars[name]
             env = env.parent
         raise TypeError_(
-            f"variable no declarada: '{name}'",
+            tr(f"undeclared variable: '{name}'",
+                f"variable no declarada: '{name}'"),
             getattr(node, "line", None),
             getattr(node, "col", None),
-            getattr(node, "archivo", None),
+            getattr(node, "source_file", None),
         )
 
-    def inmutable_kind(self, name):
+    def immutable_kind(self, name):
         """None si 'name' se puede reasignar; si no, cómo se declaró."""
-        dueno = self._owner(name)
-        if dueno is None:
+        owner = self._owner(name)
+        if owner is None:
             return None
-        return dueno.inmutables.get(name)
+        return owner.immutables.get(name)
 
     def _owner(self, name):
         env = self
@@ -373,27 +383,38 @@ class TypeEnv:
             owner.moved.add(name)
         env = self
         while env is not None:
-            if name in env.payload_of:
-                src = env.payload_of[name]
-                self.mark_moved(src)  # ver payload_of
-                dueno = self._owner(src)
-                if dueno is not None:
-                    dueno.moved_por_payload.add(src)
+            if name in env.enum_payload_of:
+                type_src, src = env.enum_payload_of[name]   # ver dato_de_enum
+                if type_src == "var":
+                    self.mark_moved(src)
+                    owner_name = self._owner(src)
+                    if owner_name is not None:
+                        owner_name.moved_by_payload.add(src)
+                elif type_src == "camino":
+                    self.mark_moved_path(src)
                 break
             if name in env.vars:
                 break
             env = env.parent
 
-    def payload_source(self, name):
-        """Si `name` es el contenido de un `while let Some(name) = o` (ver
-        payload_of), ("var", "o"); si es el de `while let Some(name) = c.quiza`
-        (payload_of_camino), ("camino", "c.quiza"); si no, None."""
+    def is_enum_payload(self, name):
         env = self
         while env is not None:
-            if name in env.payload_of:
-                return ("var", env.payload_of[name])
-            if name in env.payload_of_camino:
-                return ("camino", env.payload_of_camino[name])
+            if name in env.enum_payload_of:
+                return True
+            if name in env.vars:
+                return False
+            env = env.parent
+        return False
+
+    def payload_source(self, name):
+        """Si `name` es el dato que ligó un brazo de match (también el de un
+        `while let`, que es un match desde el Paso 6d.1; ver enum_payload_of):
+        ("var", "o"), ("camino", "c.quiza") o ("elemento", ""); si no, None."""
+        env = self
+        while env is not None:
+            if name in env.enum_payload_of:
+                return env.enum_payload_of[name]
             if name in env.vars:
                 return None
             env = env.parent
@@ -421,12 +442,12 @@ class TypeEnv:
     def moved_conflict(self, path):
         """El camino movido que impide leer `path` ("r.a.b"): el propio,
         uno que lo contiene ("r.a"), o None."""
-        partes = path.split(".")
-        owner = self._owner(partes[0])
+        parts = path.split(".")
+        owner = self._owner(parts[0])
         if owner is None:
             return None
-        for i in range(2, len(partes) + 1):
-            pre = ".".join(partes[:i])
+        for i in range(2, len(parts) + 1):
+            pre = ".".join(parts[:i])
             if pre in owner.moved:
                 return pre
         return None
@@ -468,18 +489,24 @@ class TypeEnv:
         return TypeEnv(self)
 
 
-_NOMBRE_LIB_OK = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$')
+_LIB_NAME_OK = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$')
+
+
+def _enum_new(e) -> bool:
+    return type(e) is EnumNew
 
 
 class Checker:
-    _registrar_tipos = False
+    _register_types = False
     def __init__(self):
         self.structs = {}     # nombre -> {campo: TypeAnn}
-        # Los structs que son un enum bajado (enum_match.py), con
-        # sus variantes [(nombre, cantidad de datos)].
+        # Los enums (un tipo propio, 2.7): nombre -> [(variante, [tipos de sus
+        # datos])], de EnumDecl.enum_variantes (enum_match.py).
         self.enums = {}
-        self._match_reportados = set()
-        self._mut_reportados = set()   # (nombre, posición del match)
+        # Los parámetros de tipo de cada enum (pieza 3): {"Quizas": ["T"]}; [] si no es genérico
+        self.enum_type_params = {}
+        self._reported_matches = set()
+        self._reported_muts = set()   # (nombre, posición del match)
         self.struct_type_params = {}  # nombre -> [str, ...], ej. {"Caja": ["T"]}
         # Nombre -> [str, ...], ej. {"identidad_debil": ["T"]}.
         # El cuerpo de una fn/task
@@ -500,10 +527,10 @@ class Checker:
         # se resolvió como fresco -- ver _resolve_fresh_result_str_fns() y
         # su uso en _is_fresh_try_str().
         self.fresh_result_str_fns = set()
-        self._mov_condicional = set()  # (id(env), nombre) movidos en una sola rama de un if
+        self._conditional_move = set()  # (id(env), nombre) movidos en una sola rama de un if
         # La segunda pasada por el cuerpo de un loop (ver
         # _check_vuelta_siguiente): None fuera de ella.
-        self._vuelta = None
+        self._loop_pass = None
         # un frame por loop abierto: los envs de afuera del loop y el
         # estado de ellos en cada `break` (ver _check_loop_body)
         self._loops = []
@@ -511,34 +538,121 @@ class Checker:
         # _infer y su prendido/apagado en _check_stmt/LetStmt.
         self._accept_chan_ok = False
 
+    def _check_impls(self, program):
+        """The methods of an `impl` (Pieza 5, Paso 6c.3) are fns `Tipo.m` whose
+        first parameter is `self: Tipo<T>`. The type is a struct or an enum of
+        the program (or Option/Result, in the prelude), with as many type
+        parameters as the impl says, and it is not named like a module (its
+        methods would be named like the module's fns)."""
+        modules = {u.name for u in getattr(program, "uses", None) or []}
+        self._method_names = {item.method_name for item in program.items
+                              if isinstance(item, FnDecl) and getattr(item, "method_of", None)}
+        for item in program.items:
+            target = getattr(item, "method_of", None)
+            if not isinstance(item, FnDecl) or target is None:
+                continue
+            if target in self.structs:
+                want = len(self.struct_type_params.get(target, []))
+            elif target in self.enums:
+                want = len(self.enum_type_params.get(target, []))
+            elif getattr(item, "from_prelude", False) and target in prelude.PRELUDE_ENUMS:
+                want = len(prelude.PRELUDE_ENUMS[target].type_params)
+            else:
+                self._fail(tr(f"'impl {target}': '{target}' is not a struct or an enum of this "
+                           f"program (methods go on your own types)",
+                    f"'impl {target}': '{target}' no es un struct ni un enum de este "
+                           f"programa (los métodos van en tipos propios)"), item)
+                continue
+            got = len(item.params[0].type_ann.args)
+            if got != want:
+                self._fail(tr(f"'impl {target}' names {got} type parameter(s), and '{target}' has {want}",
+                    f"'impl {target}' nombra {got} parámetro(s) de tipo, y '{target}' tiene {want}"), item)
+            if target in modules:
+                self._fail(tr(f"'{target}' is also the name of a module: its methods would be named "
+                           f"like the fns of the module",
+                    f"'{target}' es también el nombre de un módulo: sus métodos se llamarían "
+                           f"como las fns del módulo"), item)
+
+    def _consumed_of_instance(self, fname, target, bindings):
+        """The parameters that an instance of a generic fn keeps (its T in
+        `bindings`), with the same analysis as the other fns
+        (resolve_consumed_params). Before, a generic fn kept nothing
+        for the checker, and the C, which analyzes each instance, did."""
+        params = list(target.type_params)
+        key = (fname, tuple(repr(bindings.get(t)) for t in params))
+        if key not in self._instance_consumed:
+            types = [self._substitute_type_params_list(p.type_ann or T_I32, params, bindings)
+                     for p in target.params]
+            fns = dict(getattr(self, "_consume_fns", {}))
+            fns[fname] = (target, types)
+            reasons = {}
+            table = resolve_consumed_params(fns, lambda t: self._is_compound(t.name)
+                                            or t.name in (OPTION_MARK, RESULT), self.structs,
+                                            reasons=reasons, borrowed=self.borrowed_containers)
+            self._instance_consumed[key] = table.get(fname, frozenset())
+            self.consumed_reasons.setdefault(fname, {}).update(reasons.get(fname, {}))
+        return self._instance_consumed[key]
+
+    def _method_call(self, expr, obj_ty):
+        """`x.m(a)` with x of a type that has the method m (an `impl`): the node
+        becomes, in place, the call `Tipo.m(x, a)`, and from here on it is an
+        ordinary call for the checker, the interpreter and the C. None if there
+        is no such method (then it is a builtin method, or an error)."""
+        name = f"{obj_ty.name}.{expr.method}"
+        decl = self.functions.get(name)
+        if decl is None or getattr(decl, "method_of", None) != obj_ty.name:
+            return None
+        obj, args = expr.obj, list(expr.args)
+        if not isinstance(obj, (Ident, FieldAccess, IndexExpr)):
+            # A receiver that is not a place (a call, a sum...) was already looked
+            # at to know its type: as the first argument it is not looked at
+            # again (`f(x).is_err()` would move x twice). A place is looked at
+            # again: that has no effects, and the rule of the argument marks it.
+            obj._receiver_type = obj_ty
+        position = {k: getattr(expr, k) for k in ("line", "col", "source_file") if hasattr(expr, k)}
+        expr.__dict__.clear()
+        expr.__class__ = Call
+        Call.__init__(expr, Ident(name), [obj] + args)
+        for k, v in position.items():
+            setattr(expr, k, v)
+            setattr(expr.callee, k, v)
+        expr.method_call = True
+        return expr
+
     def check_program(self, program: Program):
         # Dos declaraciones con el mismo nombre.
         # Antes se aceptaban: el intérprete corría la ÚLTIMA y el nativo no
         # compilaba (dos backends, dos significados).
-        vistos = {}
+        seen = {}
         for item in program.items:
             if isinstance(item, (FnDecl, ExternFnDecl, StructDecl)):
-                clase = "struct" if isinstance(item, StructDecl) else "función"
-                previo = vistos.get((clase, item.name))
-                if previo is not None:
-                    linea = getattr(previo, "line", None)
-                    donde = f" (la primera está en la línea {linea})" if linea else ""
-                    self._fail(f"'{item.name}' ya está declarada{donde}: dos {'structs' if clase == 'struct' else 'funciones'} "
-                               f"no pueden llamarse igual", item)
+                kind = "struct" if isinstance(item, StructDecl) else "función"
+                prev = seen.get((kind, item.name))
+                if prev is not None:
+                    line = getattr(prev, "line", None)
+                    where = tr(f" (the first one is on line {line})",
+                        f" (la primera está en la línea {line})") if line else ""
+                    self._fail(tr(f"'{item.name}' is already declared{where}: two {'structs' if kind == 'struct' else 'functions'} "
+                               f"cannot have the same name",
+                        f"'{item.name}' ya está declarada{where}: dos {'structs' if kind == 'struct' else 'funciones'} "
+                               f"no pueden llamarse igual"), item)
                 else:
-                    vistos[(clase, item.name)] = item
+                    seen[(kind, item.name)] = item
         for item in program.items:
             if isinstance(item, StructDecl):
                 self.structs[item.name] = dict(item.fields)
                 self.struct_type_params[item.name] = list(item.type_params)
-                if getattr(item, "enum_variantes", None):
-                    self.enums[item.name] = item.enum_variantes
+            elif isinstance(item, EnumDecl):
+                self.enums[item.name] = item.enum_variants
+                self.enum_type_params[item.name] = list(item.type_params)
             elif isinstance(item, FnDecl):
-                if item.name in NOMBRES_BUILTIN:
-                    tipo = "task" if item.is_task else "fn"
+                if item.name in BUILTIN_NAMES:
+                    ty_name = "task" if item.is_task else "fn"
                     self._fail(
-                        f"'{item.name}' es una función builtin: una {tipo} no puede "
-                        f"llamarse así (elige otro nombre)",
+                        tr(f"'{item.name}' is a builtin function: a {ty_name} cannot "
+                        f"have that name (choose another one)",
+                            f"'{item.name}' es una función builtin: una {ty_name} no puede "
+                        f"llamarse así (elige otro nombre)"),
                         item,
                     )
                 self.functions[item.name] = item
@@ -547,27 +661,29 @@ class Checker:
                 self.extern_functions[item.name] = item
             elif isinstance(item, ExternTypeDecl):
                 self._register_extern_type(item)
-        self._check_nombres_de_tipos(program)
+        self._check_impls(program)
+        self._check_type_names(program)
         self._check_extern_libs(program)
-        self._check_handles_no_escapan(program)
+        self._check_handles_dont_escape(program)
+        self._check_structs_buildable(program)
 
         # Lo que devuelve una fn de pedazos, usado directo (`print(mitad(w))`,
-        # `mitad(w).suma()`), se baja a un `let` escondido justo antes de la
-        # sentencia (pedazos.subir_llamadas): así valen las reglas del pedazo
+        # `mitad(w).sum()`), se baja a un `let` escondido justo antes de la
+        # sentencia (slices.subir_llamadas): así valen las reglas del pedazo
         # guardado. Va antes de todas las tablas, que miran el programa ya bajado.
-        nombres_struct = {it.name for it in program.items if isinstance(it, StructDecl)}
+        struct_names = {it.name for it in program.items if isinstance(it, StructDecl)}
         for _ in range(8):
-            tabla = pedazos.resolve_devueltas(program.items)
-            tabla2 = pedazos.resolve_llevadas(program.items, tabla, nombres_struct)
+            table = slices.resolve_returned(program.items)
+            tabla2 = slices.resolve_carried(program.items, table, struct_names)
 
-            def nombre_de(call, tabla=tabla, tabla2=tabla2):
-                if isinstance(call.callee, Ident) and (tabla.get(call.callee.name) or tabla2.get(call.callee.name)):
+            def name_of(call, table=table, tabla2=tabla2):
+                if isinstance(call.callee, Ident) and (table.get(call.callee.name) or tabla2.get(call.callee.name)):
                     return call.callee.name
                 return None
 
-            if not hasattr(program, "_n_vista"):
-                program._n_vista = [0]
-            if not pedazos.subir_llamadas(program.items, nombre_de, program._n_vista):
+            if not hasattr(program, "_n_view"):
+                program._n_view = [0]
+            if not slices.lift_calls(program.items, name_of, program._n_view):
                 break
 
         # Antes de chequear ningún cuerpo (el orden de declaración en el
@@ -587,64 +703,75 @@ class Checker:
         }
         # Qué parámetros Vec/Map recibe prestados cada fn normal
         # (la MISMA tabla que usa codegen/). Los demás se mueven.
-        self.prestados_motivos = {}
-        self.contenedores_prestados = resolve_contenedores_prestados(program.items, NOMBRES_BUILTIN,
-                                                                     motivos=self.prestados_motivos)
+        self.borrowed_reasons = {}
+        self.borrowed_containers = resolve_borrowed_containers(program.items, BUILTIN_NAMES,
+                                                                     reasons=self.borrowed_reasons)
         # Qué parámetros Vec prestados nunca cambian de largo: a esos se les puede
         # pasar un pedazo v[a..b]
-        self.fijos_motivos = {}
-        self.vec_fijos = resolve_vec_fijos(program.items, self.contenedores_prestados,
-                                           motivos=self.fijos_motivos)
+        self.fixed_reasons = {}
+        self.vec_fijos = resolve_fixed_vecs(program.items, self.borrowed_containers,
+                                           reasons=self.fixed_reasons)
         # De qué parámetros toma un pedazo cada fn (o se los pasa a otra que lo
         # hace): en una llamada, ese Vec no puede llegar además por otro lado que
         # le cambie el largo
-        self.vistas_hondas = {}
-        self.vistas = pedazos.resolve_vistas(program.items, self.structs, self.struct_type_params,
-                                             hondas=self.vistas_hondas)
+        self.deep_views = {}
+        self.views = slices.resolve_views(program.items, self.structs, self.struct_type_params,
+                                             deep_views=self.deep_views)
         # Qué parámetros no cambian de largo ni sueltan nada de lo que tienen
         # adentro: mientras un pedazo mira un Vec de `c`, `c` solo va a esos
-        self.quietos_motivos = {}
-        self.quietos = pedazos.resolve_quietos(program.items, self.structs, self.struct_type_params,
-                                               motivos=self.quietos_motivos)
-        self.consumed_motivos = {}
-        self.consumed_params = resolve_consumed_params(fns, lambda t: t.name in self.structs, self.structs,
-                                                       motivos=self.consumed_motivos,
-                                                       prestados=self.contenedores_prestados)
+        self.still_reasons = {}
+        self.still = slices.resolve_still(program.items, self.structs, self.struct_type_params,
+                                               reasons=self.still_reasons)
+        self.consumed_reasons = {}
+        self._consume_fns = fns
+        self._instance_consumed = {}
+        # An Option or a Result is an enum (Pieza 5): a parameter of that type that
+        # the fn keeps (returns what it carries, stores it...) is consumed, as the
+        # C has it (before, the caller could still use it).
+        self.consumed_params = resolve_consumed_params(fns, lambda t: self._is_compound(t.name)
+                                                       or t.name in (OPTION_MARK, RESULT), self.structs,
+                                                       reasons=self.consumed_reasons,
+                                                       borrowed=self.borrowed_containers)
         # De qué parámetros devuelve un pedazo cada fn (2.5b): en quien llama,
         # `let p = mitad(w)` es un pedazo de `w`
-        problemas = []
-        self.devueltas = pedazos.resolve_devueltas(program.items, problemas)
-        self.llevadas = pedazos.resolve_llevadas(program.items, self.devueltas, nombres_struct, problemas)
-        for nodo, msg in problemas:
-            self._fail(msg, nodo)
-        juntas = {n: set(f) for n, f in self.devueltas.items()}
-        for n, entradas in self.llevadas.items():
-            juntas.setdefault(n, set()).update((k, suf) for _, k, suf in entradas)
-        for nombre, fuentes in juntas.items():
-            decl = self.functions[nombre]
-            if fuentes and getattr(decl, "exportada", False):
-                self._fail(f"'{nombre}' devuelve un pedazo de lo que recibe, y una 'export fn' entrega un Vec "
-                           f"propio a quien la llama desde afuera: arma un Vec nuevo y devuelve ese", decl)
-            for k in sorted({k for k, _ in fuentes if k is not None}):
-                par = decl.params[k]
-                es_cont = getattr(par.type_ann, "name", None) in (VEC_MARK, MAP_MARK)
-                if (es_cont and k not in self.contenedores_prestados.get(nombre, ())) or \
-                        (not es_cont and k in self.consumed_params.get(nombre, ())):
-                    self._fail(f"'{nombre}' devuelve un pedazo de '{par.name}' y además se queda con "
-                               f"'{par.name}' (lo guarda, lo manda o lo mueve): el pedazo quedaría mirando "
-                               f"algo que ya no es de quien llamó", decl)
+        problems = []
+        self.returned_fns = slices.resolve_returned(program.items, problems)
+        self.carried = slices.resolve_carried(program.items, self.returned_fns, struct_names, problems)
+        for node, msg in problems:
+            self._fail(msg, node)
+        together = {n: set(f) for n, f in self.returned_fns.items()}
+        for n, entries in self.carried.items():
+            together.setdefault(n, set()).update((k, suf) for _, k, suf in entries)
+        for name, sources in together.items():
+            decl = self.functions[name]
+            if sources and getattr(decl, "exported", False):
+                self._fail(tr(f"'{name}' returns a slice of what it receives, and an 'export fn' hands its own Vec "
+                           f"to whoever calls it from outside: build a new Vec and return that",
+                    f"'{name}' devuelve un pedazo de lo que recibe, y una 'export fn' entrega un Vec "
+                           f"propio a quien la llama desde afuera: arma un Vec nuevo y devuelve ese"), decl)
+            for k in sorted({k for k, _ in sources if k is not None}):
+                pair = decl.params[k]
+                is_cont = getattr(pair.type_ann, "name", None) in (VEC_MARK, MAP_MARK)
+                if (is_cont and k not in self.borrowed_containers.get(name, ())) or \
+                        (not is_cont and k in self.consumed_params.get(name, ())):
+                    self._fail(tr(f"'{name}' returns a slice of '{pair.name}' and also keeps "
+                               f"'{pair.name}' (stores it, sends it or moves it): the slice would be looking at "
+                               f"something that no longer belongs to the caller",
+                        f"'{name}' devuelve un pedazo de '{pair.name}' y además se queda con "
+                               f"'{pair.name}' (lo guarda, lo manda o lo mueve): el pedazo quedaría mirando "
+                               f"algo que ya no es de quien llamó"), decl)
         # Dónde y por qué se movió cada variable (la última vez), para
         # que el error de usarla después (o en la vuelta siguiente de un
         # loop) señale esa línea y diga el motivo.
-        self._donde_mov = {}
-        self._motivo_mov = None
+        self._moved_where = {}
+        self._move_reason = None
         # Lo mismo para un parámetro Option<Struct> cuyo CONTENIDO
         # la fn puede quedarse (la misma tabla que usa codegen/).
         self.consumed_option_params = resolve_consumed_option_params(
-            fns, lambda t: es_compuesto_de_struct(t, self.structs))
+            fns, lambda t: is_struct_compound(t, self._compound_names()))
         # qué parámetros struct puede devolver cada fn como el mismo
         # objeto (ver fresh_owned.resolve_returned_params y _move_if_needed).
-        self.returned_params = resolve_returned_params(fns, lambda t: t.name in self.structs)
+        self.returned_params = resolve_returned_params(fns, lambda t: self._is_compound(t.name))
 
         for item in program.items:
             if isinstance(item, FnDecl):
@@ -652,25 +779,43 @@ class Checker:
             elif isinstance(item, ExternFnDecl):
                 self._check_extern_fn(item)
         if not self.errors:
-            self._revisar_orden_de_lugares(program)
+            self._check_place_order(program)
 
         return self.errors
 
-    def _es_referencia(self, ty) -> bool:
+    def _is_compound(self, name) -> bool:
+        """Un struct o un enum del usuario: un valor con dueño que vive en el
+        heap, se mueve al guardarlo y se presta al pasarlo a una fn (salvo que
+        la fn se quede con él). Lo que depende de los campos sigue siendo solo
+        de los structs; un enum no tiene campos (2.7)."""
+        return name in self.structs or name in self.enums
+
+    def _compound_names(self):
+        return set(self.structs) | set(self.enums)
+
+    def _inner_types(self, name):
+        """Los tipos de lo que lleva adentro un struct (sus campos) o un enum
+        (los datos de todas sus variantes)."""
+        if name in self.enums:
+            return [t for _, kinds in self.enums[name] for t in kinds]
+        return list(self.structs[name].values())
+
+    def _is_reference(self, ty) -> bool:
         """Un valor que el intérprete comparte entre quien lo tiene
         y quien lo recibe (un struct, un Vec, un Map, un handle), al que una
         fn le puede cambiar lo de adentro sin reemplazarlo."""
         if ty is None:
             return False
-        if ty.name in ("Vec", "Map", "Chan", "Task", "File", "Pipe", "Socket", "Listener"):
+        if ty.name in ("Vec", "Map", "Chan", "Task", "File", "Pipe", "Socket", "Listener",
+                       GPU_MARK, GPUVEC_MARK):
             return True
-        if ty.name in self.structs and ty.name not in self.enums:
+        if ty.name in self.structs:
             return True
         if ty.name in ("Option", "Result"):
-            return any(self._es_referencia(a) for a in ty.args)
+            return any(self._is_reference(a) for a in ty.args)
         return False
 
-    def _revisar_orden_de_lugares(self, program):
+    def _check_place_order(self, program):
         """Un campo que es un struct, un Vec o un Map (`d.s`) y,
         más a la derecha en la misma expresión, una llamada que puede
         reasignar ese campo (`g(d.s, f(d))` con una f que hace `p.s = ...`).
@@ -683,7 +828,7 @@ class Checker:
         segundo caso, y no copiarlo lee memoria liberada en el primero. Es
         un error en los dos backends; con un número o un str no lo es (se lee
         antes, y vale lo mismo en los dos). Qué fn puede reasignar qué campo
-        lo dice lugares.py, el mismo análisis que usa el codegen.
+        lo dice places.py, el mismo análisis que usa el codegen.
 
         Lo mismo con la llamada que recibe el campo: `f(c, c.pesos)` con una f
         que hace `p.pesos = ...` por su primer parámetro reemplaza el objeto que
@@ -691,53 +836,61 @@ class Checker:
         libera). Solo importa reasignar el campo o algo que lo contiene:
         agrandarlo o cambiarle lo de adentro lo ven igual los dos. Con un elemento
         (`m[i]`) la regla es otra (Checker._revisar_alias_de_vistas)."""
-        conocidas = set(NOMBRES_BUILTIN) | set(self.extern_functions)
-        efecto = lugares.reasignaciones(program.items, conocidas)
+        known = set(BUILTIN_NAMES) | set(self.extern_functions)
+        effect = places.reassignments(program.items, known)
         for item in program.items:
             if not isinstance(item, FnDecl):
                 continue
-            for n in lugares._recorrer(item.body):
+            for n in places._walk(item.body):
                 if isinstance(n, Call) and isinstance(n.callee, Ident):
-                    self._revisar_llamada_que_reasigna(n, efecto, conocidas)
-                partes = lugares.en_orden(n)
-                for i, h in enumerate(partes):
-                    c = lugares.camino(h)
-                    if c is None or not c[1] or not self._es_referencia(getattr(h, "tipo_lugar", None)):
+                    self._check_reassigning_call(n, effect, known)
+                parts = places.in_order(n)
+                for i, h in enumerate(parts):
+                    c = places.path_of(h)
+                    if c is None or not c[1] or not self._is_reference(getattr(h, "place_type", None)):
                         continue
-                    for j in range(i + 1, len(partes)):
-                        quien = lugares.puede_reemplazar(efecto, conocidas, partes[j], h, lambda x: x == c[0])
-                        if quien is None:
+                    for j in range(i + 1, len(parts)):
+                        who = places.can_replace(effect, known, parts[j], h, lambda x: x == c[0])
+                        if who is None:
                             continue
-                        texto = ".".join((c[0],) + c[1])
+                        text = ".".join((c[0],) + c[1])
                         self._fail(
-                            f"'{texto}' se usa antes de una llamada a '{quien}' que puede reasignarlo, "
+                            tr(f"'{text}' is used before a call to '{who}' that may reassign it, "
+                            f"in the same expression: it is unclear whether the value before or after "
+                            f"is used. Make the call first, on its own line (let x = ...)",
+                                f"'{text}' se usa antes de una llamada a '{who}' que puede reasignarlo, "
                             f"en la misma expresión: no queda claro si se usa el valor de antes o el de "
-                            f"después. Haz la llamada antes, en su propia línea (let x = ...)",
+                            f"después. Haz la llamada antes, en su propia línea (let x = ...)"),
                             h,
                         )
                         break
 
-    def _revisar_llamada_que_reasigna(self, llamada, efecto, conocidas):
+    def _check_reassigning_call(self, call, effect, known):
         """Un campo struct, Vec o Map pasado a una llamada que, por otro de sus
         argumentos, puede reasignar ese campo (ver _revisar_orden_de_lugares)."""
-        fname = llamada.callee.name
-        for h in llamada.args:
-            c = lugares.camino(h)
-            if c is None or not c[1] or not self._es_referencia(getattr(h, "tipo_lugar", None)):
+        fname = call.callee.name
+        for h in call.args:
+            c = places.path_of(h)
+            if c is None or not c[1] or not self._is_reference(getattr(h, "place_type", None)):
                 continue
-            quien = lugares.llamada_puede_reemplazar(efecto, conocidas, fname, llamada.args, h,
+            who = places.call_can_replace(effect, known, fname, call.args, h,
                                                      lambda x, r=c[0]: x == r)
-            if quien is None:
+            if who is None:
                 continue
-            texto = ".".join((c[0],) + c[1])
-            if quien == fname:
-                porque = f"{fname}() puede reasignar '{texto}' por el otro argumento"
+            text = ".".join((c[0],) + c[1])
+            if who == fname:
+                because = tr(f"{fname}() may reassign '{text}' through the other argument",
+                    f"{fname}() puede reasignar '{text}' por el otro argumento")
             else:
-                porque = f"no se sabe qué hace {fname}() con lo que recibe ({quien})"
+                because = tr(f"it is not known what {fname}() does with what it receives ({who})",
+                    f"no se sabe qué hace {fname}() con lo que recibe ({who})")
             self._fail(
-                f"no se puede pasar '{texto}' y, en la misma llamada, lo que lo contiene a {fname}(): "
-                f"{porque}, y lo que recibió como '{texto}' quedaría mirando el objeto de antes. "
-                f"Hazlo en dos pasos",
+                tr(f"cannot pass '{text}' and, in the same call, what contains it to {fname}(): "
+                f"{because}, and what it received as '{text}' would be looking at the old object. "
+                f"Do it in two steps",
+                    f"no se puede pasar '{text}' y, en la misma llamada, lo que lo contiene a {fname}(): "
+                f"{because}, y lo que recibió como '{text}' quedaría mirando el objeto de antes. "
+                f"Hazlo en dos pasos"),
                 h,
             )
             return
@@ -763,91 +916,332 @@ class Checker:
             return False
         if isinstance(expr, Call) and isinstance(expr.callee, Ident):
             n = expr.callee.name
-            return n in self.functions or n in self.extern_functions or n in ("chr", "a_texto")
+            return n in self.functions or n in self.extern_functions or n in ("chr", "to_str")
         # el str que devuelve vec.replace() salió del Vec: es propio
         return isinstance(expr, MethodCall) and expr.method in ("join", "replace")
 
-    def _no_tapar_builtin(self, nombre, ty, node):
+    def _no_shadow_builtin(self, name, ty, node):
         """Una variable o parámetro de tipo fn no puede
         llamarse como un builtin. El checker resolvía `len(x)` a la variable
         y los dos backends al builtin: el programa compilaba y hacía otra
         cosa. Una variable común con ese nombre no se puede llamar, así que
         no es ambigua y sigue permitida."""
-        if ty is not None and ty.name == FN_MARK and nombre in NOMBRES_BUILTIN:
+        if ty is not None and ty.name == FN_MARK and name in BUILTIN_NAMES:
             self._fail(
-                f"'{nombre}' es una función builtin: una variable de tipo fn no "
-                f"puede llamarse así (elige otro nombre)",
+                tr(f"'{name}' is a builtin function: a variable of type fn cannot "
+                f"have that name (choose another one)",
+                    f"'{name}' es una función builtin: una variable de tipo fn no "
+                f"puede llamarse así (elige otro nombre)"),
                 node,
             )
 
     # Los nombres de tipo que existen sin declararlos.
-    TIPOS_DEL_LENGUAJE = types_.PRIMITIVE_NAMES | {
+    LANGUAGE_TYPES = types_.PRIMITIVE_NAMES | {
         RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
-        FILE_MARK, SOCKET_MARK, LISTENER_MARK, FN_MARK, COMP_MARK}
+        FILE_MARK, SOCKET_MARK, LISTENER_MARK, FN_MARK, COMP_MARK, GPU_MARK, GPUVEC_MARK}
 
-    def _check_nombres_de_tipos(self, program):
+    def _check_type_names(self, program):
         """Cada nombre usado como tipo tiene que existir: uno del lenguaje, un
         struct o enum, un `extern type`, o un parámetro de tipo de la fn o
         struct donde aparece. Antes un tipo mal escrito (`Vec<Pnto>`,
         `Option<Optoin<i32>>`) pasaba el check: el intérprete lo corría como
         un tipo opaco y el backend de C recién fallaba al generar el código.
         Lo encontró scripts/fuzz_robustez.py."""
-        conocidos = self.TIPOS_DEL_LENGUAJE | set(self.structs) | set(self.extern_types)
+        known = self.LANGUAGE_TYPES | set(self.structs) | set(self.enums) | set(self.extern_types)
         for item in program.items:
-            alcance = conocidos | set(getattr(item, "type_params", None) or ())
-            avisados = set()
-            self._buscar_tipos(item, alcance, item, avisados, set())
+            scope = known | set(getattr(item, "type_params", None) or ())
+            warned = set()
+            self._find_types(item, scope, item, warned, set())
 
-    def _buscar_tipos(self, obj, conocidos, nodo, avisados, vistos):
+    def _find_types(self, obj, known, node, warned, seen):
         if isinstance(obj, TypeAnn):
-            self._revisar_tipo(obj, conocidos, nodo, avisados)
+            self._check_type(obj, known, node, warned)
             return
-        if isinstance(obj, (str, int, float, bool)) or obj is None or id(obj) in vistos:
+        if isinstance(obj, (str, int, float, bool)) or obj is None or id(obj) in seen:
             return
-        vistos.add(id(obj))
+        seen.add(id(obj))
         if isinstance(obj, (list, tuple, set)):
             for x in obj:
-                self._buscar_tipos(x, conocidos, nodo, avisados, vistos)
+                self._find_types(x, known, node, warned, seen)
         elif isinstance(obj, dict):
             for x in obj.values():
-                self._buscar_tipos(x, conocidos, nodo, avisados, vistos)
+                self._find_types(x, known, node, warned, seen)
         elif isinstance(obj, Node):
             if getattr(obj, "line", None) is not None:
-                nodo = obj
+                node = obj
             # una fn genérica anidada (un valor función) suma sus parámetros
             extra = getattr(obj, "type_params", None)
-            if extra and obj is not nodo:
-                conocidos = conocidos | set(extra)
-            for x in vars(obj).values():
-                self._buscar_tipos(x, conocidos, nodo, avisados, vistos)
+            if extra and obj is not node:
+                known = known | set(extra)
+            for k, x in vars(obj).items():
+                if k == "payload_type":
+                    # el tipo declarado del dato de una variante (enum_match):
+                    # en un enum genérico menciona sus T, que no son de esta fn
+                    continue
+                self._find_types(x, known, node, warned, seen)
 
-    def _revisar_tipo(self, ty, conocidos, nodo, avisados):
+    def _check_type(self, ty, known, node, warned):
         args = list(ty.args)
         if ty.name == TASK_MARK and len(args) >= 2 and not args[1].args \
                 and args[1].name in self.functions:
             args = args[:1]          # Task<T, nombre_de_la_task>: el 2º es una task
-        if isinstance(ty.name, str) and ty.name not in conocidos and ty.name not in avisados:
-            avisados.add(ty.name)
+        if isinstance(ty.name, str) and ty.name not in known and ty.name not in warned:
+            warned.add(ty.name)
             import difflib
-            parecido = difflib.get_close_matches(
-                ty.name, sorted(n for n in conocidos if n != FN_MARK), n=1, cutoff=0.6)
-            pista = f": ¿quisiste decir '{parecido[0]}'?" if parecido else (
-                ": declara un struct o enum con ese nombre, o usa un tipo del lenguaje "
-                "(i32, i64, f64, bool, str, Vec, Map, Option, Result, Chan...)")
-            self._fail(f"tipo desconocido: '{ty.name}'{pista}", nodo)
+            similar = difflib.get_close_matches(
+                ty.name, sorted(n for n in known if n != FN_MARK), n=1, cutoff=0.6)
+            hint = tr(f": did you mean '{similar[0]}'?",
+                f": ¿quisiste decir '{similar[0]}'?") if similar else (
+                tr(": declare a struct or enum with that name, or use a language type "
+                "(i32, i64, f64, bool, str, Vec, Map, Option, Result, Chan...)",
+                    ": declara un struct o enum con ese nombre, o usa un tipo del lenguaje "
+                "(i32, i64, f64, bool, str, Vec, Map, Option, Result, Chan...)"))
+            self._fail(tr(f"unknown type: '{ty.name}'{hint}",
+                f"tipo desconocido: '{ty.name}'{hint}"), node)
+        params = self.enum_type_params.get(ty.name)
+        if params is not None and len(args) != len(params) and ty.name in known:
+            key = ("aridad", ty.name, len(args))
+            if key not in warned:
+                warned.add(key)
+                want = f"{ty.name}<{', '.join(params)}>" if params else ty.name
+                self._fail(tr(f"the enum '{ty.name}' takes {len(params)} type argument(s) "
+                              f"and here it has {len(args)}: it is written like `{want}`",
+                              f"el enum '{ty.name}' lleva {len(params)} tipo(s) entre < > "
+                              f"y acá tiene {len(args)}: se escribe como `{want}`"), node)
         for a in args:
-            self._revisar_tipo(a, conocidos, nodo, avisados)
-        if any(a.name == COMP_MARK for a in args) and COMP_MARK not in avisados:
-            avisados.add(COMP_MARK)
-            self._fail_comp_adentro(ty.name, nodo)
+            self._check_type(a, known, node, warned)
+        if any(a.name == COMP_MARK for a in args) and COMP_MARK not in warned:
+            warned.add(COMP_MARK)
+            self._fail_comp_inside(ty.name, node)
+        if ty.name == GPUVEC_MARK and (len(args) != 1 or args[0] not in GPUVEC_ELEMS):
+            key = ("gpuvec", id(ty))
+            if key not in warned:
+                warned.add(key)
+                self._fail(tr("a GpuVec says what it holds: GpuVec<f32>, GpuVec<u32> or GpuVec<i32>",
+                              "un GpuVec dice qué guarda: GpuVec<f32>, GpuVec<u32> o GpuVec<i32>"), node)
+        if any(a.name == GPUVEC_MARK for a in args) and GPUVEC_MARK not in warned:
+            warned.add(GPUVEC_MARK)
+            self._fail(tr(f"a GpuVec cannot go inside {ty.name}<...> (yet): keep it in a variable, "
+                          f"a parameter or a struct field",
+                          f"un GpuVec no puede ir adentro de {ty.name}<...> (todavía): guárdalo en una "
+                          f"variable, un parámetro o un campo de struct"), node)
 
-    def _fail_comp_adentro(self, donde, nodo):
-        """Una Compartida va sola (variable, parámetro, campo de struct, lo que
+    def _check_structs_buildable(self, program):
+        """Un struct o un enum que nunca se puede construir es un error (2.7):
+        `struct Nodo { sig: Nodo }` pide un Nodo para armar un Nodo, sin fin, y
+        lo mismo `A { b: B }` con `B { a: A }`, o `enum E { A(E) }`, sin
+        variante que termine. Option, Vec, Map y Result siempre se pueden armar
+        (None, vacío, Err), así que un campo así corta la cadena: `sig:
+        Option<Nodo>` sí se puede. Se calcula como un punto fijo: al principio
+        nada se puede construir; un struct pasa a poder cuando todo lo que pide
+        sin envoltorio ya puede, y un enum (paso 2c) cuando alguna de sus
+        variantes puede (`Num(i32)` termina un `Suma(Expr, Expr)`)."""
+        decls = {it.name: it for it in program.items
+                 if isinstance(it, StructDecl) and not it.type_params}
+        enum_decls = {it.name: it for it in program.items if isinstance(it, EnumDecl)}
+        known = set(decls) | set(enum_decls)
+
+        def bare(ty):
+            # `Arbol<T>` adentro de su propio enum pide otro Arbol igual (pieza 3):
+            # los argumentos de un enum genérico no lo envuelven
+            return ty.name in known and (not ty.args or ty.name in enum_decls)
+
+        asks = {}
+        for name, it in decls.items():
+            asks[name] = [(field_c, ty.name) for field_c, ty in it.fields if bare(ty)]
+        # un enum: por variante, lo que pide cada dato sin envoltorio
+        variant_asks = {}
+        for name, it in enum_decls.items():
+            variant_asks[name] = [(v, [ty.name for ty in kinds if bare(ty)])
+                                  for v, kinds in it.enum_variants]
+        can = set()
+        change = True
+        while change:
+            change = False
+            for name, items in asks.items():
+                if name not in can and all(t in can for _, t in items):
+                    can.add(name)
+                    change = True
+            for name, variants in variant_asks.items():
+                if name not in can and any(all(t in can for t in ts) for _, ts in variants):
+                    can.add(name)
+                    change = True
+
+        def reaches(start, target):
+            seen, stack = set(), [start]
+            while stack:
+                t = stack.pop()
+                if t in seen:
+                    continue
+                seen.add(t)
+                stack.extend(x for _, x in asks.get(t, []))
+                for _, ts in variant_asks.get(t, []):
+                    stack.extend(ts)
+            return target in seen
+
+        for name, it in enum_decls.items():
+            if name in can:
+                continue
+            if not it.enum_variants:
+                continue  # un enum sin variantes: otro error, en enum_match
+            in_cycle = any(reaches(t, name) for _, ts in variant_asks[name] for t in ts)
+            if in_cycle:
+                self._fail(
+                    tr(f"the enum '{name}' can never be built: every variant carries "
+                       f"data that ends up asking for another {name}, without end. Add a "
+                       f"variant that ends the chain (like `Leaf(i32)` or `Nothing`), or wrap "
+                       f"the data in Option<...> or Vec<...>",
+                       f"el enum '{name}' nunca se puede construir: cada variante lleva "
+                       f"un dato que termina pidiendo otro {name}, sin fin. Agrega una "
+                       f"variante que corte la cadena (como `Hoja(i32)` o `Nada`), o envuelve "
+                       f"el dato en Option<...> o Vec<...>"), it)
+            else:
+                other = next(t for _, ts in variant_asks[name] for t in ts if t not in can)
+                self._fail(
+                    tr(f"the enum '{name}' can never be built: each of its variants carries "
+                       f"something that can never be built (like '{other}'; fixing it "
+                       f"fixes this one)",
+                       f"el enum '{name}' nunca se puede construir: cada una de sus variantes "
+                       f"lleva algo que nunca se puede construir (como '{other}'; "
+                       f"arreglándolo se arregla este)"), it)
+
+        for name, it in decls.items():
+            if name in can:
+                continue
+            field_c, other = next((c, t) for c, t in asks[name] if t not in can)
+            # ¿armar `otro` vuelve a pedir `nombre`? (un ciclo, no solo depender de
+            # algo que no se puede construir)
+            if other == name:
+                reason = tr(f"its field '{field_c}' is another {name}, which in turn asks for another one, without end",
+                    f"su campo '{field_c}' es otro {name}, que a su vez pide otro, sin fin")
+            elif reaches(other, name) and other not in enum_decls:
+                reason = (tr(f"its field '{field_c}' is a {other}, and building a {other} ends up "
+                          f"asking for a {name} again",
+                    f"su campo '{field_c}' es un {other}, y armar un {other} termina "
+                          f"pidiendo un {name} de nuevo"))
+            else:
+                self._fail(
+                    tr(f"the struct '{name}' can never be built: its field '{field_c}' "
+                    f"is a {other}, which can never be built (fixing '{other}' "
+                    f"fixes this one)",
+                        f"el struct '{name}' nunca se puede construir: su campo '{field_c}' "
+                    f"es un {other}, que nunca se puede construir (arreglando '{other}' "
+                    f"se arregla este)"), it)
+                continue
+            self._fail(
+                tr(f"the struct '{name}' can never be built: {reason}. Wrap the "
+                f"field in Option<{other}> (there may be none) or in Vec<{other}> "
+                f"(there may be zero)",
+                    f"el struct '{name}' nunca se puede construir: {reason}. Envuelve el "
+                f"campo en Option<{other}> (puede no haber uno) o en Vec<{other}> "
+                f"(puede haber ninguno)"), it)
+
+    # Los métodos de la Gpu: (parámetros, lo que devuelve). Con
+    # el elemento f32; los que mueven datos (zeros, upload, upload_into, download,
+    # download_into) valen para cualquier GpuVec<T> (gpu_method_sig cambia el f32 por T).
+    _GPU_METHODS = {
+        "device_name": ([], T_STR),
+        "on_gpu": ([], T_BOOL),
+        "zeros": ([T_I32], TypeAnn(GPUVEC_MARK, [T_F32])),
+        "upload": ([TypeAnn(VEC_MARK, [T_F32])], TypeAnn(GPUVEC_MARK, [T_F32])),
+        "upload_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], T_VOID),
+        "download": ([TypeAnn(GPUVEC_MARK, [T_F32])], TypeAnn(VEC_MARK, [T_F32])),
+        "download_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], T_VOID),
+        "wait": ([], T_VOID),
+        "accumulate_product": ([TypeAnn(GPUVEC_MARK, [T_F32])] * 3 + [T_I32] * 3, T_VOID),
+        "accumulate_product_strided": ([TypeAnn(GPUVEC_MARK, [T_F32])] * 3 + [TypeAnn(VEC_MARK, [T_I32])], T_VOID),
+    }
+    _GPU_MOVE_METHODS = ("zeros", "upload", "upload_into", "download", "download_into")
+
+    @classmethod
+    def gpu_method_sig(cls, method, elem=None):
+        """(parámetros, retorno) de g.metodo con los GpuVec y los Vec de elemento `elem` (para
+        los que mueven datos; los demás son de f32)."""
+        params, ret = cls._GPU_METHODS[method]
+        if elem is None or method not in cls._GPU_MOVE_METHODS:
+            return params, ret
+        def put(t):
+            return TypeAnn(t.name, [elem]) if t.name in (GPUVEC_MARK, VEC_MARK) else t
+        return [put(t) for t in params], put(ret)
+
+    def _check_gpu_method(self, expr, arg_types, expected_ty=None):
+        """g.metodo(...) de una Gpu: la cantidad y el tipo de cada argumento. Marca la llamada
+        (gpu_call, y gpu_elem: el elemento de los GpuVec que mueve) para el intérprete y el
+        codegen."""
+        expr.gpu_call = True
+        if expr.method not in self._GPU_METHODS:
+            self._fail(tr(f"Gpu has no method '.{expr.method}()'",
+                          f"Gpu no tiene método '.{expr.method}()'"), expr)
+            return T_I32
+        elem = T_F32
+        if expr.method in self._GPU_MOVE_METHODS:
+            # el elemento sale del primer GpuVec o Vec de los argumentos; en zeros, de donde va
+            src = None
+            if expr.method == "zeros":
+                if expected_ty is not None and expected_ty.name == GPUVEC_MARK and expected_ty.args:
+                    src = expected_ty
+                else:
+                    self._fail(tr("gpu.zeros: write which GpuVec it makes, as in "
+                                  "`let x: GpuVec<f32> = g.zeros(n)`",
+                                  "gpu.zeros: escribe qué GpuVec arma, como en "
+                                  "`let x: GpuVec<f32> = g.zeros(n)`"), expr)
+                    return TypeAnn(GPUVEC_MARK, [T_F32])
+            elif arg_types and arg_types[0] is not None and arg_types[0].name in (GPUVEC_MARK, VEC_MARK) \
+                    and arg_types[0].args:
+                src = arg_types[0]
+            if src is not None:
+                elem = src.args[0]
+            if elem not in GPUVEC_ELEMS:
+                self._fail(tr(f"gpu.{expr.method}: a GpuVec holds f32, u32 or i32, not {elem!r}",
+                              f"gpu.{expr.method}: un GpuVec guarda f32, u32 o i32, no {elem!r}"), expr)
+                elem = T_F32
+        expr.gpu_elem = elem.name
+        params, ret = self.gpu_method_sig(expr.method, elem)
+        if len(arg_types) != len(params):
+            self._fail(tr(f"gpu.{expr.method} expects {len(params)} argument(s), got {len(arg_types)}",
+                          f"gpu.{expr.method} espera {len(params)} argumento(s), se dio {len(arg_types)}"), expr)
+            return ret
+        for k, (want, got) in enumerate(zip(params, arg_types)):
+            if not self._is_compatible(want, got):
+                self._fail(tr(f"gpu.{expr.method}: argument {k + 1} must be {want!r}, got {got!r}",
+                              f"gpu.{expr.method}: el argumento {k + 1} tiene que ser {want!r}, se dio {got!r}"),
+                           expr.args[k])
+        return ret
+
+    def _infer_gpu_move_args(self, expr, env, fn, ret_ty, expected_ty):
+        """Los argumentos de zeros/upload/upload_into/download/download_into, en orden. Un
+        literal toma el elemento de donde va: el GpuVec que se toca (upload_into(x, [...])) o el
+        que se arma (`let x: GpuVec<u32> = g.upload([...])`); sin eso, una lista de enteros es
+        de i32 (como siempre) y una de decimales, de f32 (el decimal que guarda un GpuVec)."""
+        elem = None
+        if expected_ty is not None and expected_ty.name == GPUVEC_MARK and expected_ty.args:
+            elem = expected_ty.args[0]
+        out = []
+        for a in expr.args:
+            want = None
+            if expr.method == "zeros":
+                want = T_I32
+            elif elem is not None:
+                want = TypeAnn(GPUVEC_MARK if not out and expr.method != "upload" else VEC_MARK, [elem])
+            elif isinstance(a, ArrayLit) and any(isinstance(e, NumLit) and isinstance(e.value, float)
+                                                 or isinstance(e, UnaryOp) and isinstance(e.expr, NumLit)
+                                                 and isinstance(e.expr.value, float) for e in a.elems):
+                want = TypeAnn(VEC_MARK, [T_F32])
+            t = self._infer(a, env, fn, ret_ty, expected_ty=want)
+            out.append(t)
+            if elem is None and t is not None and t.name in (GPUVEC_MARK, VEC_MARK) and t.args:
+                elem = t.args[0]
+        return out
+
+    def _fail_comp_inside(self, where, node):
+        """Un Shared va sola (variable, parámetro, campo de struct, lo que
         devuelve una fn): todavía no adentro de otro tipo (Vec, Map, Option,
         Result, Chan, Task)."""
         self._fail(
-            f"una Compartida no puede ir adentro de {donde}<...> (todavía): guárdala "
-            f"en una variable, un parámetro o un campo de struct", nodo)
+            tr(f"a Shared cannot go inside {where}<...> (yet): keep it "
+            f"in a variable, a parameter or a struct field",
+                f"un Shared no puede ir adentro de {where}<...> (todavía): guárdala "
+            f"en una variable, un parámetro o un campo de struct"), node)
 
     def _fail(self, msg, node=None):
         """Registra un error de tipo. `node` es el nodo AST más específico
@@ -856,9 +1250,11 @@ class Checker:
         es None o nunca pasó por `.at()` (line/col en None), el error queda
         sin ubicación, igual que antes -- `cli.py`/`_source_context` ya
         saben caer de vuelta al mensaje plano en ese caso."""
+        # un nombre anterior (en español, quitado en SCAR 0.6.0): el error dice el nuevo
+        msg += old_names.hint(msg)
         self.errors.append(
             TypeError_(msg, getattr(node, "line", None), getattr(node, "col", None),
-                       getattr(node, "archivo", None))
+                       getattr(node, "source_file", None))
         )
 
     def _register_extern_type(self, decl: ExternTypeDecl):
@@ -869,20 +1265,24 @@ class Checker:
         de ownership aplica (¿la de struct, con deepcopy/free recursivo, o
         la de FFI, sin ninguna de las dos?), así que no se permite."""
         if decl.name in self.extern_types:
-            self._fail(f"extern type '{decl.name}' ya fue declarado", decl)
+            self._fail(tr(f"extern type '{decl.name}' is already declared",
+                          f"extern type '{decl.name}' ya fue declarado"), decl)
             return
-        if decl.name in self.structs:
+        if self._is_compound(decl.name):
+            kind = "enum" if decl.name in self.enums else "struct"
             self._fail(
-                f"extern type '{decl.name}' choca con un 'struct' del mismo nombre",
+                tr(f"extern type '{decl.name}' clashes with a '{kind}' of the same name",
+                    f"extern type '{decl.name}' choca con un '{kind}' del mismo nombre"),
                 decl,
             )
             return
-        _RESERVED = (set(ESCALARES_STR) | {"void", "Option", "Result"}
+        _RESERVED = (set(SCALAR_TYPES_STR) | {"void", "Option", "Result"}
                      | {TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
-                        FILE_MARK, SOCKET_MARK, LISTENER_MARK, COMP_MARK})
+                        FILE_MARK, SOCKET_MARK, LISTENER_MARK, COMP_MARK, GPU_MARK, GPUVEC_MARK})
         if decl.name in _RESERVED:
             self._fail(
-                f"extern type '{decl.name}' choca con un tipo integrado de SCAR",
+                tr(f"extern type '{decl.name}' clashes with a SCAR built-in type",
+                    f"extern type '{decl.name}' choca con un tipo integrado de SCAR"),
                 decl,
             )
             return
@@ -893,22 +1293,22 @@ class Checker:
         Codegen._pipe_type_ok y ffi_worker.library_pipe_eligible)."""
         if ty is None:
             return False
-        if ty.name in ESCALARES_STR:
+        if ty.name in SCALAR_TYPES_STR:
             return True
-        if ty.name == VEC_MARK and ty.args and ty.args[0].name in ESCALARES:
+        if ty.name == VEC_MARK and ty.args and ty.args[0].name in SCALAR_TYPES:
             return True  # viaja por el pipe (y vuelve)
         return ty.name in self.extern_types and not ty.args
 
     def _check_extern_libs(self, program):
         """el modo de cada librería se declara, no se deduce. Por
         defecto las extern fn de una librería corren en un proceso worker
-        aislado; con `extern lib "x" en_proceso` corren dentro del proceso.
+        aislado; con `extern lib "x" in_process` corren dentro del proceso.
         Antes, una librería pasaba a correr en el proceso sin aviso apenas
         UNA de sus funciones recibía un callback o un struct por valor (el
         pipe no los lleva): agregar una función le cambiaba el aislamiento
         a todas las demás."""
-        self.en_proceso = {}
-        usadas = {}
+        self.in_process = {}
+        used = {}
         # El nombre va al comando del
         # compilador (-l<nombre>) y al código C del worker FFI. Solo se acepta
         # un nombre de librería simple (letras, dígitos, _ . + -, sin espacios,
@@ -916,70 +1316,84 @@ class Checker:
         # flags del compilador.
         for item in program.items:
             lib = getattr(item, "library", None) if isinstance(item, (ExternLibDecl, ExternFnDecl)) else None
-            if lib is not None and not _NOMBRE_LIB_OK.match(lib):
-                self._fail(f"nombre de librería inválido \"{lib}\": solo letras, dígitos y _ . + - "
-                           f"(sin espacios, comillas, barras ni un '-' al principio), por ejemplo from \"m\"", item)
+            if lib is not None and not _LIB_NAME_OK.match(lib):
+                self._fail(tr(f"invalid library name \"{lib}\": only letters, digits and _ . + - "
+                           f"(no spaces, quotes, slashes or a leading '-'), for example from \"m\"",
+                    f"nombre de librería inválido \"{lib}\": solo letras, dígitos y _ . + - "
+                           f"(sin espacios, comillas, barras ni un '-' al principio), por ejemplo from \"m\""), item)
                 item.library = "_invalida_"
         for item in program.items:
             if isinstance(item, ExternLibDecl):
-                if item.library in self.en_proceso:
-                    self._fail(f"la librería \"{item.library}\" ya está declarada con 'extern lib'", item)
-                self.en_proceso[item.library] = item
+                if item.library in self.in_process:
+                    self._fail(tr(f"the library \"{item.library}\" is already declared with 'extern lib'",
+                        f"la librería \"{item.library}\" ya está declarada con 'extern lib'"), item)
+                self.in_process[item.library] = item
             elif isinstance(item, ExternFnDecl) and item.library is not None:
-                usadas.setdefault(item.library, []).append(item)
-        for lib, decl in self.en_proceso.items():
-            if lib not in usadas:
+                used.setdefault(item.library, []).append(item)
+        for lib, decl in self.in_process.items():
+            if lib not in used:
                 self._fail(
-                    f"'extern lib \"{lib}\" en_proceso': ninguna extern fn usa "
-                    f"from \"{lib}\"", decl)
-        for lib, decls in usadas.items():
-            if lib in self.en_proceso:
+                    tr(f"'extern lib \"{lib}\" in_process': no extern fn uses "
+                       f"from \"{lib}\"",
+                       f"'extern lib \"{lib}\" in_process': ninguna extern fn usa "
+                       f"from \"{lib}\""), decl)
+        for lib, decls in used.items():
+            if lib in self.in_process:
                 continue
             for d in decls:
-                motivo = None
+                reason = None
                 for p in d.params:
                     if p.type_ann is not None and p.type_ann.name == VEC_MARK:
                         continue  # un Vec que no cruza lo dice _check_extern_fn
                     if p.type_ann is not None and not self._pipe_ok(p.type_ann):
                         if p.type_ann.name == FN_MARK:
-                            motivo = f"recibe un callback ('{p.name}')"
+                            reason = tr(f"it receives a callback ('{p.name}')",
+                                f"recibe un callback ('{p.name}')")
                         else:
-                            motivo = f"recibe {p.type_ann!r} por valor ('{p.name}')"
+                            reason = tr(f"it receives {p.type_ann!r} by value ('{p.name}')",
+                                f"recibe {p.type_ann!r} por valor ('{p.name}')")
                         break
                 ret = d.return_type
                 inner = ret.args[0] if ret is not None and ret.name == "Result" and ret.args else ret
-                if motivo is None and inner is not None and inner.name != "void" and not self._pipe_ok(inner):
-                    motivo = f"devuelve {ret!r}"
-                if motivo is not None:
+                if reason is None and inner is not None and inner.name != "void" and not self._pipe_ok(inner):
+                    reason = f"devuelve {ret!r}"
+                if reason is not None:
                     self._fail(
-                        f"extern '{d.name}' {motivo}, y eso no puede cruzar al proceso "
+                        tr(f"extern '{d.name}' {reason}, and that cannot cross into the isolated "
+                        f"process where libraries run by default -- declare it "
+                        f"so it runs inside the process: extern lib \"{lib}\" in_process",
+                            f"extern '{d.name}' {reason}, y eso no puede cruzar al proceso "
                         f"aislado donde corren por defecto las librerías -- declárala "
-                        f"para que corra dentro del proceso: extern lib \"{lib}\" en_proceso",
+                        f"para que corra dentro del proceso: extern lib \"{lib}\" in_process"),
                         d)
                     break
 
-    def _cruza_ffi(self, ty):
+    def _crosses_ffi(self, ty):
         """types_.ffi_tipo_ok con los structs del programa; un struct genérico o
         un enum no cruza."""
-        excluidos = {n for n in self.structs if self.struct_type_params.get(n)} | set(self.enums)
-        return types_.ffi_tipo_ok(ty, self.structs, self.extern_types, excluidos)
+        excluded = {n for n in self.structs if self.struct_type_params.get(n)}
+        return types_.ffi_type_ok(ty, self.structs, self.extern_types, excluded)
 
     def _check_extern_fn(self, decl: ExternFnDecl):
         # Sin cuerpo que recorrer -- solo se valida la firma en sí.
         if decl.abi != "C":
             self._fail(
-                f"extern '{decl.name}': ABI {decl.abi!r} no soportada, "
-                "solo \"C\" por ahora",
+                tr(f"extern '{decl.name}': ABI {decl.abi!r} not supported, "
+                "only \"C\" for now",
+                    f"extern '{decl.name}': ABI {decl.abi!r} no soportada, "
+                "solo \"C\" por ahora"),
                 decl,
             )
         if decl.name in self.functions:
             self._fail(
-                f"extern '{decl.name}' choca con una función 'fn' del mismo nombre",
+                tr(f"extern '{decl.name}' clashes with an 'fn' function of the same name",
+                    f"extern '{decl.name}' choca con una función 'fn' del mismo nombre"),
                 decl,
             )
-        if decl.name in NOMBRES_BUILTIN:
+        if decl.name in BUILTIN_NAMES:
             self._fail(
-                f"extern '{decl.name}' choca con una función builtin del mismo nombre",
+                tr(f"extern '{decl.name}' clashes with a builtin function of the same name",
+                    f"extern '{decl.name}' choca con una función builtin del mismo nombre"),
                 decl,
             )
         for p in decl.params:
@@ -990,10 +1404,14 @@ class Checker:
             if (p.type_ann is not None and p.type_ann.name == FN_MARK
                     and p.type_ann.args and p.type_ann.args[-1].name == "str"):
                 self._fail(
-                    f"extern '{decl.name}': el callback '{p.name}' devuelve str, "
+                    tr(f"extern '{decl.name}': the callback '{p.name}' returns str, "
+                    f"and C has no way to free a SCAR str (it would have no "
+                    f"owner) -- return a scalar value, or write into a "
+                    f"C buffer with another extern fn",
+                        f"extern '{decl.name}': el callback '{p.name}' devuelve str, "
                     f"y C no tiene cómo liberar un str de SCAR (quedaría sin "
                     f"dueño) -- devuelve un valor escalar, o escribe en un "
-                    f"buffer de C con otra extern fn",
+                    f"buffer de C con otra extern fn"),
                     p,
                 )
             if p.type_ann is not None and p.type_ann.name == VEC_MARK:
@@ -1001,25 +1419,33 @@ class Checker:
                 # C como puntero + largo (int64_t), prestado durante la
                 # llamada; lo que C cambie en los elementos vuelve al Vec.
                 elem = p.type_ann.args[0] if p.type_ann.args else T_I32
-                if elem.name not in ESCALARES or elem.args:
+                if elem.name not in SCALAR_TYPES or elem.args:
                     self._fail(
-                        f"extern '{decl.name}': el parámetro '{p.name}' es {p.type_ann!r}; "
-                        f"a C solo cruza un Vec de {_lista_o(ESCALARES)} (como puntero + largo)",
+                        tr(f"extern '{decl.name}': the parameter '{p.name}' is {p.type_ann!r}; "
+                        f"only a Vec of {_or_list(SCALAR_TYPES)} crosses to C (as pointer + length)",
+                            f"extern '{decl.name}': el parámetro '{p.name}' es {p.type_ann!r}; "
+                        f"a C solo cruza un Vec de {_or_list(SCALAR_TYPES)} (como puntero + largo)"),
                         p,
                     )
                 elif p.consumes:
                     self._fail(
-                        f"extern '{decl.name}': 'own' no va en un Vec: C lo recibe prestado "
-                        f"durante la llamada y no se lo queda",
+                        tr(f"extern '{decl.name}': 'own' does not go on a Vec: C borrows it "
+                        f"during the call and does not keep it",
+                            f"extern '{decl.name}': 'own' no va en un Vec: C lo recibe prestado "
+                        f"durante la llamada y no se lo queda"),
                         p,
                     )
                 continue
-            if p.type_ann is None or not self._cruza_ffi(p.type_ann):
+            if p.type_ann is None or not self._crosses_ffi(p.type_ann):
                 self._fail(
-                    f"extern '{decl.name}': el parámetro '{p.name}' tiene tipo "
+                    tr(f"extern '{decl.name}': the parameter '{p.name}' has type "
+                    f"{p.type_ann!r}, not supported at the FFI boundary "
+                    f"(supported: {sorted(FFI_SUPPORTED_TYPES)}, or a type "
+                    f"declared with 'extern type')",
+                        f"extern '{decl.name}': el parámetro '{p.name}' tiene tipo "
                     f"{p.type_ann!r}, no soportado en la frontera FFI "
                     f"(soportados: {sorted(FFI_SUPPORTED_TYPES)}, o un tipo "
-                    f"declarado con 'extern type')",
+                    f"declarado con 'extern type')"),
                     p,
                 )
             # 'own' solo tiene sentido sobre un handle opaco:
@@ -1028,9 +1454,12 @@ class Checker:
             # _move_if_needed nunca cumpliría para un tipo Copy.
             if p.consumes and p.type_ann is not None and p.type_ann.name not in self.extern_types:
                 self._fail(
-                    f"extern '{decl.name}': 'own' en el parámetro '{p.name}' "
+                    tr(f"extern '{decl.name}': 'own' on the parameter '{p.name}' "
+                    f"is not valid on {p.type_ann!r} -- 'own' only applies "
+                    f"to a type declared with 'extern type'",
+                        f"extern '{decl.name}': 'own' en el parámetro '{p.name}' "
                     f"no es válido sobre {p.type_ann!r} -- 'own' solo aplica "
-                    f"a un tipo declarado con 'extern type'",
+                    f"a un tipo declarado con 'extern type'"),
                     p,
                 )
         ret = decl.return_type
@@ -1044,91 +1473,110 @@ class Checker:
                 # más estricto que hace codegen/ con su propio criterio,
                 # igual que ya pasa con el resto de la validación FFI.
                 inner = ret.args[0] if ret.args else None
-                if inner is None or not self._cruza_ffi(inner):
+                if inner is None or not self._crosses_ffi(inner):
                     self._fail(
-                        f"extern '{decl.name}': el tipo de retorno "
+                        tr(f"extern '{decl.name}': the return type "
+                        f"Result<T> needs a T supported at the "
+                        f"FFI boundary (supported: "
+                        f"{sorted(FFI_SUPPORTED_TYPES)}, or a type "
+                        f"declared with 'extern type'), got {inner!r}",
+                            f"extern '{decl.name}': el tipo de retorno "
                         f"Result<T> necesita un T soportado en la "
                         f"frontera FFI (soportados: "
                         f"{sorted(FFI_SUPPORTED_TYPES)}, o un tipo "
-                        f"declarado con 'extern type'), se dio {inner!r}",
+                        f"declarado con 'extern type'), se dio {inner!r}"),
                         decl,
                     )
-            elif not self._cruza_ffi(ret):
+            elif not self._crosses_ffi(ret):
                 self._fail(
-                    f"extern '{decl.name}': el tipo de retorno {ret!r} "
+                    tr(f"extern '{decl.name}': the return type {ret!r} "
+                    f"is not supported at the FFI boundary (supported: "
+                    f"{sorted(FFI_SUPPORTED_TYPES)}, a type declared with "
+                    f"'extern type', Result<T> of one of those types, or "
+                    f"empty for 'void')",
+                        f"extern '{decl.name}': el tipo de retorno {ret!r} "
                     f"no soportado en la frontera FFI (soportados: "
                     f"{sorted(FFI_SUPPORTED_TYPES)}, un tipo declarado con "
                     f"'extern type', Result<T> de uno de esos tipos, o "
-                    f"vacío para 'void')",
+                    f"vacío para 'void')"),
                     decl,
                 )
 
-    def _contiene_task(self, ty, vistos=None):
+    def _contains_task(self, ty, seen=None):
         """si `ty` lleva adentro el handle de una tarea (Task<T, t>),
         a cualquier profundidad: Option/Result/Vec/Map/Chan y campos de struct."""
         if not isinstance(ty, TypeAnn):
             return False
         if ty.name == TASK_MARK:
             return True
-        vistos = set() if vistos is None else vistos
-        if ty.name in self.structs and ty.name not in vistos:
-            vistos.add(ty.name)
-            if any(self._contiene_task(f, vistos) for f in self.structs[ty.name].values()):
+        seen = set() if seen is None else seen
+        if self._is_compound(ty.name) and ty.name not in seen:
+            seen.add(ty.name)
+            if any(self._contains_task(f, seen) for f in self._inner_types(ty.name)):
                 return True
-        return any(self._contiene_task(a, vistos) for a in ty.args)
+        return any(self._contains_task(a, seen) for a in ty.args)
 
-    def _chan_con_task(self, ty, vistos=None):
+    def _chan_with_task(self, ty, seen=None):
         """Un Chan cuyo elemento lleva un handle de tarea, a cualquier profundidad."""
         if not isinstance(ty, TypeAnn) or ty.name == TASK_MARK:
             return False
-        vistos = set() if vistos is None else vistos
-        if ty.name == CHAN_MARK and ty.args and self._contiene_task(ty.args[0]):
+        seen = set() if seen is None else seen
+        if ty.name == CHAN_MARK and ty.args and self._contains_task(ty.args[0]):
             return True
-        if ty.name in self.structs and ty.name not in vistos:
-            vistos.add(ty.name)
-            if any(self._chan_con_task(f, vistos) for f in self.structs[ty.name].values()):
+        if self._is_compound(ty.name) and ty.name not in seen:
+            seen.add(ty.name)
+            if any(self._chan_with_task(f, seen) for f in self._inner_types(ty.name)):
                 return True
-        return any(self._chan_con_task(a, vistos) for a in ty.args)
+        return any(self._chan_with_task(a, seen) for a in ty.args)
 
-    def _check_handles_no_escapan(self, program: Program):
+    def _check_handles_dont_escape(self, program: Program):
         """una tarea lanzada es de la región de quien la lanzó, que la
         espera o la cancela al terminar (concurrencia estructurada). Su handle no
         puede salir de esa región: ni devuelto por una task (su región ya terminó
         cuando alguien lo recibe) ni por un canal (puede llegar a otra región).
         Sí puede ir en Option/Vec/Map/structs locales y pasarse a fns o a tareas
         hijas, que terminan antes que la región dueña."""
-        motivo = ("la tarea lanzada es de la región que la lanzó, que la espera o "
-                  "la cancela al terminar")
+        reason = (tr("the spawned task belongs to the region that spawned it, which waits for it or "
+                  "cancels it when it ends",
+            "la tarea lanzada es de la región que la lanzó, que la espera o "
+                  "la cancela al terminar"))
         for item in program.items:
             if isinstance(item, StructDecl):
-                for campo, fty in item.fields:
-                    if self._chan_con_task(fty):
-                        self._fail(f"campo '{item.name}.{campo}': un canal no puede llevar el "
-                                   f"handle de una tarea ({fty!r}): {motivo}", item)
+                for field_c, fty in item.fields:
+                    if self._chan_with_task(fty):
+                        self._fail(tr(f"field '{item.name}.{field_c}': a channel cannot carry the "
+                                   f"handle of a task ({fty!r}): {reason}",
+                            f"campo '{item.name}.{field_c}': un canal no puede llevar el "
+                                   f"handle de una tarea ({fty!r}): {reason}"), item)
             elif isinstance(item, FnDecl):
-                if item.is_task and self._contiene_task(item.return_type):
-                    self._fail(f"'task {item.name}' no puede devolver el handle de una tarea "
-                               f"({item.return_type!r}): {motivo}, así que cuando alguien "
-                               f"lo recibiera esa región ya habría terminado", item)
+                if item.is_task and self._contains_task(item.return_type):
+                    self._fail(tr(f"'task {item.name}' cannot return the handle of a task "
+                               f"({item.return_type!r}): {reason}, so by the time someone "
+                               f"received it that region would already have finished",
+                        f"'task {item.name}' no puede devolver el handle de una tarea "
+                               f"({item.return_type!r}): {reason}, así que cuando alguien "
+                               f"lo recibiera esa región ya habría terminado"), item)
                 tys = [p.type_ann for p in item.params] + list(item.accepts) + [item.return_type]
                 for t in tys:
-                    if self._chan_con_task(t):
-                        self._fail(f"'{item.name}': un canal no puede llevar el handle de una "
-                                   f"tarea ({t!r}): {motivo}", item)
+                    if self._chan_with_task(t):
+                        self._fail(tr(f"'{item.name}': a channel cannot carry the handle of a "
+                                   f"task ({t!r}): {reason}",
+                            f"'{item.name}': un canal no puede llevar el handle de una "
+                                   f"tarea ({t!r}): {reason}"), item)
                         break
 
     def _check_fn(self, decl: FnDecl):
-        antes = set(types_.PARAMS_COPIA)
-        types_.PARAMS_COPIA.clear()
-        types_.PARAMS_COPIA.update(t for t, b in (getattr(decl, "type_bounds", None) or {}).items()
+        before = set(types_.COPY_PARAMS)
+        types_.COPY_PARAMS.clear()
+        types_.COPY_PARAMS.update(t for t, b in (getattr(decl, "type_bounds", None) or {}).items()
                                    if b == "Numeric")
         try:
-            self._check_fn_cuerpo(decl)
+            self._check_fn_body(decl)
         finally:
-            types_.PARAMS_COPIA.clear()
-            types_.PARAMS_COPIA.update(antes)
+            types_.COPY_PARAMS.clear()
+            types_.COPY_PARAMS.update(before)
 
-    def _check_fn_cuerpo(self, decl: FnDecl):
+    def _check_fn_body(self, decl: FnDecl):
         # 'accepts' solo tiene sentido en una 'task' (una 'fn'
         # normal no es un handle vivo al que se le pueda inyectar nada en
         # runtime -- termina y retorna antes de que exista una segunda
@@ -1144,42 +1592,50 @@ class Checker:
             # la tabla ya es de todas las tareas que la reciben: no hace falta
             # devolverla por join (y el join copia lo que devuelve)
             self._fail(
-                f"task '{decl.name}' no puede devolver una Compartida: la tarea que la "
-                f"lanzó ya la tiene, porque la compartió con ella", decl)
+                tr(f"task '{decl.name}' cannot return a Shared: the task that "
+                f"spawned it already has it, because it shared it with it",
+                    f"task '{decl.name}' no puede devolver un Shared: la tarea que la "
+                f"lanzó ya la tiene, porque la compartió con ella"), decl)
         if (decl.name == "main" and not decl.is_task and decl.return_type is not None
                 and decl.return_type not in (T_VOID, T_I32)):
             self._fail(
-                f"'main' devuelve nada, un i32 o un Result<i32> (el código de "
-                f"salida del programa), no {decl.return_type!r}",
+                tr(f"'main' returns nothing, an i32 or a Result<i32> (the program's "
+                f"exit code), not {decl.return_type!r}",
+                    f"'main' devuelve nada, un i32 o un Result<i32> (el código de "
+                f"salida del programa), no {decl.return_type!r}"),
                 decl,
             )
-        if getattr(decl, "exportada", False):
-            self._check_exportada(decl)
+        if getattr(decl, "exported", False):
+            self._check_exported(decl)
         if decl.accepts and not decl.is_task:
             self._fail(
-                f"'{decl.name}': la cláusula 'accepts' solo es válida en una "
-                f"'task', no en una 'fn'",
+                tr(f"'{decl.name}': the 'accepts' clause is only valid on a "
+                f"'task', not on an 'fn'",
+                    f"'{decl.name}': la cláusula 'accepts' solo es válida en una "
+                f"'task', no en una 'fn'"),
                 decl,
             )
         for acc_ty in decl.accepts:
             if acc_ty.name != CHAN_MARK or not acc_ty.args:
                 self._fail(
-                    f"'{decl.name}': 'accepts' solo admite tipos Chan<T>, se "
-                    f"declaró {acc_ty!r}",
+                    tr(f"'{decl.name}': 'accepts' only allows Chan<T> types, "
+                    f"{acc_ty!r} was declared",
+                        f"'{decl.name}': 'accepts' solo admite tipos Chan<T>, se "
+                    f"declaró {acc_ty!r}"),
                     decl,
                 )
         env = TypeEnv()
         for p in decl.params:
-            self._no_tapar_builtin(p.name, p.type_ann or T_I32, p if getattr(p, "line", None) else decl)
+            self._no_shadow_builtin(p.name, p.type_ann or T_I32, p if getattr(p, "line", None) else decl)
             env.define(p.name, p.type_ann or T_I32, mut=False, kind="param")  # sin anotación -> asume i32 (prototipo)
         ret_ty = decl.return_type or T_VOID
         # los pedazos guardados en una variable (`let p = v[a..b]`): su vida y la
-        # del Vec que miran (pedazos.py)
-        pedazos.Revisor(self.functions, getattr(self, "vec_fijos", {}), getattr(self, "fijos_motivos", {}),
-                        getattr(self, "contenedores_prestados", {}), getattr(self, "quietos", {}),
-                        getattr(self, "quietos_motivos", {}), self._fail,
-                        devueltas=getattr(self, "devueltas", {}),
-                        llevadas=getattr(self, "llevadas", {})).revisar_fn(decl)
+        # del Vec que miran (slices.py)
+        slices.SliceChecker(self.functions, getattr(self, "vec_fijos", {}), getattr(self, "fixed_reasons", {}),
+                        getattr(self, "borrowed_containers", {}), getattr(self, "still", {}),
+                        getattr(self, "still_reasons", {}), self._fail,
+                        returned=getattr(self, "returned_fns", {}),
+                        carried=getattr(self, "carried", {})).check_fn(decl)
         try:
             self._check_block(decl.body, env, decl, ret_ty)
         except TypeError_ as e:
@@ -1190,15 +1646,17 @@ class Checker:
         # comportamiento indefinido).
         if ret_ty != T_VOID and not block_always_returns(decl.body):
             self.errors.append(TypeError_(
-                f"'{decl.name}' declara que devuelve {ret_ty!r} pero puede llegar al final sin "
-                f"'return' (falta un 'return' al final, o un 'else' que también retorne)",
-                getattr(decl, "line", None), getattr(decl, "col", None), getattr(decl, "archivo", None)))
+                tr(f"'{decl.name}' declares that it returns {ret_ty!r} but it can reach the end without "
+                f"'return' (a 'return' at the end is missing, or an 'else' that also returns)",
+                    f"'{decl.name}' declara que devuelve {ret_ty!r} pero puede llegar al final sin "
+                f"'return' (falta un 'return' al final, o un 'else' que también retorne)"),
+                getattr(decl, "line", None), getattr(decl, "col", None), getattr(decl, "source_file", None)))
 
     def _check_block(self, block: Block, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn):
         for stmt in block.stmts:
             self._check_stmt(stmt, env, fn, ret_ty)
 
-    def _chequear_contrato_fn_valor(self, expr, target):
+    def _check_fn_value_contract(self, expr, target):
         """el tipo `fn(...)` tiene un contrato fijo, porque quien
         llama a través de él no sabe a qué fn llama: un Vec, un Map o un struct
         que recibe se PRESTA (un Option de ellos se mueve), y lo que
@@ -1206,25 +1664,33 @@ class Checker:
         struct que recibió, hace otra cosa según cuál sea: no se puede usar
         como valor (en una llamada directa el checker sí sabe y mueve el
         argumento)."""
-        nombre = target.name
-        if getattr(self, "llevadas", {}).get(nombre):
-            self._fail(f"'{nombre}' no se puede usar como valor: lo que devuelve guarda un pedazo de lo que "
-                       f"recibe, y lo que devuelve un valor fn es siempre nuevo. Llámala directo", expr)
-        if getattr(self, "devueltas", {}).get(nombre):
-            self._fail(f"'{nombre}' no se puede usar como valor: devuelve un pedazo de lo que recibe, y lo "
+        name = target.name
+        if getattr(self, "carried", {}).get(name):
+            self._fail(tr(f"'{name}' cannot be used as a value: what it returns keeps a slice of what it "
+                       f"receives, and what an fn value returns is always new. Call it directly",
+                f"'{name}' no se puede usar como valor: lo que devuelve guarda un pedazo de lo que "
+                       f"recibe, y lo que devuelve un valor fn es siempre nuevo. Llámala directo"), expr)
+        if getattr(self, "returned_fns", {}).get(name):
+            self._fail(tr(f"'{name}' cannot be used as a value: it returns a slice of what it receives, and "
+                       f"what an fn value returns is always new (the caller does not know which one it calls). "
+                       f"Call it directly",
+                f"'{name}' no se puede usar como valor: devuelve un pedazo de lo que recibe, y lo "
                        f"que devuelve un valor fn es siempre nuevo (quien lo llama no sabe a cuál llama). "
-                       f"Llámala directo", expr)
+                       f"Llámala directo"), expr)
         # los Vec/Map: un valor fn los presta, así que la fn tiene que
         # recibirlos prestados (una que se queda con uno hace otra cosa)
-        prestados = getattr(self, "contenedores_prestados", {}).get(nombre, ())
+        borrowed = getattr(self, "borrowed_containers", {}).get(name, ())
         for k, p in enumerate(target.params):
-            if getattr(p.type_ann, "name", None) in (VEC_MARK, MAP_MARK) and k not in prestados:
-                motivo = getattr(self, "prestados_motivos", {}).get(nombre, {}).get(k)
+            if getattr(p.type_ann, "name", None) in (VEC_MARK, MAP_MARK) and k not in borrowed:
+                reason = getattr(self, "borrowed_reasons", {}).get(name, {}).get(k)
                 self._fail(
-                    f"'{nombre}' no se puede usar como valor: se queda con su parámetro '{p.name}'"
-                    + (f" (porque {motivo})" if motivo else "")
-                    + f". Una función guardada en una variable presta los Vec, los Map y los structs "
-                    f"que recibe; llámala directo (`{nombre}(...)`), o haz que trabaje sobre una copia",
+                    tr(f"'{name}' cannot be used as a value: it keeps its parameter '{p.name}'",
+                        f"'{name}' no se puede usar como valor: se queda con su parámetro '{p.name}'")
+                    + (tr(f" (because it {reason})", f" (porque {reason})") if reason else "")
+                    + tr(f". A function stored in a variable borrows the Vecs, Maps and structs "
+                    f"it receives; call it directly (`{name}(...)`), or make it work on a copy",
+                        f". Una función guardada en una variable presta los Vec, los Map y los structs "
+                    f"que recibe; llámala directo (`{name}(...)`), o haz que trabaje sobre una copia"),
                     expr,
                 )
                 return
@@ -1233,61 +1699,58 @@ class Checker:
         # parámetro que le cambie el largo; a través de un valor fn no se sabe a
         # cuál se llama, así que los demás parámetros no pueden ser de los que
         # podrían cambiarlo
-        vistas = getattr(self, "vistas", {}).get(nombre, ())
-        fijos = getattr(self, "vec_fijos", {}).get(nombre, ())
-        for j in sorted(vistas):
+        views = getattr(self, "views", {}).get(name, ())
+        fixed = getattr(self, "vec_fijos", {}).get(name, ())
+        for j in sorted(views):
             for k, p in enumerate(target.params):
                 t = p.type_ann
-                if k == j or t is None or t.name in ESCALARES_STR + (CHAN_MARK, FN_MARK):
+                if k == j or t is None or t.name in SCALAR_TYPES_STR + (CHAN_MARK, FN_MARK):
                     continue
-                if t.name == VEC_MARK and k in fijos and t.args and \
-                        t.args[0].name in ESCALARES:
+                if t.name == VEC_MARK and k in fixed and t.args and \
+                        t.args[0].name in SCALAR_TYPES:
                     continue
                 self._fail(
-                    f"'{nombre}' no se puede usar como valor: toma un pedazo de su parámetro "
+                    tr(f"'{name}' cannot be used as a value: it takes a slice of its parameter "
+                    f"'{target.params[j].name}', and through '{p.name}' the same Vec could reach it and change "
+                    f"its length. Call it directly (`{name}(...)`): there the compiler sees what is passed",
+                        f"'{name}' no se puede usar como valor: toma un pedazo de su parámetro "
                     f"'{target.params[j].name}', y por '{p.name}' podría llegarle el mismo Vec y cambiarle "
-                    f"el largo. Llámala directo (`{nombre}(...)`): ahí el compilador ve qué se le pasa",
+                    f"el largo. Llámala directo (`{name}(...)`): ahí el compilador ve qué se le pasa"),
                     expr,
                 )
                 return
-        consumidos = set(getattr(self, "consumed_params", {}).get(nombre, ()))
-        consumidos |= set(getattr(self, "consumed_option_params", {}).get(nombre, ()))
-        devueltos = set(getattr(self, "returned_params", {}).get(nombre, ()))
-        for k in sorted(consumidos | devueltos):
+        consumed = set(getattr(self, "consumed_params", {}).get(name, ()))
+        consumed |= set(getattr(self, "consumed_option_params", {}).get(name, ()))
+        returned = set(getattr(self, "returned_params", {}).get(name, ()))
+        for k in sorted(consumed | returned):
             if k >= len(target.params):
                 continue
             p = target.params[k]
-            if k in devueltos:
-                porque = f"devuelve su parámetro '{p.name}'"
+            if k in returned:
+                because = tr(f"it returns its parameter '{p.name}'",
+                    f"devuelve su parámetro '{p.name}'")
             else:
-                motivo = getattr(self, "consumed_motivos", {}).get(nombre, {}).get(k)
-                porque = f"se queda con su parámetro '{p.name}'" + (f" ({motivo})" if motivo else "")
+                reason = getattr(self, "consumed_reasons", {}).get(name, {}).get(k)
+                because = tr(f"it keeps its parameter '{p.name}'",
+                    f"se queda con su parámetro '{p.name}'") + (f" ({reason})" if reason else "")
             self._fail(
-                f"'{nombre}' no se puede usar como valor: {porque}. Una función guardada en "
+                tr(f"'{name}' cannot be used as a value: {because}. A function stored in "
+                f"a variable borrows the structs it receives and returns something new; call it "
+                f"directly (`{name}(...)`), or make it return a copy",
+                    f"'{name}' no se puede usar como valor: {because}. Una función guardada en "
                 f"una variable presta los structs que recibe y devuelve algo nuevo; llámala "
-                f"directo (`{nombre}(...)`), o haz que devuelva una copia",
+                f"directo (`{name}(...)`), o haz que devuelva una copia"),
                 expr,
             )
             return
 
     @staticmethod
-    def _es_contenedor_movido(ty):
+    def _is_moved_container(ty):
         if ty.name in (VEC_MARK, MAP_MARK):
             return True
         return ty.name == OPTION_MARK and bool(ty.args) and ty.args[0].name in (VEC_MARK, MAP_MARK)
 
-    def _param_contenedor(self, nombre, k):
-        """Para lugares.ligada_se_mueve: ¿el parámetro k de la fn de usuario
-        `nombre` es un Vec/Map (que la fn se queda)? None si no es de usuario."""
-        decl = self.functions.get(nombre)
-        if decl is None:
-            return None if nombre not in NOMBRES_BUILTIN else False
-        if k >= len(decl.params):
-            return False
-        t = decl.params[k].type_ann
-        return t is None or self._es_contenedor_movido(t)
-
-    def _ramas_excluyentes(self, env, ramas):
+    def _exclusive_branches(self, env, branches):
         """Chequea ramas que se excluyen entre sí (las de un if/else, también
         las de un if que da un valor): cada función de `ramas` recibe un env
         hijo, chequea su rama y devuelve True si la rama nunca sigue de largo.
@@ -1319,24 +1782,24 @@ class Checker:
                 ancestors.append(e)
             e = e.parent
         snapshot = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
-        estados = []
-        for i, rama in enumerate(ramas):
+        states = []
+        for i, branch in enumerate(branches):
             if i > 0:
                 for a, (mv, br, oa) in zip(ancestors, snapshot):
                     a.moved, a.borrowed, a.owned_alloc = set(mv), set(br), set(oa)
-            corta = rama(env.child())
-            estado = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
-            estados.append(snapshot if corta else estado)
+            short = branch(env.child())
+            state = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
+            states.append(snapshot if short else state)
         for j, a in enumerate(ancestors):
             base_mv, base_br, base_oa = snapshot[j]
-            movidas = [est[j][0] for est in estados]
-            todas = set().union(*movidas)
-            comunes = set.intersection(*[set(m) for m in movidas]) if movidas else set()
-            for n in (todas - comunes) - base_mv:
-                self._mov_condicional.add((id(a), n))
-            a.moved = base_mv | todas
-            a.borrowed = base_br | set().union(*[est[j][1] for est in estados])
-            a.owned_alloc = base_oa | set().union(*[est[j][2] for est in estados])
+            moved = [est[j][0] for est in states]
+            all_items = set().union(*moved)
+            common = set.intersection(*[set(m) for m in moved]) if moved else set()
+            for n in (all_items - common) - base_mv:
+                self._conditional_move.add((id(a), n))
+            a.moved = base_mv | all_items
+            a.borrowed = base_br | set().union(*[est[j][1] for est in states])
+            a.owned_alloc = base_oa | set().union(*[est[j][2] for est in states])
 
     def _infer_if_expr(self, expr, env, fn, ret_ty, expected_ty):
         """`if c { .. a } else { .. b }` como expresión. Cada rama es un bloque cuya última sentencia es la
@@ -1346,93 +1809,109 @@ class Checker:
         enteros mezclados con f64 se amplían a f64. Una rama que termina en
         panic(..) no da valor. Adentro de las ramas no va `return` ni un
         `break` del loop de afuera: el valor tiene que salir del if."""
-        self._sin_arreglo(expr.cond, "la condición de un if")
+        self._no_fix(expr.cond, tr("the condition of an 'if'", "la condición de un if"),
+                     value_if=True)
         cond_ty = self._infer(expr.cond, env, fn, ret_ty)
         if cond_ty != T_BOOL:
-            self._fail(f"la condición de 'if' debe ser bool, no {cond_ty!r}", expr.cond)
-        valores = []  # (expr, tipo) por rama con valor
+            self._fail(tr(f"the 'if' condition must be bool, not {cond_ty!r}",
+                f"la condición de 'if' debe ser bool, no {cond_ty!r}"), expr.cond)
+        values = []  # (expr, tipo) por rama con valor
 
-        def rama(block):
-            def chequear(child):
+        def branch(block):
+            def check(child):
                 stmts = block.stmts
                 if stmts and isinstance(stmts[-1], (ReturnStmt, BreakStmt)):
-                    self._sin_salidas(stmts)
+                    self._no_exits(stmts)
                     return True
                 if not stmts or not isinstance(stmts[-1], ExprStmt):
-                    self._fail("cada rama de un if que da un valor termina en la expresión "
-                               "que da ese valor (por ejemplo `if c { 1 } else { 2 }`)",
+                    self._fail(tr("each branch of an if that gives a value ends in the expression "
+                               "that gives that value (for example `if c { 1 } else { 2 }`)",
+                        "cada rama de un if que da un valor termina en la expresión "
+                               "que da ese valor (por ejemplo `if c { 1 } else { 2 }`)"),
                                stmts[-1] if stmts else block)
                     for st in stmts:
                         self._check_stmt(st, child, fn, ret_ty)
                     return False
-                self._sin_salidas(stmts)
+                self._no_exits(stmts)
                 for st in stmts[:-1]:
                     self._check_stmt(st, child, fn, ret_ty)
-                ultima = stmts[-1]
-                if es_panic(ultima):
-                    self._check_stmt(ultima, child, fn, ret_ty)
+                last = stmts[-1]
+                if is_panic_stmt(last):
+                    self._check_stmt(last, child, fn, ret_ty)
                     return True
-                anotado = (expected_ty if expected_ty is not None and expected_ty != T_VOID
-                           else (valores[0][1] if valores else None))
+                annotated = (expected_ty if expected_ty is not None and expected_ty != T_VOID
+                           else (values[0][1] if values else None))
                 # sin_valor_ok: si la rama no da nada, lo dice abajo el if entero
-                t = self._infer(ultima.expr, child, fn, ret_ty, expected_ty=anotado,
-                                sin_valor_ok=True)
-                valores.append((ultima.expr, t))
+                t = self._infer(last.expr, child, fn, ret_ty, expected_ty=annotated,
+                                without_value_ok=True)
+                values.append((last.expr, t))
                 return False
-            return chequear
+            return check
 
-        self._ramas_excluyentes(env, [rama(expr.then_block), rama(expr.else_block)])
-        if not valores:
-            self._fail("las dos ramas de este if terminan en panic: no da ningún valor", expr)
+        self._exclusive_branches(env, [branch(expr.then_block), branch(expr.else_block)])
+        if not values:
+            self._fail(tr("both branches of this if end in panic: it gives no value",
+                "las dos ramas de este if terminan en panic: no da ningún valor"), expr)
             return T_VOID
-        tipo = expected_ty if expected_ty is not None and expected_ty != T_VOID else None
-        if tipo is None:
-            tipo = valores[0][1]
-            for _e, t in valores[1:]:
-                if tipo != t and tipo.is_numeric() and t.is_numeric() and numeric_mix_ok(tipo, t):
-                    tipo = numeric_result(tipo, t)
-        if tipo == T_VOID:
-            self._fail("las ramas de este if no dan ningún valor (terminan en algo que "
-                       "devuelve void)", expr)
+        kind = expected_ty if expected_ty is not None and expected_ty != T_VOID else None
+        if kind is None:
+            kind = values[0][1]
+            for _e, t in values[1:]:
+                if kind != t and kind.is_numeric() and t.is_numeric() and numeric_mix_ok(kind, t):
+                    kind = numeric_result(kind, t)
+        if kind == T_VOID:
+            self._fail(tr("the branches of this if give no value (they end in something that "
+                       "returns void)",
+                "las ramas de este if no dan ningún valor (terminan en algo que "
+                       "devuelve void)"), expr)
             return T_VOID
-        for e, t in valores:
-            if not self._compatible(tipo, t, e):
-                self._fail(f"las dos ramas de un if que da un valor tienen que dar el mismo "
-                           f"tipo: se esperaba {tipo!r}, se dio {t!r}{self._pista(tipo, t)}", e)
-        expr.tipo_if = tipo
-        return tipo
+        for e, t in values:
+            if not self._is_compatible(kind, t, e):
+                self._fail(tr(f"both branches of an if that gives a value must give the same "
+                           f"type: expected {kind!r}, got {t!r}{self._hint(kind, t)}",
+                    f"las dos ramas de un if que da un valor tienen que dar el mismo "
+                           f"tipo: se esperaba {kind!r}, se dio {t!r}{self._hint(kind, t)}"), e)
+        expr.if_type = kind
+        return kind
 
-    def _sin_salidas(self, stmts, en_loop=False):
+    def _no_exits(self, stmts, in_loop=False):
         """Un `return`, o un `break` que saldría del loop de afuera, no puede
         ir en una rama de un if que da un valor."""
         for st in stmts:
             if isinstance(st, ReturnStmt):
-                self._fail("un if que da un valor no puede tener `return` adentro: el valor "
+                self._fail(tr("an if that gives a value cannot have `return` inside: the value "
+                           "comes out through the last expression of each branch (to leave the fn, "
+                           "use a normal if)",
+                    "un if que da un valor no puede tener `return` adentro: el valor "
                            "sale por la última expresión de cada rama (para salir de la fn, "
-                           "usa un if normal)", st)
-            elif isinstance(st, BreakStmt) and not en_loop:
-                self._fail("un if que da un valor no puede tener un `break` del loop de afuera "
-                           "(usa un if normal)", st)
-            elif isinstance(st, ContinueStmt) and not en_loop:
-                self._fail("un if que da un valor no puede tener un `continue` del loop de afuera "
-                           "(usa un if normal)", st)
+                           "usa un if normal)"), st)
+            elif isinstance(st, BreakStmt) and not in_loop:
+                self._fail(tr("an if that gives a value cannot have a `break` of the outer loop "
+                           "(use a normal if)",
+                    "un if que da un valor no puede tener un `break` del loop de afuera "
+                           "(usa un if normal)"), st)
+            elif isinstance(st, ContinueStmt) and not in_loop:
+                self._fail(tr("an if that gives a value cannot have a `continue` of the outer loop "
+                           "(use a normal if)",
+                    "un if que da un valor no puede tener un `continue` del loop de afuera "
+                           "(usa un if normal)"), st)
             elif isinstance(st, IfStmt):
-                self._sin_salidas(st.then_block.stmts, en_loop)
+                self._no_exits(st.then_block.stmts, in_loop)
                 if st.else_block is not None:
-                    self._sin_salidas(st.else_block.stmts, en_loop)
-            elif isinstance(st, (WhileStmt, WhileLetStmt, ForStmt)):
-                self._sin_salidas(st.body.stmts, True)
+                    self._no_exits(st.else_block.stmts, in_loop)
+            elif isinstance(st, (WhileStmt, ForStmt)):
+                self._no_exits(st.body.stmts, True)
 
-    def _copia_del_for(self, stmt, env):
+    def _for_copy(self, stmt, env):
         """`for x in v` (parser._for_en_vec): cada `x` del cuerpo llega como
         `_forK_v[_forK_i]`, el elemento mismo, que es lo que es `x` para un
         elemento con dueño (un lugar, como `v[i]`). Para números y bool `x` es
         una copia: se toma al comenzar la vuelta (`let x = _forK_v[_forK_i]`) y
         cada `x` vuelve a ser esa variable, así que escribir el elemento por otro
-        nombre en la misma vuelta no la cambia. pedazos.py ya revisó el cuerpo con
+        nombre en la misma vuelta no la cambia. slices.py ya revisó el cuerpo con
         `x` como elemento, que pide lo mismo o más."""
         try:
-            ty = env.get(stmt.v_for)
+            ty = env.get(stmt.for_v)
         except TypeError_:
             return
         if ty.name != VEC_MARK or not ty.args:
@@ -1440,59 +1919,69 @@ class Checker:
         elem = ty.args[0]
         if not (elem.is_numeric() or elem == T_BOOL) or elem.args:
             return
-        var, nv = stmt.x_for, stmt.v_for
+        var, nv = stmt.for_x, stmt.for_v
 
-        def volver(n):
-            if isinstance(n, IndexExpr) and getattr(n, "_x_for", None) == var \
+        def back(n):
+            if isinstance(n, IndexExpr) and getattr(n, "_for_x", None) == var \
                     and isinstance(n.obj, Ident) and n.obj.name == nv:
                 return Ident(var).at(n)
             if isinstance(n, list):
                 for i, h in enumerate(n):
-                    n[i] = volver(h)
+                    n[i] = back(h)
                 return n
             if isinstance(n, dict):
                 for k in list(n):
-                    n[k] = volver(n[k])
+                    n[k] = back(n[k])
                 return n
             if isinstance(n, tuple):
-                return tuple(volver(h) for h in n)
+                return tuple(back(h) for h in n)
             if isinstance(n, Node):
                 for k, v in list(n.__dict__.items()):
-                    if k not in _ATRIBUTOS_NO_HIJOS:
-                        setattr(n, k, volver(v))
+                    if k not in _NON_CHILD_ATTRS:
+                        setattr(n, k, back(v))
             return n
 
-        volver(stmt.body)
-        copia = LetStmt(var, IndexExpr(Ident(nv).at(stmt), Ident(stmt.var).at(stmt)).at(stmt)).at(stmt)
-        stmt.body.stmts.insert(0, copia)
-        stmt.x_for = None  # ya está: si el checker vuelve a pasar, no se repite
+        back(stmt.body)
+        copy = LetStmt(var, IndexExpr(Ident(nv).at(stmt), Ident(stmt.var).at(stmt)).at(stmt)).at(stmt)
+        stmt.body.stmts.insert(0, copy)
+        stmt.for_x = None  # ya está: si el checker vuelve a pasar, no se repite
 
-    def _sin_arreglo(self, expr, donde):
+    def _no_fix(self, expr, where, value_if=False):
         """Un arreglo [..] arma un Vec nuevo con varias sentencias; en la
         cabecera de un if/while/for no hay dónde ponerlas ni dónde soltar el
         Vec (en un while se evaluaría una vez por vuelta). Se pide guardarlo
         en una variable antes, como haría uno a mano con vec_new()."""
-        pila = [expr]
-        while pila:
-            n = pila.pop()
+        stack = [expr]
+        while stack:
+            n = stack.pop()
             if isinstance(n, ArrayLit):
-                self._fail(f"un arreglo [..] no puede ir en {donde}: guárdalo antes "
-                           f"en una variable (let v = [..])", n)
+                self._fail(tr(f"an array [..] cannot go in {where}: store it first "
+                           f"in a variable (let v = [..])",
+                    f"un arreglo [..] no puede ir en {where}: guárdalo antes "
+                           f"en una variable (let v = [..])"), n)
                 return
-            if isinstance(n, IfExpr):
-                self._fail(f"un if que da un valor no puede ir en {donde}: guárdalo antes "
-                           f"en una variable (let x = if ..)", n)
+            if isinstance(n, IfExpr) and not value_if:
+                # (the condition of an if or a while: if_expr.bajar puts what the
+                # condition needs just before the if, or at the start of every
+                # turn of the while)
+                self._fail(tr(f"an if that gives a value cannot go in {where}: store it first "
+                           f"in a variable (let x = if ..)",
+                    f"un if que da un valor no puede ir en {where}: guárdalo antes "
+                           f"en una variable (let x = if ..)"), n)
                 return
             if isinstance(n, (Node, list, tuple, dict)):
-                pila.extend(x for x in hijos(n) if isinstance(x, (Node, list, tuple, dict)))
+                stack.extend(x for x in child_nodes(n) if isinstance(x, (Node, list, tuple, dict)))
 
     def _check_stmt(self, stmt, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn):
         if isinstance(stmt, LetStmt):
-            if stmt.declared_type is not None and self._chan_con_task(stmt.declared_type):
-                self._fail(f"un canal no puede llevar el handle de una tarea "
+            if stmt.declared_type is not None and self._chan_with_task(stmt.declared_type):
+                self._fail(tr(f"a channel cannot carry the handle of a task "
+                           f"({stmt.declared_type!r}): the spawned task belongs to the region that "
+                           f"spawned it, which waits for it or cancels it when it ends",
+                    f"un canal no puede llevar el handle de una tarea "
                            f"({stmt.declared_type!r}): la tarea lanzada es de la región que "
-                           f"la lanzó, que la espera o la cancela al terminar", stmt)
-            new_mark = marca_new_generico(stmt.expr)
+                           f"la lanzó, que la espera o la cancela al terminar"), stmt)
+            new_mark = mark_generic_new(stmt.expr)
             if (
                 stmt.declared_type is not None
                 and new_mark in (CHAN_MARK, VEC_MARK)
@@ -1511,7 +2000,7 @@ class Checker:
                 # typechequearía limpio: el argumento de capacidad quedaría
                 # sin validar en el único camino que de verdad usan los
                 # programas con anotación explícita (el que ya prueban
-                # test_chan_struct_pending.scar y 40_chan_struct_minimo.scar).
+                # test_chan_struct_pending.scar y 40_chan_struct_min.scar).
                 # vec_new(cap) se suma al mismo branch (Fase de capacidad
                 # inicial de Vec, ver _vec_c_type en codegen/): mismo
                 # motivo de fondo, mismo chequeo, 'cap' es un hint de
@@ -1520,8 +2009,10 @@ class Checker:
                 cap_ty = self._infer(stmt.expr.args[0], env, fn, ret_ty, expected_ty=T_I32)
                 if cap_ty != T_I32:
                     self._fail(
-                        f"'{stmt.name}': la capacidad de {stmt.expr.callee.name}() "
-                        f"debe ser i32, se dio {cap_ty!r}",
+                        tr(f"'{stmt.name}': the capacity of {stmt.expr.callee.name}() "
+                        f"must be i32, got {cap_ty!r}",
+                            f"'{stmt.name}': la capacidad de {stmt.expr.callee.name}() "
+                        f"debe ser i32, se dio {cap_ty!r}"),
                         stmt.expr.args[0],
                     )
             if stmt.declared_type is not None and new_mark is not None:
@@ -1532,26 +2023,13 @@ class Checker:
                 # punto donde el programa puede decir qué T quiere.
                 if stmt.declared_type.name != new_mark or not stmt.declared_type.args:
                     self._fail(
-                        f"'{stmt.name}': la anotación de {stmt.expr.callee.name}() "
-                        f"debe ser {new_mark}<T>, se dio {stmt.declared_type!r}",
+                        tr(f"'{stmt.name}': the annotation of {stmt.expr.callee.name}() "
+                        f"must be {new_mark}<T>, got {stmt.declared_type!r}",
+                            f"'{stmt.name}': la anotación de {stmt.expr.callee.name}() "
+                        f"debe ser {new_mark}<T>, se dio {stmt.declared_type!r}"),
                         stmt,
                     )
                     ty = TypeAnn(new_mark, [T_I32])
-                else:
-                    ty = stmt.declared_type
-            elif stmt.declared_type is not None and isinstance(stmt.expr, NoneExpr):
-                # Mismo problema de fondo que chan_new()/vec_new()/map_new(): 'None'
-                # tampoco trae ningún valor del que inferir T, así que sin esta rama
-                # quedaba fijo a Option<i32> (ver docstring del módulo). Una
-                # anotación explícita en el 'let' es, igual que en esos casos, el
-                # único punto donde el programa puede decir qué T quiere.
-                if stmt.declared_type.name != OPTION_MARK or not stmt.declared_type.args:
-                    self._fail(
-                        f"'{stmt.name}': la anotación de None debe ser Option<T>, "
-                        f"se dio {stmt.declared_type!r}",
-                        stmt,
-                    )
-                    ty = TypeAnn(OPTION_MARK, [T_I32])
                 else:
                     ty = stmt.declared_type
             elif (
@@ -1588,38 +2066,53 @@ class Checker:
                 )
                 if bad_shape:
                     self._fail(
-                        f"'{stmt.name}': la anotación de accept_chan() debe "
-                        f"ser Option<Chan<T>>, se dio {stmt.declared_type!r}",
+                        tr(f"'{stmt.name}': the annotation of accept_chan() must "
+                        f"be Option<Chan<T>>, got {stmt.declared_type!r}",
+                            f"'{stmt.name}': la anotación de accept_chan() debe "
+                        f"ser Option<Chan<T>>, se dio {stmt.declared_type!r}"),
                         stmt,
                     )
                     ty = TypeAnn(OPTION_MARK, [TypeAnn(CHAN_MARK, [T_I32])])
                 else:
                     if stmt.declared_type.args[0] not in fn.accepts:
                         self._fail(
-                            f"'{stmt.name}': la task '{fn.name}' no declaró "
+                            tr(f"'{stmt.name}': the task '{fn.name}' did not declare that it "
+                            f"accepts {stmt.declared_type.args[0]!r} (add "
+                            f"'accepts {stmt.declared_type.args[0]!r}' to its "
+                            f"signature)",
+                                f"'{stmt.name}': la task '{fn.name}' no declaró "
                             f"aceptar {stmt.declared_type.args[0]!r} (agregar "
                             f"'accepts {stmt.declared_type.args[0]!r}' a su "
-                            f"firma)",
+                            f"firma)"),
                             stmt,
                         )
                     ty = stmt.declared_type
             else:
                 # `let r: Result<str> = Err(...)` toma el tipo
-                # anotado (ver ErrExpr en _infer)
+                # anotado (una variante toma el tipo que se espera, Paso 7c)
                 # (también un Some/Ok, que bajan el tipo a lo de
                 # adentro: `let o: Option<Result<str>> = Some(Err("x"))`)
                 # (y un struct genérico, para los campos que toman su tipo de
                 # donde van: `let s: Solo<f32> = Solo { items: vec_new() }`)
-                esperado = (stmt.declared_type
-                            if isinstance(stmt.expr, (ErrExpr, SomeExpr, OkExpr, ArrayLit, IfExpr))
+                want = (stmt.declared_type
+                            if (isinstance(stmt.expr, (ArrayLit, IfExpr)))
                             or (isinstance(stmt.expr, StructLit)
                                 and self.struct_type_params.get(stmt.expr.name))
+                            # una variante de un enum genérico (`let b: Quizas<str> = Nada`)
+                            or (_enum_new(stmt.expr)
+                                and self._enum_params(stmt.expr.enum))
+                            # `let x: GpuVec<u32> = g.zeros(n)`: el elemento sale de la anotación
+                            or (isinstance(stmt.expr, MethodCall)
+                                and stmt.declared_type is not None
+                                and stmt.declared_type.name == GPUVEC_MARK)
                             else None)
-                ty = self._infer(stmt.expr, env, fn, ret_ty, expected_ty=esperado)
-                if stmt.declared_type is not None and not self._compatible(stmt.declared_type, ty, stmt.expr):
+                ty = self._infer(stmt.expr, env, fn, ret_ty, expected_ty=want)
+                if stmt.declared_type is not None and not self._is_compatible(stmt.declared_type, ty, stmt.expr):
                     self._fail(
-                        f"'{stmt.name}': se anotó {stmt.declared_type!r} pero "
-                        f"el valor es de tipo {ty!r}{self._pista(stmt.declared_type, ty)}",
+                        tr(f"'{stmt.name}': annotated {stmt.declared_type!r} but "
+                        f"the value has type {ty!r}{self._hint(stmt.declared_type, ty)}",
+                            f"'{stmt.name}': se anotó {stmt.declared_type!r} pero "
+                        f"el valor es de tipo {ty!r}{self._hint(stmt.declared_type, ty)}"),
                         stmt,
                     )
                 if stmt.declared_type is not None:
@@ -1627,9 +2120,28 @@ class Checker:
                     # `let mut x: f64 = 19` (i32 promovido a f64) es f64, y
                     # `x = 1.5` vale, como en el intérprete y el nativo.
                     ty = stmt.declared_type
-            self._no_tapar_builtin(stmt.name, ty, stmt)
+            self._no_shadow_builtin(stmt.name, ty, stmt)
             env.define(stmt.name, ty, mut=bool(stmt.mutable),
-                       kind="match" if getattr(stmt, "dato_de_match", False) else "let")
+                       kind=("while let" if getattr(stmt, "from_while_let", False) else "match")
+                       if getattr(stmt, "match_payload", False) else "let")
+            if (isinstance(stmt.expr, EnumPayload) and not getattr(stmt.expr, "payload_copy", False)
+                    and not ty.is_copy() and ty.name != "str"):
+                # una vista de adentro del valor del match (ver dato_de_enum)
+                value = stmt.expr.value_ref
+                e = value
+                while isinstance(e, FieldAccess):
+                    e = e.obj
+                if isinstance(e, IndexExpr):
+                    # el dato de un elemento de un Vec (`match v[i]`, pieza 4): sigue
+                    # siendo del Vec, así que es prestado (no se lo puede llevar)
+                    env.enum_payload_of[stmt.name] = ("elemento", "")
+                    env.mark_borrowed(stmt.name)
+                elif isinstance(value, Ident):
+                    env.enum_payload_of[stmt.name] = ("var", value.name)
+                elif isinstance(value, FieldAccess):
+                    path_of = self._field_access_path(value)
+                    if path_of is not None:
+                        env.enum_payload_of[stmt.name] = ("camino", path_of)
             if (self._is_fresh_str_concat(stmt.expr, ty)
                     or self._is_fresh_try_str(stmt.expr, env, fn, ret_ty)
                     or self._is_str_owned_call(stmt.expr, ty)):
@@ -1658,17 +2170,19 @@ class Checker:
                 # de un texto propio), el codegen le pasa la propiedad a s; si
                 # no, t sigue viva y s recibe una copia. La misma decisión en
                 # los dos: el codegen lee esta marca en vez de recalcularla.
-                stmt.expr.se_mueve = env.is_moved(stmt.expr.name)
+                stmt.expr.moves = env.is_moved(stmt.expr.name)
             return
         if isinstance(stmt, ReturnStmt):
             # ret_ty es exactamente el tipo esperado en este sitio -- se lo pasamos
             # a _infer para que, si stmt.expr es 'None', pueda resolver Option<T>
-            # en vez de defaultear a Option<i32> (ver nota en _infer/NoneExpr).
+            # en vez de defaultear a Option<i32> (una variante toma el tipo que se espera, Paso 7c).
             actual = self._infer(stmt.expr, env, fn, ret_ty, expected_ty=ret_ty) if stmt.expr is not None else T_VOID
-            if not self._compatible(ret_ty, actual, stmt.expr):
+            if not self._is_compatible(ret_ty, actual, stmt.expr):
                 self._fail(
-                    f"'{fn.name}' declara retorno {ret_ty!r} pero hace return de tipo {actual!r}"
-                    f"{self._pista(ret_ty, actual)}",
+                    tr(f"'{fn.name}' declares return {ret_ty!r} but returns a value of type {actual!r}"
+                    f"{self._hint(ret_ty, actual)}",
+                        f"'{fn.name}' declara retorno {ret_ty!r} pero hace return de tipo {actual!r}"
+                    f"{self._hint(ret_ty, actual)}"),
                     stmt,
                 )
             # Un `return` también pasa su valor por _move_if_needed (como
@@ -1681,7 +2195,7 @@ class Checker:
                 self._move_if_needed(stmt.expr, actual, env)
             return
         if isinstance(stmt, ExprStmt):
-            self._infer(stmt.expr, env, fn, ret_ty, sin_valor_ok=True)
+            self._infer(stmt.expr, env, fn, ret_ty, without_value_ok=True)
             return
         if isinstance(stmt, AssignStmt):
             # Un target Ident simple ('cuerpo = ...') no
@@ -1691,55 +2205,69 @@ class Checker:
             # sí sigue el camino normal: ahí el OBJETO se lee de verdad
             # (para ubicar el campo), y si ese objeto ya fue movido es un
             # error real, distinto al de reasignar la variable completa.
-            camino_destino = self._camino_campo(stmt.target) if isinstance(stmt.target, FieldAccess) else None
+            path_target = self._field_access_path(stmt.target) if isinstance(stmt.target, FieldAccess) else None
             if isinstance(stmt.target, Ident):
                 expected = env.get(stmt.target.name, stmt.target)
-                _k = env.inmutable_kind(stmt.target.name)
+                _k = env.immutable_kind(stmt.target.name)
                 if _k is not None:
                     _n = stmt.target.name
-                    _como = {
-                        "param": f"'{_n}' es un parámetro y los parámetros no son mut: "
-                                 f"cópialo a una variable (let mut {_n}2 = {_n}) y asigna a esa",
-                        "for": f"'{_n}' es la variable de un 'for' y no se puede reasignar",
-                        "while let": f"'{_n}' viene de un 'while let' y no se puede reasignar",
-                        "match": f"'{_n}' es un dato de un brazo del match y no se puede "
-                                 f"reasignar (cópialo: let mut {_n}2 = {_n})",
-                    }.get(_k, f"'{_n}' no es mut: declárala con 'let mut {_n} = ...'")
-                    _pos_match = getattr(stmt, "match_pos", None)
+                    _as = {
+                        "param": tr(f"'{_n}' is a parameter and parameters are not mut: "
+                                 f"copy it to a variable (let mut {_n}2 = {_n}) and assign to that one",
+                            f"'{_n}' es un parámetro y los parámetros no son mut: "
+                                 f"cópialo a una variable (let mut {_n}2 = {_n}) y asigna a esa"),
+                        "for": tr(f"'{_n}' is the variable of a 'for' and cannot be reassigned",
+                            f"'{_n}' es la variable de un 'for' y no se puede reasignar"),
+                        "while let": tr(f"'{_n}' comes from a 'while let' and cannot be reassigned",
+                            f"'{_n}' viene de un 'while let' y no se puede reasignar"),
+                        "match": tr(f"'{_n}' is data from a match arm and cannot be "
+                                 f"reassigned (copy it: let mut {_n}2 = {_n})",
+                            f"'{_n}' es un dato de un brazo del match y no se puede "
+                                 f"reasignar (cópialo: let mut {_n}2 = {_n})"),
+                    }.get(_k, tr(f"'{_n}' is not mut: declare it with 'let mut {_n} = ...'",
+                        f"'{_n}' no es mut: declárala con 'let mut {_n} = ...'"))
+                    _pos_match = getattr(stmt, "match_position", None)
                     if _pos_match is None:
-                        self._fail(f"no se puede asignar a {_n!r}: {_como}", stmt)
-                    elif (_n, _pos_match) not in self._mut_reportados:
+                        self._fail(tr(f"cannot assign to {_n!r}: {_as}",
+                            f"no se puede asignar a {_n!r}: {_as}"), stmt)
+                    elif (_n, _pos_match) not in self._reported_muts:
                         # `x = match ...`: una sola vez, en la línea del match
-                        self._mut_reportados.add((_n, _pos_match))
+                        self._reported_muts.add((_n, _pos_match))
                         self.errors.append(TypeError_(
-                            f"no se puede asignar a {_n!r}: {_como}", _pos_match[0], _pos_match[1],
-                            getattr(stmt, "archivo", None)))
-            elif camino_destino is not None:
+                            tr(f"cannot assign to {_n!r}: {_as}",
+                                f"no se puede asignar a {_n!r}: {_as}"), _pos_match[0], _pos_match[1],
+                            getattr(stmt, "source_file", None)))
+            elif path_target is not None:
                 # asignar a un campo movido lo vuelve a llenar (no es una
                 # lectura); el resto de la cadena sí tiene que estar vivo.
-                expected = self._tipo_sin_movidos(stmt.target, env, fn, ret_ty)
-                padre = camino_destino.rsplit(".", 1)[0]
-                if "." in padre:
-                    conflicto = env.moved_conflict(padre)
-                    if conflicto is not None:
-                        self._fail(f"uso de '{padre}' después de haber movido '{conflicto}'", stmt.target)
+                expected = self._type_without_moved(stmt.target, env, fn, ret_ty)
+                parent = path_target.rsplit(".", 1)[0]
+                if "." in parent:
+                    conflict = env.moved_conflict(parent)
+                    if conflict is not None:
+                        self._fail(tr(f"use of '{parent}' after moving '{conflict}'",
+                            f"uso de '{parent}' después de haber movido '{conflict}'"), stmt.target)
             else:
                 expected = self._infer(stmt.target, env, fn, ret_ty)
             # Bug (reasignar None a un Option<T> con T != i32): 'expected'
             # ya se calculó arriba pero nunca se pasaba como expected_ty acá
             # -- 'c = None' con c: Option<str> inferia el None como
-            # Option<i32> (default histórico de NoneExpr) y fallaba contra
+            # Option<i32> (el default de antes para None) y fallaba contra
             # 'expected' aunque la asignación es válida. Mismo mecanismo que
-            # ya usan LetStmt/ReturnStmt/argumentos de Call (ver NoneExpr en
-            # _infer), aplicado acá por primera vez a la asignación simple.
+            # ya usan LetStmt/ReturnStmt/argumentos de Call (una
+            # variante toma el tipo que se espera), aplicado acá por primera vez a la asignación simple.
             actual = self._infer(stmt.expr, env, fn, ret_ty, expected_ty=expected)
-            if not self._compatible(expected, actual, stmt.expr):
-                if getattr(stmt, "brazo_de_match", False):
-                    self._fail(f"un brazo del match da un {actual!r}, pero el match tiene "
-                               f"que dar un {expected!r}", stmt)
+            if not self._is_compatible(expected, actual, stmt.expr):
+                if getattr(stmt, "match_arm", False):
+                    self._fail(tr(f"an arm of the match gives a {actual!r}, but the match has "
+                               f"to give a {expected!r}",
+                        f"un brazo del match da un {actual!r}, pero el match tiene "
+                               f"que dar un {expected!r}"), stmt)
                 else:
-                    self._fail(f"asignación inválida: se esperaba {expected!r}, se dio {actual!r}"
-                               f"{self._pista(expected, actual)}", stmt)
+                    self._fail(tr(f"invalid assignment: expected {expected!r}, got {actual!r}"
+                               f"{self._hint(expected, actual)}",
+                        f"asignación inválida: se esperaba {expected!r}, se dio {actual!r}"
+                               f"{self._hint(expected, actual)}"), stmt)
             # 'a = b' con b: Vec<T>/Map<K,V>/struct mueve b: 'a' y 'b'
             # compartirían el mismo buffer (codegen copia el struct/puntero
             # tal cual en un '=' de C), y un uso posterior de 'b' mutaría por
@@ -1747,9 +2275,9 @@ class Checker:
             # exclusividad prohíbe. Mismo criterio que spawn/chan.send/
             # vec.push(struct)/map.set(value) (is_copy() + owned_alloc para
             # str).
-            if not getattr(stmt, "_reasigna_pedazo", False):
+            if not getattr(stmt, "_reassigns_slice", False):
                 # (`p = q` con dos pedazos: los dos miran el mismo buffer, que no es
-                # de ninguno; pedazos.py ya sigue a los dos, 2.5a)
+                # de ninguno; slices.py ya sigue a los dos, 2.5a)
                 self._move_if_needed(stmt.expr, actual, env)
             # Gemelo de la marca en LetStmt: 'elem = cuerpo.get(...)'
             # reasignando una variable ya declarada tiene que actualizar su marca de
@@ -1780,19 +2308,24 @@ class Checker:
                 owner = env._owner(stmt.target.name)
                 if owner is not None:
                     owner.moved.discard(stmt.target.name)
+                    owner.moved_by_payload.discard(stmt.target.name)
                     owner.moved = {m for m in owner.moved if not m.startswith(stmt.target.name + ".")}
-            elif camino_destino is not None:
-                env.revive_path(camino_destino)
+            elif path_target is not None:
+                env.revive_path(path_target)
             return
         if isinstance(stmt, ContinueStmt):
-            # los de un loop ya se bajaron (continuar.py): este está afuera
-            self._fail("'continue' fuera de un loop: solo se puede usar dentro de un "
-                       "while, while let o for", stmt)
+            # los de un loop ya se bajaron (continue_stmt.py): este está afuera
+            self._fail(tr("'continue' outside a loop: it can only be used inside a "
+                       "while, while let or for",
+                "'continue' fuera de un loop: solo se puede usar dentro de un "
+                       "while, while let o for"), stmt)
             return
         if isinstance(stmt, BreakStmt):
             if not self._loops:
-                self._fail("'break' fuera de un loop: solo se puede usar dentro de un "
-                           "while, while let o for", stmt)
+                self._fail(tr("'break' outside a loop: it can only be used inside a "
+                           "while, while let or for",
+                    "'break' fuera de un loop: solo se puede usar dentro de un "
+                           "while, while let o for"), stmt)
                 return
             # el estado de afuera del loop en este punto: es uno de los
             # estados con que se puede llegar a lo que sigue al loop
@@ -1801,171 +2334,117 @@ class Checker:
                                     for a in loop["ancestros"]])
             return
         if isinstance(stmt, IfStmt):
-            self._sin_arreglo(stmt.cond, "la condición de un 'if'")
+            self._no_fix(stmt.cond, tr("the condition of an 'if'",
+                "la condición de un 'if'"), value_if=True)
             cond_ty = self._infer(stmt.cond, env, fn, ret_ty)
             if cond_ty != T_BOOL:
-                self._fail(f"la condición de 'if' debe ser bool, no {cond_ty!r}", stmt.cond)
+                self._fail(tr(f"the 'if' condition must be bool, not {cond_ty!r}",
+                    f"la condición de 'if' debe ser bool, no {cond_ty!r}"), stmt.cond)
             # Las dos ramas se excluyen (ver _ramas_excluyentes).
-            def rama_then(child):
+            def branch_then(child):
                 self._check_block(stmt.then_block, child, fn, ret_ty)
                 return block_never_falls_through(stmt.then_block)
 
-            def rama_else(child):
+            def branch_else(child):
                 if stmt.else_block is None:
                     return False
                 self._check_block(stmt.else_block, child, fn, ret_ty)
                 return block_never_falls_through(stmt.else_block)
 
-            self._ramas_excluyentes(env, [rama_then, rama_else])
+            self._exclusive_branches(env, [branch_then, branch_else])
             return
         if isinstance(stmt, WhileStmt):
-            self._sin_arreglo(stmt.cond, "la condición de un 'while'")
+            self._no_fix(stmt.cond, tr("the condition of a 'while'",
+                "la condición de un 'while'"), value_if=True)
             cond_ty = self._infer(stmt.cond, env, fn, ret_ty)
             if cond_ty != T_BOOL:
-                self._fail(f"la condición de 'while' debe ser bool, no {cond_ty!r}", stmt.cond)
+                self._fail(tr(f"the 'while' condition must be bool, not {cond_ty!r}",
+                    f"la condición de 'while' debe ser bool, no {cond_ty!r}"), stmt.cond)
             self._check_loop_body(stmt, stmt.body, env, env.child(), fn, ret_ty)
             return
-        if isinstance(stmt, WhileLetStmt):
-            self._sin_arreglo(stmt.expr, "la cabecera de un 'while let'")
-            val_ty = self._infer(stmt.expr, env, fn, ret_ty)
-            # el match sobre un Result se baja a un while let Ok(x)
-            # (patron "Ok", solo lo pone enum_match; el usuario no lo escribe)
-            esperado_wl = RESULT if getattr(stmt, "patron", "Some") == "Ok" else OPTION_MARK
-            if val_ty.name != esperado_wl:
-                if getattr(stmt, "patron", None) is None:
-                    self._fail(f"'while let Some(...)' requiere un Option, se dio {val_ty!r}", stmt.expr)
-                # (de un match: el error ya lo dio su condición, ver match_sobre)
-                return
-            inner_env = env.child()
-            inner_ty = val_ty.args[0] if val_ty.args else T_I32
-            self._no_tapar_builtin(stmt.pattern, inner_ty, stmt)
-            inner_env.define(stmt.pattern, inner_ty, mut=False, kind="while let")
-            # Un Vec/Map prestado de una variable que el cuerpo mueve
-            # se liga como copia propia (los dos backends leen esta marca)
-            stmt.copia_ligada = bool(
-                isinstance(stmt.expr, Ident) and self._es_contenedor_movido(inner_ty)
-                and lugares.ligada_se_mueve(stmt.pattern, stmt.body.stmts, self._param_contenedor))
-            # Un Vec prestado de un lugar es, en el binario, un puntero al Vec de
-            # adentro (sentencias._gen_while_let_stmt). Si el cuerpo declara otra
-            # variable con el mismo nombre, el C no puede tener las dos: ahí la
-            # ligada también es una copia propia, en los dos backends
-            if inner_ty.name == VEC_MARK and Parser._is_place(stmt.expr):
-                raiz = pedazos.raiz_de(stmt.expr)
-                if pedazos._declara(stmt.body, stmt.pattern):
-                    stmt.copia_ligada = True
-                elif (raiz is not None and pedazos.menciona(stmt.body, raiz.name)
-                        and not pedazos.ligada_fija(stmt.pattern, stmt.body.stmts,
-                                                    getattr(self, "vec_fijos", {}))):
-                    # el cuerpo nombra a la variable del Option (puede reasignarla)
-                    # y además agranda o mueve lo ligado: no pueden ser el mismo Vec
-                    stmt.copia_ligada = True
-            if isinstance(stmt.expr, Ident) and inner_ty.name in self.structs:
-                inner_env.payload_of[stmt.pattern] = stmt.expr.name
-            elif isinstance(stmt.expr, FieldAccess) and inner_ty.name in self.structs:
-                camino_src = self._camino_campo(stmt.expr)
-                if camino_src is not None:
-                    inner_env.payload_of_camino[stmt.pattern] = camino_src
-            # Para simetría de lenguaje con struct/spawn: si lo
-            # que desestructura este 'while let' es un chan.recv() sobre
-            # Chan<str>, `stmt.pattern` queda dueña de un buffer de heap
-            # real (la copia que _chan_c_type fuerza en send(), ver
-            # ahí) -- marcarla owned_alloc hace que, si el cuerpo la
-            # reenvía (spawn/otro chan.send()), _move_if_needed la trate
-            # como movida en vez de dejarla reusable, igual que ya pasa con
-            # cualquier otro str fresco (concat/index, ver
-            # _is_fresh_str_concat).
-            # Mismo mark_owned_alloc de arriba, ahora también
-            # para 'while let Some(x) = v.pop()' sobre Vec<str> (ver
-            # parser.elemento_de_pop) -- sin esto, 'x' quedaba con el mismo
-            # hueco de sonido que _is_fresh_chan_str_recv ya había
-            # cerrado para Chan<str>.recv().
-            if inner_ty == T_STR and (
-                self._is_fresh_chan_str_recv(stmt.expr, env, fn, ret_ty)
-                or elemento_de_pop(stmt.expr, lambda e: self._infer(e, env, fn, ret_ty)) is not None
-            ):
-                inner_env.mark_owned_alloc(stmt.pattern)
-            # 'while let Some(e) = cuerpo.get(j)' (caso directo) o
-            # 'while let Some(e) = elem' con 'elem' ya marcada 'borrowed'
-            # (el patrón real de snake_completo.scar: 'elem' se llenó
-            # antes con 'cuerpo.get(...)') -- en cualquiera de los dos
-            # casos, 'e' es el mismo alias que sigue viviendo dentro de
-            # 'cuerpo', no un valor nuevo. Ver _is_borrowing_get/
-            # _move_if_needed para dónde se usa esta marca.
-            if self._is_ownable_inner(inner_ty) and (
-                self._is_borrowing_get(stmt.expr, env, fn, ret_ty)
-                or (isinstance(stmt.expr, Ident) and env.is_borrowed(stmt.expr.name))
-            ):
-                inner_env.mark_borrowed(stmt.pattern)
-            self._check_loop_body(stmt, stmt.body, env, inner_env, fn, ret_ty)
-            return
         if isinstance(stmt, ForStmt):
-            if getattr(getattr(stmt, "pedazo_for", None), "_for_fallido", False):
+            if getattr(getattr(stmt, "for_slice", None), "_for_failed", False):
                 return  # `for x in n` sobre algo que no recorre: el error ya está dicho
-            if getattr(stmt, "x_for", None):
-                self._copia_del_for(stmt, env)
-            self._sin_arreglo(stmt.start, "el rango de un 'for'")
-            self._sin_arreglo(stmt.end, "el rango de un 'for'")
+            if getattr(stmt, "for_x", None):
+                self._for_copy(stmt, env)
+            self._no_fix(stmt.start, tr("the range of a 'for'",
+                "el rango de un 'for'"))
+            self._no_fix(stmt.end, tr("the range of a 'for'",
+                "el rango de un 'for'"))
             start_ty = self._infer(stmt.start, env, fn, ret_ty)
             end_ty = self._infer(stmt.end, env, fn, ret_ty)
             var_ty = T_I32
             if not (start_ty.is_integer() and end_ty.is_integer()):
-                self._fail(f"el rango de 'for' debe ser de enteros (i32 o i64), se dio {start_ty!r}..{end_ty!r}", stmt)
+                self._fail(tr(f"the 'for' range must be of integers (i32 or i64), got {start_ty!r}..{end_ty!r}",
+                    f"el rango de 'for' debe ser de enteros (i32 o i64), se dio {start_ty!r}..{end_ty!r}"), stmt)
             else:
                 # i32..i32 da i32; si un extremo es i64, la variable es
                 # i64 y el otro extremo se amplía.
                 var_ty = numeric_result(start_ty, end_ty)
-                self._compatible(var_ty, start_ty, stmt.start)
-                self._compatible(var_ty, end_ty, stmt.end)
-            stmt.tipo_var = var_ty.name
+                self._is_compatible(var_ty, start_ty, stmt.start)
+                self._is_compatible(var_ty, end_ty, stmt.end)
+            stmt.var_type = var_ty.name
             inner_env = env.child()
             inner_env.define(stmt.var, var_ty, mut=False, kind="for")
             self._check_loop_body(stmt, stmt.body, env, inner_env, fn, ret_ty)
             return
-        self._fail(f"statement no soportado por el checker: {type(stmt).__name__}", stmt)
+        self._fail(tr(f"statement not supported by the checker: {type(stmt).__name__}",
+            f"statement no soportado por el checker: {type(stmt).__name__}"), stmt)
 
     # los tipos que cruzan la frontera de una librería (los mismos
     # de una extern fn)
-    _TIPOS_EXPORTABLES = ESCALARES_STR
+    _EXPORTABLE_TYPES = SCALAR_TYPES_STR
     # los elementos de un Vec que cruza la frontera
-    _ELEMENTOS_VEC_EXPORTABLES = ESCALARES
+    _EXPORTABLE_VEC_ELEMENTS = SCALAR_TYPES
 
-    def _exportable(self, ty):
+    def _is_exportable(self, ty):
         """Además de los escalares y str, un struct como el de una
         extern fn (no genérico, con campos i32/i64/f32/f64/bool: cruza por valor)
         y un Vec de i32/i64/f32/f64/bool (cruza como {datos, n})."""
-        if ty.name in self._TIPOS_EXPORTABLES:
+        if ty.name in self._EXPORTABLE_TYPES:
             return not ty.args
         if ty.name == VEC_MARK:
             return (len(ty.args) == 1 and not ty.args[0].args
-                    and ty.args[0].name in self._ELEMENTOS_VEC_EXPORTABLES)
-        if ty.name in self.structs and not ty.args and ty.name not in self.enums:
-            return self._cruza_ffi(ty)
+                    and ty.args[0].name in self._EXPORTABLE_VEC_ELEMENTS)
+        if ty.name in self.structs and not ty.args:
+            return self._crosses_ffi(ty)
         return False
 
-    _EXPORTABLES_TEXTO = (", ".join(ESCALARES_STR) + ", un struct con campos " + "/".join(ESCALARES)
-                          + " o un Vec de " + "/".join(ESCALARES))
+    @staticmethod
+    def _exportable_text():
+        escalares = "/".join(SCALAR_TYPES)
+        return (", ".join(SCALAR_TYPES_STR)
+                + tr(f", a struct with fields {escalares} or a Vec of {escalares}",
+                     f", un struct con campos {escalares} o un Vec de {escalares}"))
 
-    def _check_exportada(self, decl):
+    def _check_exported(self, decl):
         """Una `export fn` se llama desde otro lenguaje (C, Python
         con ctypes): sus parámetros y su retorno son i32, i64, f32, f64, bool o
         str (o no devuelve nada), un struct de campos escalares o un Vec de
         escalares; no es genérica y no es main."""
         if decl.name == "main":
-            self._fail("'main' no se exporta: una librería no tiene main", decl)
+            self._fail(tr("'main' is not exported: a library has no main",
+                "'main' no se exporta: una librería no tiene main"), decl)
             return
         if decl.type_params:
-            self._fail(f"'{decl.name}' es genérica: una fn exportada tiene tipos fijos "
-                       f"(otro lenguaje no puede elegir el T)", decl)
+            self._fail(tr(f"'{decl.name}' is generic: an exported fn has fixed types "
+                       f"(another language cannot choose the T)",
+                f"'{decl.name}' es genérica: una fn exportada tiene tipos fijos "
+                       f"(otro lenguaje no puede elegir el T)"), decl)
             return
-        permitidos = self._EXPORTABLES_TEXTO
+        allowed = self._exportable_text()
         for p in decl.params:
-            if p.type_ann is None or not self._exportable(p.type_ann):
-                self._fail(f"'{decl.name}': el parámetro '{p.name}' es {p.type_ann!r}; una fn "
-                           f"exportada solo recibe {permitidos}", p)
+            if p.type_ann is None or not self._is_exportable(p.type_ann):
+                self._fail(tr(f"'{decl.name}': the parameter '{p.name}' is {p.type_ann!r}; an exported "
+                           f"fn only receives {allowed}",
+                    f"'{decl.name}': el parámetro '{p.name}' es {p.type_ann!r}; una fn "
+                           f"exportada solo recibe {allowed}"), p)
         rt = decl.return_type
-        if rt is not None and rt != T_VOID and not self._exportable(rt):
-            self._fail(f"'{decl.name}' devuelve {rt!r}; una fn exportada devuelve {permitidos} "
-                       f"o nada", decl)
+        if rt is not None and rt != T_VOID and not self._is_exportable(rt):
+            self._fail(tr(f"'{decl.name}' returns {rt!r}; an exported fn returns {allowed} "
+                       f"or nothing",
+                f"'{decl.name}' devuelve {rt!r}; una fn exportada devuelve {allowed} "
+                       f"o nada"), decl)
 
     def _check_loop_body(self, stmt, body, env, inner_env, fn, ret_ty):
         """El cuerpo de un loop se revisa una sola vez, pero corre muchas:
@@ -1973,10 +2452,7 @@ class Checker:
         xs.push(v) }`) metería el mismo objeto tres veces (un alias en el
         intérprete, use-after-free en el nativo). La regla: lo que una vuelta deja movido (y no volvió a asignar) es de
         afuera, así que la vuelta siguiente lo volvería a usar: error. Una
-        rama que siempre hace `return` no cuenta (no hay vuelta siguiente), y
-        el contenido sacado de un `while let Some(x) = o` tampoco (o queda en
-        None). Tampoco un loop que corre una sola vez (`while let Some(x) = o
-        { o = None ... }`).
+        rama que siempre hace `return` no cuenta (no hay vuelta siguiente).
 
         Límite conocido: un PARÁMETRO movido dentro de un `if` del loop (solo
         en una de las ramas) no se rechaza, porque no se puede saber sin
@@ -1986,21 +2462,21 @@ class Checker:
         tiempo de ejecución. Una variable local en la misma
         situación sí es un error: el nativo no la sigue así (la liberaba en
         la otra rama y la vuelta siguiente la usaba liberada)."""
-        ancestros = []
+        ancestors = []
         e = env
         while e is not None:
-            ancestros.append(e)
+            ancestors.append(e)
             e = e.parent
-        antes = [(set(a.moved), set(a.moved_por_payload)) for a in ancestros]
-        entrada = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestros]
-        self._loops.append({"ancestros": ancestros, "salidas": []})
+        before = [set(a.moved) for a in ancestors]
+        input_ = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
+        self._loops.append({"ancestros": ancestors, "salidas": []})
         try:
             self._check_block(body, inner_env, fn, ret_ty)
         finally:
             loop = self._loops.pop()
-        sigue = not block_never_falls_through(body)
-        if sigue and not self._corre_una_vez(stmt):
-            self._check_vuelta_siguiente(stmt, ancestros, antes, fn, ret_ty, body, inner_env)
+        keeps = not block_never_falls_through(body)
+        if keeps:
+            self._check_next_iteration(stmt, ancestors, before, fn, ret_ty, body, inner_env)
         # Después del loop se puede llegar (1) sin haber corrido
         # ninguna vuelta, (2) al terminar una vuelta (si el cuerpo llega a
         # su final) o (3) por cada `break`. Lo movido en cualquiera de esos
@@ -2008,15 +2484,15 @@ class Checker:
         # solo contaba (2): `xs.push(d); while c { d = D {} }; print(d.a)`
         # pasaba el checker y, con c falso de entrada, el nativo leía d ya
         # liberada.
-        estados = [entrada] + loop["salidas"]
-        if sigue:
-            estados.append([(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestros])
-        for k, a in enumerate(ancestros):
-            a.moved = set().union(*(est[k][0] for est in estados))
-            a.borrowed = set().union(*(est[k][1] for est in estados))
-            a.owned_alloc = set().union(*(est[k][2] for est in estados))
+        states = [input_] + loop["salidas"]
+        if keeps:
+            states.append([(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors])
+        for k, a in enumerate(ancestors):
+            a.moved = set().union(*(est[k][0] for est in states))
+            a.borrowed = set().union(*(est[k][1] for est in states))
+            a.owned_alloc = set().union(*(est[k][2] for est in states))
 
-    def _check_vuelta_siguiente(self, stmt, ancestros, antes, fn, ret_ty=None, body=None, inner_env=None):
+    def _check_next_iteration(self, stmt, ancestors, before, fn, ret_ty=None, body=None, inner_env=None):
         """Lo que una vuelta deja movido es de afuera, así
         que la vuelta siguiente empieza con eso movido. Se sigue el estado de
         cada variable a lo largo del cuerpo con una segunda pasada que arranca
@@ -2035,183 +2511,207 @@ class Checker:
         # un campo movido ("v.x") sigue con la regla simple (error, salvo
         # el de un parámetro en una sola rama); la segunda pasada es para
         # variables enteras
-        self._error_vuelta_simple(stmt, ancestros, antes, params, solo_campos=self._vuelta is None and body is not None)
-        nuevos = {}
-        for a, (mv, pp) in zip(ancestros, antes):
+        self._simple_loop_error(stmt, ancestors, before, params, only_fields=self._loop_pass is None and body is not None)
+        new = {}
+        for a, mv in zip(ancestors, before):
             for n in a.moved - mv:
-                if n in a.moved_por_payload or "." in n:
+                if "." in n or n in a.moved_by_payload:
                     continue
-                nuevos[n] = (id(a), n) in self._mov_condicional
-        if not nuevos or body is None or self._vuelta is not None:
+                new[n] = (id(a), n) in self._conditional_move
+        if not new or body is None or self._loop_pass is not None:
             return
         # para el codegen: las variables de afuera que el cuerpo mueve (un nodo
         # que las nombra; sobrevive al renombre de nombres_c). Su dueña pasa a
         # depender de un flag en tiempo de ejecución durante el loop.
-        stmt.mueve_de_afuera = [self._donde_mov[n][0] for n in sorted(nuevos)
-                                if n in self._donde_mov and isinstance(self._donde_mov[n][0], Ident)]
+        stmt.moves_from_outside = [self._moved_where[n][0] for n in sorted(new)
+                                if n in self._moved_where and isinstance(self._moved_where[n][0], Ident)]
         # la segunda pasada: misma cadena de ancestros, con lo nuevo movido
-        guardado = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestros]
-        n_errores = len(self.errors)
-        self._vuelta = {"cond": {n for n, c in nuevos.items() if c},
-                        "defi": {n for n, c in nuevos.items() if not c},
+        saved = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
+        n_errors = len(self.errors)
+        self._loop_pass = {"cond": {n for n, c in new.items() if c},
+                        "defi": {n for n, c in new.items() if not c},
                         "errores": [], "vistas": set(), "loop": stmt}
-        self._loops.append({"ancestros": ancestros, "salidas": []})
+        self._loops.append({"ancestros": ancestors, "salidas": []})
         try:
             if isinstance(stmt, WhileStmt):
                 self._infer(stmt.cond, inner_env.parent, fn, ret_ty)
-            self._check_block(body, inner_env.child() if inner_env is not None else ancestros[0].child(), fn, ret_ty)
+            self._check_block(body, inner_env.child() if inner_env is not None else ancestors[0].child(), fn, ret_ty)
         finally:
             self._loops.pop()
-            vuelta = self._vuelta
-            self._vuelta = None
-            del self.errors[n_errores:]
-            for a, (mv, br, oa) in zip(ancestros, guardado):
+            iteration = self._loop_pass
+            self._loop_pass = None
+            del self.errors[n_errors:]
+            for a, (mv, br, oa) in zip(ancestors, saved):
                 a.moved, a.borrowed, a.owned_alloc = mv, br, oa
-        self.errors.extend(vuelta["errores"])
+        self.errors.extend(iteration["errores"])
 
-    def _error_vuelta_simple(self, stmt, ancestros, antes, params, solo_campos=False):
+    def _simple_loop_error(self, stmt, ancestors, before, params, only_fields=False):
         """La regla simple: lo que la vuelta deja movido (salvo un
         parámetro movido en una sola rama) es un error. Con `solo_campos`,
         solo para los campos movidos ("v.x"); las variables enteras las
         sigue la segunda pasada (_check_vuelta_siguiente)."""
-        for a, (mv, pp) in zip(ancestros, antes):
-            nuevos = sorted(n for n in a.moved - mv
-                            if n not in a.moved_por_payload
-                            and (not solo_campos or "." in n)
-                            and not ((id(a), n) in self._mov_condicional and n.split(".")[0] in params))
-            for n in nuevos:
-                nodo, motivo = self._donde_mov.get(n.split(".")[0], (stmt, None))
-                if nodo is None:
-                    nodo = stmt
-                donde = ""
-                if nodo is not stmt and getattr(stmt, "line", None):
-                    donde = f" del loop de la línea {stmt.line}"
+        for a, mv in zip(ancestors, before):
+            new = sorted(n for n in a.moved - mv
+                            if (not only_fields or "." in n or n in a.moved_by_payload)
+                            and not ((id(a), n) in self._conditional_move and n.split(".")[0] in params
+                                     and n not in a.moved_by_payload))
+            for n in new:
+                node, reason = self._moved_where.get(n.split(".")[0], (stmt, None))
+                if node is None:
+                    node = stmt
+                where = ""
+                if node is not stmt and getattr(stmt, "line", None):
+                    where = tr(f" the loop on line {stmt.line}", f" del loop de la línea {stmt.line}")
                 self._fail(
-                    f"'{n}' se mueve acá, adentro{donde}, pero es de afuera: la "
-                    f"vuelta siguiente lo volvería a usar ya movido"
-                    + (f" ({motivo})." if motivo else ".")
-                    + " Se arregla moviéndolo una sola vez fuera del loop, "
-                    f"guardando una copia, o reasignándolo antes de terminar la vuelta",
-                    nodo,
+                    tr(f"'{n}' is moved here, inside{where}, but it is from outside: the "
+                    f"next iteration would use it again already moved",
+                        f"'{n}' se mueve acá, adentro{where}, pero es de afuera: la "
+                    f"vuelta siguiente lo volvería a usar ya movido")
+                    + (f" ({reason})." if reason else ".")
+                    + tr(" It is fixed by moving it only once outside the loop, "
+                    f"keeping a copy, or reassigning it before the iteration ends",
+                        " Se arregla moviéndolo una sola vez fuera del loop, "
+                    f"guardando una copia, o reasignándolo antes de terminar la vuelta"),
+                    node,
                 )
                 a.moved.discard(n)  # un solo error por variable
 
-    def _uso_en_vuelta(self, nombre, expr):
+    def _use_in_loop(self, name, expr):
         """En la segunda pasada de un loop, `nombre` se usa estando
         movido por la vuelta anterior. True si eso se resolvió acá (error de
         la vuelta, o comprobación en tiempo de ejecución) y el llamador no
         tiene que dar el error de siempre."""
-        v = self._vuelta
+        v = self._loop_pass
         if v is None:
             return False
-        if nombre in v["cond"]:
-            expr.verificar_movida = True
+        if name in v["cond"]:
+            expr.check_moved_flag = True
             return True
-        if nombre in v["defi"]:
-            if nombre not in v["vistas"]:
-                v["vistas"].add(nombre)
-                nodo, motivo = self._donde_mov.get(nombre, (None, None))
-                linea = getattr(nodo, "line", None)
+        if name in v["defi"]:
+            if name not in v["vistas"]:
+                v["vistas"].add(name)
+                node, reason = self._moved_where.get(name, (None, None))
+                line = getattr(node, "line", None)
                 loop_l = getattr(v["loop"], "line", None)
-                del_loop = f" del loop de la línea {loop_l}" if loop_l else ""
-                if linea is None or linea == getattr(expr, "line", None):
+                of_loop = tr(f" the loop on line {loop_l}", f" del loop de la línea {loop_l}") if loop_l else ""
+                if line is None or line == getattr(expr, "line", None):
                     # se mueve y se vuelve a usar en el mismo lugar (`xs.push(v)`)
-                    texto = (f"'{nombre}' se mueve acá, adentro{del_loop}, pero es de afuera: la "
-                             f"vuelta siguiente lo volvería a usar ya movido")
+                    text = (tr(f"'{name}' is moved here, inside{of_loop}, but it is from outside: the "
+                             f"next iteration would use it again already moved",
+                        f"'{name}' se mueve acá, adentro{of_loop}, pero es de afuera: la "
+                             f"vuelta siguiente lo volvería a usar ya movido"))
                 else:
-                    texto = (f"'{nombre}' se mueve en la línea {linea}, adentro{del_loop}, y en la "
-                             f"vuelta siguiente se usa acá antes de darle otro valor")
+                    text = (tr(f"'{name}' is moved on line {line}, inside{of_loop}, and in the "
+                             f"next iteration it is used here before getting another value",
+                        f"'{name}' se mueve en la línea {line}, adentro{of_loop}, y en la "
+                             f"vuelta siguiente se usa acá antes de darle otro valor"))
                 v["errores"].append(TypeError_(
-                    texto + (f" ({motivo})." if motivo else ".")
-                    + " Se arregla moviéndolo una sola vez fuera del loop, guardando una "
-                    f"copia, o dándole otro valor antes de usarlo en cada vuelta",
-                    getattr(expr, "line", None), getattr(expr, "col", None), getattr(expr, "archivo", None)))
+                    text + (f" ({reason})." if reason else ".")
+                    + tr(" It is fixed by moving it only once outside the loop, keeping a "
+                    f"copy, or giving it another value before using it in each iteration",
+                        " Se arregla moviéndolo una sola vez fuera del loop, guardando una "
+                    f"copia, o dándole otro valor antes de usarlo en cada vuelta"),
+                    getattr(expr, "line", None), getattr(expr, "col", None), getattr(expr, "source_file", None)))
             return True
         return False
 
     @staticmethod
-    def _corre_una_vez(stmt):
-        """`while let Some(x) = o { ... }` cuyo cuerpo hace `o = None` fuera de
-        cualquier if: la condición de la vuelta siguiente es falsa."""
-        if not (isinstance(stmt, WhileLetStmt) and isinstance(stmt.expr, Ident)):
-            return False
-        return any(isinstance(st, AssignStmt) and isinstance(st.target, Ident)
-                   and st.target.name == stmt.expr.name and isinstance(st.expr, NoneExpr)
-                   for st in stmt.body.stmts)
-
-    @staticmethod
-    def _pista(esperado, dado):
+    def _hint(expected, given):
         """La conversión que hay que escribir cuando un
         número no calza donde va (nunca se hace sola si puede perder algo)."""
-        if esperado is None or dado is None:
+        if expected is None or given is None:
             return ""
-        par = (esperado.name, dado.name)
-        if par == ("i32", "i64"):
-            return " (convierte con to_i32(...), que es un panic si el valor no cabe)"
-        if par == ("i32", "f64"):
-            return " (convierte con to_i32(...), que trunca hacia cero)"
-        if par == ("i64", "f64"):
-            return " (convierte con to_i64(...), que trunca hacia cero)"
-        if par == ("f64", "i64"):
-            return " (convierte con to_f64(...); de i64 a f64 se puede perder precisión)"
-        if par == ("f32", "f64"):
-            return " (convierte con to_f32(...), que redondea al f32 más cercano)"
-        if esperado.name == "f32" and dado.name in ENTEROS and not se_amplia(dado.name, "f32"):
-            return (" (convierte con to_f32(...); un f32 guarda enteros exactos solo "
-                    "hasta 16777216)")
-        if esperado.name == "f64" and dado.name in ("i64", "u64"):
-            return (" (convierte con to_f64(...); un f64 guarda enteros exactos solo "
-                    "hasta 9007199254740992)")
-        if par in (("i32", "f32"), ("i64", "f32")):
-            return f" (convierte con to_{esperado.name}(...), que trunca hacia cero)"
-        if esperado.name in SIN_SIGNO and dado.name in NUMERICOS:
-            lo, hi = INT_RANGES[esperado.name]
-            trunca = ", y de un decimal trunca hacia cero" if dado.is_float() else ""
-            return (f" (convierte con to_{esperado.name}(...), que es un panic si el valor no "
-                    f"está entre {lo} y {hi}{trunca})")
-        if esperado.name in ENTEROS and dado.name in ENTEROS and not se_amplia(dado.name, esperado.name):
+        pair = (expected.name, given.name)
+        if pair == ("i32", "i64"):
+            return tr(" (convert with to_i32(...), which panics if the value does not fit)",
+                " (convierte con to_i32(...), que es un panic si el valor no cabe)")
+        if pair == ("i32", "f64"):
+            return tr(" (convert with to_i32(...), which truncates toward zero)",
+                " (convierte con to_i32(...), que trunca hacia cero)")
+        if pair == ("i64", "f64"):
+            return tr(" (convert with to_i64(...), which truncates toward zero)",
+                " (convierte con to_i64(...), que trunca hacia cero)")
+        if pair == ("f64", "i64"):
+            return tr(" (convert with to_f64(...); from i64 to f64 precision can be lost)",
+                " (convierte con to_f64(...); de i64 a f64 se puede perder precisión)")
+        if pair == ("f32", "f64"):
+            return tr(" (convert with to_f32(...), which rounds to the nearest f32)",
+                " (convierte con to_f32(...), que redondea al f32 más cercano)")
+        if expected.name == "f32" and given.name in INTEGER_TYPES and not widens_to(given.name, "f32"):
+            return (tr(" (convert with to_f32(...); an f32 stores exact integers only "
+                    "up to 16777216)",
+                " (convierte con to_f32(...); un f32 guarda enteros exactos solo "
+                    "hasta 16777216)"))
+        if expected.name == "f64" and given.name in ("i64", "u64"):
+            return (tr(" (convert with to_f64(...); an f64 stores exact integers only "
+                    "up to 9007199254740992)",
+                " (convierte con to_f64(...); un f64 guarda enteros exactos solo "
+                    "hasta 9007199254740992)"))
+        if pair in (("i32", "f32"), ("i64", "f32")):
+            return tr(f" (convert with to_{expected.name}(...), which truncates toward zero)",
+                f" (convierte con to_{expected.name}(...), que trunca hacia cero)")
+        if expected.name in UNSIGNED_TYPES and given.name in NUMERIC_TYPES:
+            lo, hi = INT_RANGES[expected.name]
+            truncates = tr(", and from a decimal it truncates toward zero",
+                ", y de un decimal trunca hacia cero") if given.is_float() else ""
+            return (tr(f" (convert with to_{expected.name}(...), which panics if the value is not "
+                    f"between {lo} and {hi}{truncates})",
+                f" (convierte con to_{expected.name}(...), que es un panic si el valor no "
+                    f"está entre {lo} y {hi}{truncates})"))
+        if expected.name in INTEGER_TYPES and given.name in INTEGER_TYPES and not widens_to(given.name, expected.name):
             # u32 donde va un i32, por ejemplo: puede no caber
-            return f" (convierte con to_{esperado.name}(...), que es un panic si el valor no cabe)"
+            return tr(f" (convert with to_{expected.name}(...), which panics if the value does not fit)",
+                f" (convierte con to_{expected.name}(...), que es un panic si el valor no cabe)")
         return ""
 
-    def _fallo_i64_f64(self, expr, l=None, r=None, que=None):
+    def _fail_i64_f64(self, expr, l=None, r=None, que=None):
         """Dos números que no se mezclan solos: i64 con f64, o f32 con un entero."""
         que = que or f"'{expr.op}'"
         if l is not None and r is not None and "f32" in (l.name, r.name):
-            entero = r.name if l.name == "f32" else l.name
+            integer = r.name if l.name == "f32" else l.name
             self._fail(
-                f"{que} entre f32 y {entero}: convierte el entero con to_f32() (un f32 "
-                f"guarda enteros exactos solo hasta 16777216)", expr)
+                tr(f"{que} between f32 and {integer}: convert the integer with to_f32() (an f32 "
+                f"stores exact integers only up to 16777216)",
+                    f"{que} entre f32 y {integer}: convierte el entero con to_f32() (un f32 "
+                f"guarda enteros exactos solo hasta 16777216)"), expr)
             return
-        if l is not None and r is not None and l.name in ENTEROS and r.name in ENTEROS:
+        if l is not None and r is not None and l.name in INTEGER_TYPES and r.name in INTEGER_TYPES:
             # u32 con i32: ninguno cabe entero en el otro; el que contiene a los
             # dos es i64. u64 con i32 o i64: no hay ninguno que contenga a los
             # dos (tarea 3.5), queda pasar uno al tipo del otro
-            comun = next((t for t in ENTEROS + ("f64",)
-                          if all(x.name == t or se_amplia(x.name, t) for x in (l, r))), None)
-            if comun is None:
+            common = next((t for t in INTEGER_TYPES + ("f64",)
+                          if all(x.name == t or widens_to(x.name, t) for x in (l, r))), None)
+            if common is None:
                 self._fail(
-                    f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro, y no hay "
+                    tr(f"{que} between {l.name} and {r.name}: neither converts to the other on its own, and there is no "
+                    f"integer where both fit. Convert one to the other's type: "
+                    f"to_{l.name}() or to_{r.name}() (they panic if the value does not fit)",
+                        f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro, y no hay "
                     f"un entero donde quepan los dos. Convierte uno al tipo del otro: "
-                    f"to_{l.name}() o to_{r.name}() (son un panic si el valor no cabe)", expr)
+                    f"to_{l.name}() o to_{r.name}() (son un panic si el valor no cabe)"), expr)
                 return
             self._fail(
-                f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro (podría no "
-                f"caber). Convierte los dos con to_{comun}(), o uno al tipo del otro "
-                f"(to_{l.name}() o to_{r.name}(), que son un panic si no cabe)", expr)
+                tr(f"{que} between {l.name} and {r.name}: neither converts to the other on its own (it might not "
+                f"fit). Convert both with to_{common}(), or one to the other's type "
+                f"(to_{l.name}() or to_{r.name}(), which panic if it does not fit)",
+                    f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro (podría no "
+                f"caber). Convierte los dos con to_{common}(), o uno al tipo del otro "
+                f"(to_{l.name}() o to_{r.name}(), que son un panic si no cabe)"), expr)
             return
         self._fail(
-            f"{que} entre i64 y f64: convierte uno de los dos con to_f64() o "
-            f"to_i64() (de i64 a f64 se puede perder precisión)", expr)
+            tr(f"{que} between i64 and f64: convert one of them with to_f64() or "
+            f"to_i64() (from i64 to f64 precision can be lost)",
+                f"{que} entre i64 y f64: convierte uno de los dos con to_f64() o "
+            f"to_i64() (de i64 a f64 se puede perder precisión)"), expr)
 
-    def _literal_al_tipo(self, expr, tipo, al_lado=False):
+    def _literal_to_type(self, expr, kind, beside=False):
         """Un número escrito toma el tipo que se espera o el de lo que tiene al
         lado, en los tipos de LITERAL_SE_ADAPTA (f32, u8, u32): si `expr` es uno,
         queda marcado y devuelve True. Para un entero (`b + 1` con b: u8), el
         número tiene que ser entero y caber; si no cabe es un error. Un decimal
         al lado de un u8 no se adapta (`b * 0.5` es f64)."""
-        if tipo == "f32":
-            return self._literal_a_f32(expr)
+        if kind == "f32":
+            return self._literal_to_f32(expr)
         if isinstance(expr, NumLit):
             v = expr.value
         elif (isinstance(expr, UnaryOp) and expr.op == "-" and isinstance(expr.expr, NumLit)):
@@ -2220,17 +2720,18 @@ class Checker:
             return False
         if isinstance(v, float):
             return False
-        if not literal_entero_cabe(v, tipo) and int_literal_type(v) is not None:
+        if not int_literal_fits(v, kind) and int_literal_type(v) is not None:
             # (uno que no entra en ningún entero ya tuvo su error al inferirlo)
-            lo, hi = INT_RANGES[tipo]
-            self._fail(f"el número {_escrito(expr)} no entra en un {tipo} (va de {lo} a {hi})", expr)
-        expr.tipo_int = tipo
+            lo, hi = INT_RANGES[kind]
+            self._fail(tr(f"the number {_written(expr)} does not fit in a {kind} (it goes from {lo} to {hi})",
+                f"el número {_written(expr)} no entra en un {kind} (va de {lo} a {hi})"), expr)
+        expr.int_type = kind
         if isinstance(expr, UnaryOp):
-            expr.expr.tipo_int = tipo
-            expr.literal_plegado = v
+            expr.expr.int_type = kind
+            expr.folded_literal = v
         return True
 
-    def _literal_a_f32(self, expr):
+    def _literal_to_f32(self, expr):
         """Un literal toma el tipo que se espera: si `expr` es un número escrito
         (`0.5`, `2`, `-1.5`), queda marcado como f32 con su valor ya redondeado
         (Node.lit_f32) y devuelve True. Uno entero tiene que caber exacto."""
@@ -2240,44 +2741,48 @@ class Checker:
             v = -expr.expr.value
         else:
             return False
-        r = literal_f32(v)
+        r = f32_literal(v)
         if r is None:
             if isinstance(v, float):
-                self._fail(f"literal fuera de rango: {v} no entra en un f32 (el máximo "
-                           f"es 3.4028235e+38)", expr)
+                self._fail(tr(f"literal out of range: {v} does not fit in an f32 (the maximum "
+                           f"is 3.4028235e+38)",
+                    f"literal fuera de rango: {v} no entra en un f32 (el máximo "
+                           f"es 3.4028235e+38)"), expr)
             else:
-                self._fail(f"el entero {v} no se puede escribir exacto como f32 (un f32 "
-                           f"guarda enteros exactos solo hasta 16777216)", expr)
+                self._fail(tr(f"the integer {v} cannot be written exactly as f32 (an f32 "
+                           f"stores exact integers only up to 16777216)",
+                    f"el entero {v} no se puede escribir exacto como f32 (un f32 "
+                           f"guarda enteros exactos solo hasta 16777216)"), expr)
             r = 0.0
         expr.lit_f32 = r
-        expr.tipo_int = None
+        expr.int_type = None
         return True
 
-    def _literales_al_lado(self, expr, l, r, tipos=LITERAL_SE_ADAPTA):
+    def _adjacent_literals(self, expr, l, r, kinds=LITERAL_ADAPTS):
         """En `a op b` con un lado de un tipo de `tipos` (de LITERAL_SE_ADAPTA:
         f32, u8) y el otro un número escrito, el número es de ese tipo (`x * 0.5`
         con x: f32 no se va a f64; `b + 1` con b: u8 es u8). Devuelve (l, r)."""
-        if l.name in tipos and r != l and r.is_numeric() \
-                and self._literal_al_tipo(expr.right, l.name, al_lado=True):
+        if l.name in kinds and r != l and r.is_numeric() \
+                and self._literal_to_type(expr.right, l.name, beside=True):
             return l, l
-        if r.name in tipos and l != r and l.is_numeric() \
-                and self._literal_al_tipo(expr.left, r.name, al_lado=True):
+        if r.name in kinds and l != r and l.is_numeric() \
+                and self._literal_to_type(expr.left, r.name, beside=True):
             return r, r
         return l, r
 
-    def _resultado_numerico(self, expr, l, r):
+    def _numeric_result(self, expr, l, r):
         """Tipo de una cuenta entre dos números (ver numeric_result).
         Se anota en el nodo (tipo_int) cuando es entera: el intérprete y el
         nativo desbordan con el rango de ESE tipo."""
         ty = numeric_result(l, r)
         if ty is None:
-            self._fallo_i64_f64(expr, l, r)
+            self._fail_i64_f64(expr, l, r)
             return T_F32 if "f32" in (l.name, r.name) else T_I64
         if ty.is_integer():
-            expr.tipo_int = ty.name
+            expr.int_type = ty.name
         return ty
 
-    def _compatible(self, expected: TypeAnn, actual: TypeAnn, expr=None) -> bool:
+    def _is_compatible(self, expected: TypeAnn, actual: TypeAnn, expr=None) -> bool:
         if expected == actual:
             return True
         # Task<T> es cualquier tarea que da T: el handle de una tarea con nombre
@@ -2294,7 +2799,7 @@ class Checker:
             # C la hace sola; el intérprete marca el valor como i64 (para que
             # una cuenta posterior desborde en 64 bits y no en 32).
             if expr is not None:
-                expr.promover_i64 = True
+                expr.promote_i64 = True
             return True
         if expected == T_F64 and actual == T_I32:
             # C convierte solo; el intérprete
@@ -2302,56 +2807,56 @@ class Checker:
             # de `0.0`, y una división posterior podía ser entera). Se marca
             # la expresión y el intérprete la convierte al evaluarla.
             if expr is not None:
-                expr.promover_f64 = True
+                expr.promote_f64 = True
             return True
         if expected == T_F64 and actual == T_F32:
             # f32 -> f64 no pierde nada: todo f32 es exactamente un f64.
             if expr is not None:
-                expr.promover_f64 = True
+                expr.promote_f64 = True
             return True
         if expected == T_F32 and actual in (T_F64, T_I32, T_I64) and expr is not None:
             # un número escrito toma el tipo que se espera (`let x: f32 = 0.5`)
-            if self._literal_a_f32(expr):
+            if self._literal_to_f32(expr):
                 return True
-        if (expected.name in LITERAL_SE_ADAPTA and expected.name != "f32" and not expected.args
+        if (expected.name in LITERAL_ADAPTS and expected.name != "f32" and not expected.args
                 and actual.name in ("i32", "i64") and expr is not None):
             # `let b: u8 = 200`: el número escrito es u8 (y tiene que caber)
-            if self._literal_al_tipo(expr, expected.name):
+            if self._literal_to_type(expr, expected.name):
                 return True
         if (expected.name in ("i32", "i64") and actual == T_U64 and expr is not None
-                and _valor_literal_entero(expr) is not None):
+                and _int_literal_value(expr) is not None):
             # `let a: i64 = 18446744073709551615`: el número es u64 porque no cabe
             # en un i64 (tarea 3.5); sugerir to_i64(...) sería un panic seguro
             lo, hi = INT_RANGES[expected.name]
-            self._fail(f"el número {_escrito(expr)} no entra en un {expected.name} (va de {lo} a "
-                       f"{hi}); si tiene que ser así de grande y no tiene signo, el tipo es u64",
+            self._fail(tr(f"the number {_written(expr)} does not fit in a {expected.name} (it goes from {lo} to "
+                       f"{hi}); if it has to be this large and has no sign, the type is u64",
+                f"el número {_written(expr)} no entra en un {expected.name} (va de {lo} a "
+                       f"{hi}); si tiene que ser así de grande y no tiene signo, el tipo es u64"),
                        expr)
             return True
         if (expected == T_I32 and actual == T_I64 and expr is not None
-                and _valor_literal_entero(expr) is not None):
+                and _int_literal_value(expr) is not None):
             # `let a: i32 = 4294967295` (o 0xFFFFFFFF): el número no cabe. Antes el
             # mensaje sugería to_i32(...), que con ese número es un panic seguro.
             lo, hi = INT_RANGES["i32"]
-            self._fail(f"el número {_escrito(expr)} no entra en un i32 (va de {lo} a {hi}); "
-                       f"si tiene que ser así de grande, el tipo es i64 (o u32, si no tiene signo)",
+            self._fail(tr(f"the number {_written(expr)} does not fit in an i32 (it goes from {lo} to {hi}); "
+                       f"if it has to be this large, the type is i64 (or u32, if it has no sign)",
+                f"el número {_written(expr)} no entra en un i32 (va de {lo} a {hi}); "
+                       f"si tiene que ser así de grande, el tipo es i64 (o u32, si no tiene signo)"),
                        expr)
             return True
-        if (expected.name in NUMERICOS and actual.name in NUMERICOS and not expected.args
-                and not actual.args and se_amplia(actual.name, expected.name)):
+        if (expected.name in NUMERIC_TYPES and actual.name in NUMERIC_TYPES and not expected.args
+                and not actual.args and widens_to(actual.name, expected.name)):
             # una ampliación que no pierde nada y que no está arriba (u8 -> i32,
             # i64, f32, f64): el intérprete convierte el valor al evaluarlo
             # (Node.promover_a); C la hace sola
             if expr is not None:
-                expr.promover_a = expected.name
+                expr.promote_to = expected.name
             return True
         # La misma ampliación adentro de un Some/Ok recién armado
         # (`let o: Option<i64> = Some(5)`, `return Ok(0)` en una fn -> Result<f64>):
         # lo que se amplía es el valor de adentro, y el Some/Ok toma el tipo
         # esperado (el codegen lo lee de la marca, ver Codegen.infer).
-        if (isinstance(expr, (SomeExpr, OkExpr)) and expected.name == actual.name
-                and expected.name in (OPTION_MARK, RESULT)
-                and len(expected.args) == 1 and len(actual.args) == 1):
-            return self._compatible(expected.args[0], actual.args[0], expr.expr)
         # void tolera cualquier cosa que no se usa (permisivo a propósito en el prototipo)
         if expected == T_VOID:
             return True
@@ -2375,15 +2880,16 @@ class Checker:
         bound = getattr(fn, "type_bounds", {}).get(ty.name)
         return BOUND_OPS.get(bound, set())
 
-    @staticmethod
-    def _toma_tipo_de_donde_va(expr) -> bool:
+    def _takes_target_type(self, expr) -> bool:
         """Un valor cuyo tipo sale de donde va y no de sí mismo: `vec_new()`,
-        `map_new()`, `chan_new()`, `None` o `[]`."""
-        if isinstance(expr, NoneExpr):
+        `map_new()`, `chan_new()`, `None`, `[]`, o una variante de un enum
+        genérico que no fija todas sus T (`Nada` de un Quizas<T>; la misma regla
+        que el None, Paso 7c)."""
+        if self._needs_expected_enum(expr):
             return True
         if isinstance(expr, ArrayLit) and not expr.elems:
             return True
-        return isinstance(expr, Call) and marca_new_generico(expr) is not None
+        return isinstance(expr, Call) and mark_generic_new(expr) is not None
 
     def _bind_type_params(self, fty: TypeAnn, actual: TypeAnn, type_params, bindings, expr, fname) -> None:
         """Unifica el tipo declarado de un campo
@@ -2401,9 +2907,12 @@ class Checker:
         if fty.name in type_params and not fty.args:
             if fty.name in bindings and bindings[fty.name] != actual:
                 self._fail(
-                    f"'{expr.name}<{fty.name}>' inconsistente: el campo '{fname}' "
+                    tr(f"'{expr.name}<{fty.name}>' inconsistent: the field '{fname}' "
+                    f"gives {actual!r}, but another field with the same parameter "
+                    f"'{fty.name}' already fixed {bindings[fty.name]!r}",
+                        f"'{expr.name}<{fty.name}>' inconsistente: el campo '{fname}' "
                     f"da {actual!r}, pero otro campo con el mismo parámetro "
-                    f"'{fty.name}' ya fijó {bindings[fty.name]!r}",
+                    f"'{fty.name}' ya fijó {bindings[fty.name]!r}"),
                     expr,
                 )
             else:
@@ -2429,9 +2938,12 @@ class Checker:
         if fty.name in type_params and not fty.args:
             if fty.name in bindings and bindings[fty.name] != actual:
                 self._fail(
-                    f"'{target_name}<{fty.name}>' inconsistente: el parámetro "
+                    tr(f"'{target_name}<{fty.name}>' inconsistent: the parameter "
+                    f"'{fname}' gives {actual!r}, but another parameter with the same "
+                    f"generic type '{fty.name}' already fixed {bindings[fty.name]!r}",
+                        f"'{target_name}<{fty.name}>' inconsistente: el parámetro "
                     f"'{fname}' da {actual!r}, pero otro parámetro con el mismo "
-                    f"tipo genérico '{fty.name}' ya fijó {bindings[fty.name]!r}",
+                    f"tipo genérico '{fty.name}' ya fijó {bindings[fty.name]!r}"),
                     call_node,
                 )
             else:
@@ -2440,6 +2952,37 @@ class Checker:
         if fty.args and actual.args and fty.name == actual.name and len(fty.args) == len(actual.args):
             for fa, aa in zip(fty.args, actual.args):
                 self._bind_fn_type_params(fa, aa, type_params, bindings, call_node, fname, target_name)
+
+    def _variants(self, enum):
+        """[(variant, [types])] of an enum of the program or of the prelude
+        (Option, Result: their match goes through EnumTag/EnumPayload, step
+        6c.2). self.enums stays the program's own enums, which other rules
+        look at."""
+        if enum in self.enums:
+            return self.enums[enum]
+        return [(v.name, list(v.types)) for v in prelude.PRELUDE_ENUMS[enum].variants]
+
+    def _enum_params(self, enum):
+        if enum in self.enums:
+            return self.enum_type_params.get(enum, [])
+        return list(prelude.PRELUDE_ENUMS[enum].type_params) if enum in prelude.PRELUDE_ENUMS else []
+
+    def _needs_expected_enum(self, expr) -> bool:
+        """Una variante de un enum genérico cuyos datos no fijan todos sus T
+        (`Nada`, o `Izq(1)` en un Par<A, B>): su tipo sale del lugar donde va."""
+        if not _enum_new(expr):
+            return False
+        params = self._enum_params(expr.enum)
+        if not params:
+            return False
+        kinds = dict(self._variants(expr.enum))[expr.variant]
+        named = {p for t in kinds for p in params if self._mentions_type_param(t, [p])}
+        return len(named) < len(params)
+
+    def _mentions_type_param(self, ty: TypeAnn, type_params) -> bool:
+        if ty.name in type_params and not ty.args:
+            return True
+        return any(self._mentions_type_param(a, type_params) for a in ty.args)
 
     def _substitute_type_params_list(self, ty: TypeAnn, type_params, bindings) -> TypeAnn:
         """Gemelo de `_substitute_type_params` (ver justo abajo) pero
@@ -2511,10 +3054,10 @@ class Checker:
             # el codegen (_campo_de_temporal): quien lo recibe es su dueña,
             # así que moverlo y usarlo después es un error, igual que con
             # una concatenación. Gemelo de codegen._is_fresh_str_concat_expr.
-            raiz = expr
-            while isinstance(raiz, FieldAccess):
-                raiz = raiz.obj
-            return not isinstance(raiz, Ident)
+            root = expr
+            while isinstance(root, FieldAccess):
+                root = root.obj
+            return not isinstance(root, Ident)
         return isinstance(expr, BinOp) and expr.op == "+" and ty == T_STR
 
     def _is_fresh_try_str(self, expr, env, fn, ret_ty, resolve=None) -> bool:
@@ -2566,17 +3109,6 @@ class Checker:
         if not isinstance(expr, TryExpr):
             return False
         inner = expr.expr
-        if isinstance(inner, OkExpr):
-            if isinstance(inner.expr, (Ident, FieldAccess)):
-                # una variable (o su campo) nunca es un str recién armado; y
-                # volver a inferirla daba "uso de 'q' después de movida" en
-                # `let r = Ok(q)?`, porque el Ok(q) de la misma sentencia ya
-                # la había movido
-                return False
-            inner_ty = self._infer(inner.expr, env, fn, ret_ty)
-            return self._is_fresh_str_concat(inner.expr, inner_ty) or self._is_fresh_try_str(
-                inner.expr, env, fn, ret_ty, resolve
-            )
         if isinstance(inner, Call) and isinstance(inner.callee, Ident):
             if inner.callee.name == "read_pipe" or inner.callee.name in self.fresh_result_str_fns:
                 return True
@@ -2591,31 +3123,15 @@ class Checker:
                 return True
         return False
 
-    def _is_fresh_chan_str_recv(self, expr, env, fn, ret_ty) -> bool:
-        """True si `expr` es un `chan.recv()` sobre
-        un `Chan<str>` -- gemelo de `_is_fresh_str_concat` pero para el
-        único productor de un str fresco que no es un BinOp '+'/IndexExpr.
-        No hace falta análisis interprocedural: `.recv()` tiene una sola
-        implementación posible en este backend (ver
-        `_while_let_binds_fresh_value` en codegen/, que aplica el mismo
-        chequeo del lado del codegen). Necesita `fn`/`ret_ty` solo porque
-        `_infer` los pide para poder seguir la recursión si `expr.obj`
-        resultara ser algo más que un Ident/FieldAccess simple (mismo
-        motivo por el que el call site de MethodCall en `_infer` ya se los
-        pasa)."""
-        if not (isinstance(expr, MethodCall) and expr.method in ("recv", "try_recv")):
-            return False
-        obj_ty = self._infer(expr.obj, env, fn, ret_ty)
-        return obj_ty.name == CHAN_MARK and obj_ty.args and obj_ty.args[0] == T_STR
-
     def _is_ownable_inner(self, ty: TypeAnn) -> bool:
         """True si `ty` es un tipo cuyo valor vive en el heap detrás de un
         único puntero real -- struct de usuario o str. Son exactamente los
         dos casos en que scar_vec_get_*/scar_map_get_* (codegen/)
         devuelven el mismo puntero que sigue viviendo en el slot del
         contenedor, en vez de copiar (i32/f64/bool sí se copian tal
-        cual -- ahí no hay nada que prestar, `.get()` es inofensivo)."""
-        return ty.name in self.structs or ty.name == "str"
+        cual -- ahí no hay nada que prestar, `.get()` es inofensivo). Un enum
+        es como un struct (2.7)."""
+        return self._is_compound(ty.name) or ty.name == "str"
 
     def _is_borrowing_get(self, expr, env, fn, ret_ty) -> bool:
         """True si `expr` es `.get()` sobre un Vec<T>/Map<K,V> con
@@ -2640,77 +3156,45 @@ class Checker:
         # dueña: diseño A, {S}_clone), así que no es un préstamo y se puede
         # mover como cualquier valor propio. El resto (ej. Vec<str>) sigue
         # siendo un préstamo del slot.
-        if inner.name in self.structs:
+        if self._is_compound(inner.name):
             return False
         return self._is_ownable_inner(inner)
-
-    def _metodo_result_option(self, expr, obj_ty, arg_types):
-        """Mirar un Result/Option sin `?` ni `while
-        let` -- r.is_ok(), r.is_err(), r.err() (el mensaje, o "" si es Ok),
-        o.is_some(), o.is_none() y x.unwrap_or(valor) para un T escalar.
-        Ninguno mueve ni consume el valor: se puede seguir usando."""
-        es_result = obj_ty.name == RESULT
-        inner = obj_ty.args[0] if obj_ty.args else T_I32
-        m = expr.method
-        nombre = "Result" if es_result else "Option"
-        sin_args = {"is_ok": es_result, "is_err": es_result, "err": es_result,
-                    "is_some": not es_result, "is_none": not es_result}
-        if sin_args.get(m):
-            if arg_types:
-                self._fail(f"{nombre}.{m}() no lleva argumentos", expr)
-            return T_STR if m == "err" else T_BOOL
-        if m == "unwrap_or":
-            if inner.name not in ESCALARES and not (
-                    not inner.args and inner.name in types_.PARAMS_COPIA):
-                self._fail(
-                    f"{nombre}.unwrap_or() solo está para un valor i32, i64, f32, f64 o bool "
-                    f"(acá es {inner!r}): para uno con dueña, usa `?` o `while let`", expr)
-                return inner
-            if len(arg_types) != 1 or not self._compatible(inner, arg_types[0], expr.args[0] if expr.args else None):
-                self._fail(f"{nombre}.unwrap_or espera un {inner!r}, se dio {arg_types}", expr)
-            return inner
-        self._fail(f"{nombre} no tiene método '.{m}()'", expr)
-        return T_I32
 
     def _check_write_bytes(self, expr, arg_types, que):
         """`.write_bytes(v)` escribe los valores de un Vec<u8>, o de un
         Vec<i32> (cada uno tiene que estar en 0..255, si no es un panic), como
         bytes. El Vec se presta: sigue siendo de quien llama."""
         if len(arg_types) != 1 or arg_types[0] not in (TypeAnn(VEC_MARK, [T_U8]), TypeAnn(VEC_MARK, [T_I32])):
-            self._fail(f"{que}.write_bytes espera un Vec<u8>, o un Vec<i32> de bytes (0..255), se dio {arg_types}", expr)
+            self._fail(tr(f"{que}.write_bytes expects a Vec<u8>, or a Vec<i32> of bytes (0..255), got {arg_types}",
+                f"{que}.write_bytes espera un Vec<u8>, o un Vec<i32> de bytes (0..255), se dio {arg_types}"), expr)
 
-    def _check_comp_args(self, expr, arg_types, esperados):
-        """Los argumentos de un método de Compartida: cuántos y de qué tipo (un
+    def _check_comp_args(self, expr, arg_types, expected):
+        """Los argumentos de un método de Shared: cuántos y de qué tipo (un
         literal entero se adapta a u64, como en un `let x: u64 = 5`)."""
-        if len(arg_types) != len(esperados):
+        if len(arg_types) != len(expected):
             self._fail(
-                f"Compartida.{expr.method}() espera {len(esperados)} argumento(s), "
-                f"se dio {len(arg_types)}", expr)
+                tr(f"Shared.{expr.method}() expects {len(expected)} argument(s), "
+                f"got {len(arg_types)}",
+                    f"Shared.{expr.method}() espera {len(expected)} argumento(s), "
+                f"se dio {len(arg_types)}"), expr)
             return
-        for k, (esp, dado) in enumerate(zip(esperados, arg_types)):
-            if not self._compatible(esp, dado, expr.args[k]):
-                que = "el índice" if esp == T_I32 else "el valor"
+        for k, (esp, given) in enumerate(zip(expected, arg_types)):
+            if not self._is_compatible(esp, given, expr.args[k]):
+                que = tr("the index", "el índice") if esp == T_I32 else tr("the value", "el valor")
                 self._fail(
-                    f"Compartida.{expr.method}(): {que} debe ser {esp!r}, se dio {dado!r}",
+                    tr(f"Shared.{expr.method}(): {que} must be {esp!r}, got {given!r}",
+                        f"Shared.{expr.method}(): {que} debe ser {esp!r}, se dio {given!r}"),
                     expr.args[k])
 
-    def _check_read_bytes(self, expr, arg_types, quien):
+    def _check_read_bytes(self, expr, arg_types, who):
         """`.read_bytes(n)` y `.read_u8(n)` sobre File/Socket, n: i32.
         Devuelven Result<Vec<i32>> / Result<Vec<u8>> con bytes 0..255 (ver
         interpreter.py)."""
         if len(arg_types) != 1 or arg_types[0] != T_I32:
-            self._fail(f"{quien}.{expr.method} espera un i32 (cantidad de bytes), se dio {arg_types}", expr)
+            self._fail(tr(f"{who}.{expr.method} expects an i32 (number of bytes), got {arg_types}",
+                f"{who}.{expr.method} espera un i32 (cantidad de bytes), se dio {arg_types}"), expr)
 
-    def _envolver_mueve(self, inner_expr, inner_ty, env, fn):
-        """`Some(x)` y `Ok(x)` guardan `x` adentro, igual que un
-        campo de un struct literal: con un valor no-Copy lo MUEVEN, con la
-        misma regla (_campo_mueve): si `let r = Ok(v)` dejara seguir usando
-        `v`, el intérprete compartiría la misma lista entre los dos (rompe la
-        semántica de valor) y el nativo liberaría el Vec dos veces."""
-        if self._campo_mueve(inner_expr, inner_ty, env, fn):
-            self._move_if_needed(inner_expr, inner_ty, env)
-
-    def _campo_mueve(self, fexpr, actual, env, fn) -> bool:
+    def _field_moves(self, fexpr, actual, env, fn) -> bool:
         """True si guardar `fexpr` en un campo de un struct literal
         mueve su raíz -- exactamente cuando el codegen le transfiere la
         propiedad al struct (que después la libera). Antes no se movía
@@ -2727,15 +3211,15 @@ class Checker:
             return False
         return True
 
-    def _texto_donde_mov(self, nombre):
+    def _moved_where_text(self, name):
         """". Se movió en la línea N: <motivo>" (o "" si no se sabe)."""
-        nodo, motivo = self._donde_mov.get(nombre, (None, None))
-        linea = getattr(nodo, "line", None)
-        if linea is None:
+        node, reason = self._moved_where.get(name, (None, None))
+        line = getattr(node, "line", None)
+        if line is None:
             return ""
-        s = f". Se movió en la línea {linea}"
-        if motivo:
-            s += f": {motivo}"
+        s = tr(f". It was moved on line {line}", f". Se movió en la línea {line}")
+        if reason:
+            s += f": {reason}"
         return s
 
     def _move_if_needed(self, arg_expr, arg_ty, env):
@@ -2760,131 +3244,162 @@ class Checker:
         # variable, en un contenedor, mandarlo...) mueve el argumento: si
         # no, quedaban dos nombres para el mismo objeto y, al mover uno, el
         # otro apuntaba a un bloque ya soltado (use-after-free en el nativo).
-        llamada = arg_expr
-        while type(llamada).__name__ == "TryExpr":
-            llamada = llamada.expr
-        if isinstance(llamada, Call) and isinstance(llamada.callee, Ident):
-            target = self.functions.get(llamada.callee.name)
-            devueltos = getattr(self, "returned_params", {}).get(llamada.callee.name, ())
+        call = arg_expr
+        while type(call).__name__ == "TryExpr":
+            call = call.expr
+        if isinstance(call, Call) and isinstance(call.callee, Ident):
+            target = self.functions.get(call.callee.name)
+            returned = getattr(self, "returned_params", {}).get(call.callee.name, ())
             if target is not None:
-                for k in devueltos:
-                    if k < len(llamada.args) and k < len(target.params):
+                for k in returned:
+                    if k < len(call.args) and k < len(target.params):
                         p_ty = target.params[k].type_ann or T_I32
-                        self._move_if_needed(llamada.args[k], p_ty, env)
+                        self._move_if_needed(call.args[k], p_ty, env)
         root_name = self._lvalue_root_name(arg_expr)
         if root_name is None:
             return
-        if arg_ty.name in (CHAN_MARK, TASK_MARK, COMP_MARK):
+        if arg_ty.name in (CHAN_MARK, TASK_MARK, COMP_MARK, GPUVEC_MARK):
             return
-        camino = self._camino_campo(arg_expr) if isinstance(arg_expr, FieldAccess) else None
-        if camino is not None and not env.is_borrowed(root_name):
+        path_of = self._field_access_path(arg_expr) if isinstance(arg_expr, FieldAccess) else None
+        if path_of is not None and not env.is_borrowed(root_name):
             if not arg_ty.is_copy():
-                env.mark_moved_path(camino)
-                self._donde_mov[root_name] = (arg_expr, self._motivo_mov)
-                # `while let Some(s) = o` (y el match sobre o, que se baja a eso):
+                env.mark_moved_path(path_of)
+                self._moved_where[root_name] = (arg_expr, self._move_reason)
+                # `Some(s)` ligado de o (un match o un while let, que es un match):
                 # s es el CONTENIDO de o, así que sacarle un campo saca ese campo
-                # de adentro de o. Como al mover s entera (payload_of), o queda
-                # movida: si no, el intérprete veía el mismo Vec en o y en el
-                # destino (un alias invisible) y el nativo lo liberaba dos veces,
-                # al soltar el destino y al soltar o (bug 3 de ajedrez-scar). A
-                # diferencia de mover s entera, o no queda en None (sigue Some,
-                # con el campo vacío): no va a moved_por_payload, así que un loop
-                # que vuelve a leer o es un error, como con cualquier variable de
-                # afuera movida en el cuerpo.
+                # de adentro de o, y o queda movida: si no, el intérprete veía el
+                # mismo Vec en o y en el destino (un alias invisible) y el nativo
+                # lo liberaba dos veces, al soltar el destino y al soltar o (bug 3
+                # de ajedrez-scar). Un loop que vuelve a leer o es un error, como
+                # con cualquier variable de afuera movida en el cuerpo.
                 src = env.payload_source(root_name)
                 if src is not None:
-                    tipo_src, nombre_src = src
-                    if tipo_src == "var":
-                        env.mark_moved(nombre_src)
+                    type_src, name_src = src
+                    if type_src == "var":
+                        env.mark_moved(name_src)
                     else:
-                        env.mark_moved_path(nombre_src)
-                    self._donde_mov[nombre_src.split(".")[0]] = (arg_expr, self._motivo_mov)
+                        env.mark_moved_path(name_src)
+                    self._moved_where[name_src.split(".")[0]] = (arg_expr, self._move_reason)
             return
         # Un préstamo (ver `borrowed`/`_is_borrowing_get`) nunca
         # puede "moverse" -- moverlo transferiría la propiedad a un
         # SEGUNDO dueño (la task, el chan, el Vec/Map destino) mientras el
         # Vec/Map original de donde salió sigue siendo el primero, mismo
         # puntero en los dos lados. Antes esto compilaba silencioso y
-        # reventaba en runtime (snake_completo.scar, ASan "Freed heap
+        # reventaba en runtime (snake_complete.scar, ASan "Freed heap
         # region"); ahora es un error de compilación, igual que cualquier
         # otro uso indebido que este checker ya rechaza.
+        if env.is_borrowed(root_name) and (env.payload_source(root_name) or ("",))[0] == "elemento":
+            self._fail(
+                tr(f"cannot take '{root_name}': it is data of an element of a Vec (the Vec "
+                   f"is still its owner, and taking it would leave a hole in the element). "
+                   f"To take it, take the whole element out with v.replace(i, other) and "
+                   f"match on that, or use v.get(i) for a copy",
+                   f"no se puede llevar '{root_name}': es un dato de un elemento de un Vec (el "
+                   f"Vec sigue siendo su dueño, y llevárselo dejaría un hueco en el elemento). "
+                   f"Para llevártelo, saca el elemento entero con v.replace(i, otro) y haz el "
+                   f"match sobre eso, o usa v.get(i) para una copia"),
+                arg_expr,
+            )
+            return
         if env.is_borrowed(root_name):
             self._fail(
-                f"no se puede mover '{root_name}': es un préstamo de .get() "
+                tr(f"cannot move '{root_name}': it is a borrow from .get() "
+                f"on a Vec/Map (the original container is still its "
+                f"owner), not an owned value that can be passed to spawn/"
+                f".push()/.set()/chan.send()/an assignment/return. To "
+                f"hand it over, take it out of the container: from a Vec with .pop() or "
+                f".replace(i, other), from a Map with .remove(k)",
+                    f"no se puede mover '{root_name}': es un préstamo de .get() "
                 f"sobre un Vec/Map (el contenedor original sigue siendo su "
                 f"dueño), no un valor propio que se pueda pasar a spawn/"
                 f".push()/.set()/chan.send()/una asignación/return. Para "
                 f"entregarlo, sácalo del contenedor: de un Vec con .pop() o "
-                f".replace(i, otro), de un Map con .remove(k)",
+                f".replace(i, otro), de un Map con .remove(k)"),
                 arg_expr,
             )
             return
         if not arg_ty.is_copy() or (arg_ty.name == "str" and env.is_owned_alloc(root_name)):
+            main_source = env.payload_source(root_name)
             env.mark_moved(root_name)
-            self._donde_mov[root_name] = (arg_expr, self._motivo_mov)
-            if (self._vuelta is not None and root_name in self._vuelta["cond"]
+            self._moved_where[root_name] = (arg_expr, self._move_reason)
+            if main_source is not None and env.is_enum_payload(root_name):
+                # el valor del match queda movido aquí (ver dato_de_enum)
+                reason = self._move_reason or tr(f"it took '{root_name}', data of its own",
+                    f"se llevó '{root_name}', un dato suyo")
+                self._moved_where[main_source[1].split(".")[0]] = (arg_expr, reason)
+            if (self._loop_pass is not None and root_name in self._loop_pass["cond"]
                     and isinstance(arg_expr, Ident)):
                 # el nativo apaga el flag de dueña; el intérprete
                 # deja la variable marcada como movida
-                arg_expr.registra_mov = True
+                arg_expr.records_move = True
 
     @staticmethod
-    def _esperados_de_metodo(obj_ty: TypeAnn, metodo: str) -> list:
+    def _method_expected(obj_ty: TypeAnn, method_name: str) -> list:
         """El tipo esperado de cada argumento de un método que guarda
         un valor (push/set/replace de Vec, set de Map, send de Chan). Sin
         tipo esperado (None) en lo demás."""
         args = obj_ty.args or []
         if obj_ty.name == VEC_MARK and args:
-            if metodo == "push":
+            if method_name == "push":
                 return [args[0]]
-            if metodo in ("set", "replace"):
+            if method_name in ("set", "replace"):
                 return [T_I32, args[0]]
-        if obj_ty.name == MAP_MARK and len(args) > 1 and metodo == "set":
+        if obj_ty.name == MAP_MARK and len(args) > 1 and method_name == "set":
             return [args[0], args[1]]
-        if obj_ty.name == CHAN_MARK and args and metodo == "send":
+        if obj_ty.name == CHAN_MARK and args and method_name == "send":
             return [args[0]]
+        if obj_ty.name == GPU_MARK and method_name in Checker._GPU_METHODS:
+            # un literal se adapta: g.upload([1.0, 2.0]) es un Vec<f32>
+            return list(Checker._GPU_METHODS[method_name][0])
         if obj_ty.name == COMP_MARK:
-            # un literal se adapta: t.poner(i, 7) sin escribir el 7 como u64
-            return {"poner": [T_I32, T_U64], "leer": [T_I32], "precargar": [T_I32],
-                    "poner_par": [T_I32, T_U64, T_U64], "buscar_par": [T_I32, T_U64]}.get(metodo, [])
+            # un literal se adapta: t.set(i, 7) sin escribir el 7 como u64
+            return {"set": [T_I32, T_U64], "get": [T_I32], "prefetch": [T_I32],
+                    "set_pair": [T_I32, T_U64, T_U64], "find_pair": [T_I32, T_U64]}.get(method_name, [])
         return []
 
     def _infer(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None,
-               sin_valor_ok: bool = False) -> TypeAnn:
-        ty = self._infer_nodo(expr, env, fn, ret_ty, expected_ty)
+               without_value_ok: bool = False) -> TypeAnn:
+        known = expr.__dict__.pop("_receiver_type", None) if hasattr(expr, "__dict__") else None
+        if known is not None:
+            # the receiver of a method, already looked at (_method_call)
+            return known
+        ty = self._infer_node(expr, env, fn, ret_ty, expected_ty)
         # (un if que da valor ya dice él mismo por qué no da ninguno)
-        if ty == T_VOID and not sin_valor_ok and not isinstance(expr, IfExpr):
+        if ty == T_VOID and not without_value_ok and not isinstance(expr, IfExpr):
             # Algo que no devuelve nada (una fn sin retorno, v.push(x), print)
             # solo puede ir solo, como sentencia. Usado como valor, el
             # intérprete imprimía None y el binario no compilaba.
-            self._fail(f"{self._que_no_da_valor(expr)} no devuelve nada: no se puede usar como "
-                       "valor (va solo, en su propia línea)", expr)
+            self._fail(tr(f"{self._gives_no_value(expr)} returns nothing: it cannot be used as a "
+                       "value (it goes alone, on its own line)",
+                f"{self._gives_no_value(expr)} no devuelve nada: no se puede usar como "
+                       "valor (va solo, en su propia línea)"), expr)
         if isinstance(expr, FieldAccess):
-            expr.tipo_lugar = ty        # ver _revisar_orden_de_lugares
-        if self._registrar_tipos:
+            expr.place_type = ty        # ver _revisar_orden_de_lugares
+        if self._register_types:
             # if_expr.bajar anota con esto los temporales
             # que saca para no cambiar el orden de evaluación
-            expr.tipo_visto = ty
+            expr.seen_type = ty
         return ty
 
     @staticmethod
-    def _que_no_da_valor(nodo):
-        if isinstance(nodo, MethodCall):
-            return f"'.{nodo.method}()'"
-        if isinstance(nodo, Call):
-            nombre = nodo.callee if isinstance(nodo.callee, str) else getattr(nodo.callee, "name", None)
-            if nombre:
-                return f"'{nombre}()'"
+    def _gives_no_value(node):
+        if isinstance(node, MethodCall):
+            return f"'.{node.method}()'"
+        if isinstance(node, Call):
+            name = node.callee if isinstance(node.callee, str) else getattr(node.callee, "name", None)
+            if name:
+                return f"'{name}()'"
         return "esto"
 
-    def _infer_nodo(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None) -> TypeAnn:
+    def _infer_node(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None) -> TypeAnn:
         if expected_ty is not None and isinstance(expr, Call):
             # vec_new()/map_new()/chan_new() toman su T de donde van (el
             # campo de un struct literal, un parámetro, un return), no solo
             # de la anotación de un `let`: `Caja { items: vec_new() }` con
             # `items: Vec<P>` es un Vec<P>.
-            marca = marca_new_generico(expr)
-            if marca is not None and expected_ty.name == marca and expected_ty.args:
+            mark = mark_generic_new(expr)
+            if mark is not None and expected_ty.name == mark and expected_ty.args:
                 self._infer(expr, env, fn, ret_ty)  # valida los argumentos
                 return expected_ty
         if isinstance(expr, NumLit):
@@ -2897,35 +3412,47 @@ class Checker:
             # resuelve la rama de UnaryOp.
             ty = int_literal_type(expr.value)
             if ty is None:
-                real = "" if expr.escrito else (f"; si es un número real, escríbelo como f64: "
-                                                f"{expr.value}.0")
+                real = "" if expr.written else (tr(f"; if it is a real number, write it as f64: "
+                                                f"{expr.value}.0",
+                    f"; si es un número real, escríbelo como f64: "
+                                                f"{expr.value}.0"))
                 self._fail(
-                    f"literal entero fuera de rango: {_escrito(expr)} no entra en ningún "
-                    f"entero (el más grande es el u64, hasta 18446744073709551615){real}", expr)
+                    tr(f"integer literal out of range: {_written(expr)} does not fit in any "
+                    f"integer (the largest is u64, up to 18446744073709551615){real}",
+                        f"literal entero fuera de rango: {_written(expr)} no entra en ningún "
+                    f"entero (el más grande es el u64, hasta 18446744073709551615){real}"), expr)
                 ty = T_I64
-            expr.tipo_int = ty.name
+            expr.int_type = ty.name
             return ty
         if isinstance(expr, StrLit):
             return T_STR
         if isinstance(expr, BoolLit):
             return T_BOOL
         if isinstance(expr, Ident):
-            if env.is_moved(expr.name) and not self._uso_en_vuelta(expr.name, expr):
+            if env.is_moved(expr.name) and not self._use_in_loop(expr.name, expr):
                 self._fail(
-                    f"uso de '{expr.name}' después de haber sido movida (al cruzar "
+                    tr(f"use of '{expr.name}' after it was moved (when crossing "
+                    f"a task boundary with 'spawn'/'chan.send()', when storing it "
+                    f"in a container, or when passing it to another variable with 'let'/'=') "
+                    f"— once something is moved, the "
+                    f"original owner loses access (this is how the data race / "
+                    f"the invisible alias is avoided)",
+                        f"uso de '{expr.name}' después de haber sido movida (al cruzar "
                     f"el límite de una tarea con 'spawn'/'chan.send()', al guardarla "
                     f"en un contenedor, o al pasarla a otra variable con 'let'/'=') "
                     f"— una vez que algo se mueve, el "
                     f"dueño original pierde acceso (así se evita la carrera de "
-                    f"datos / el alias invisible)" + self._texto_donde_mov(expr.name),
+                    f"datos / el alias invisible)") + self._moved_where_text(expr.name),
                     expr,
                 )
-            sueltos = env.moved_paths_under(expr.name)
-            if sueltos:
+            loose = env.moved_paths_under(expr.name)
+            if loose:
                 self._fail(
-                    f"uso de '{expr.name}' después de haber movido '{sueltos[0]}' "
-                    f"-- reasigna ese campo antes de usar '{expr.name}' entero"
-                    + self._texto_donde_mov(expr.name),
+                    tr(f"use of '{expr.name}' after moving '{loose[0]}' "
+                    f"-- reassign that field before using the whole '{expr.name}'",
+                        f"uso de '{expr.name}' después de haber movido '{loose[0]}' "
+                    f"-- reasigna ese campo antes de usar '{expr.name}' entero")
+                    + self._moved_where_text(expr.name),
                     expr,
                 )
             try:
@@ -2949,60 +3476,9 @@ class Checker:
                 if target is not None and not target.is_task and not target.type_params:
                     param_types = [p.type_ann or T_I32 for p in target.params]
                     ret_type = target.return_type or T_VOID
-                    self._chequear_contrato_fn_valor(expr, target)
+                    self._check_fn_value_contract(expr, target)
                     return TypeAnn(FN_MARK, param_types + [ret_type])
                 raise
-        if isinstance(expr, NoneExpr):
-            # Mismo problema de fondo que en 'let' (ver docstring del módulo):
-            # None no trae ningún valor del que inferir T. Fuera de un 'let',
-            # no hay anotación local -- pero el tipo esperado puede venir de
-            # 'afuera' (el ret_ty de la función en un 'return', o el
-            # param.type_ann/param_types[i] en un argumento), pasado aquí
-            # explícitamente por el llamador vía `expected_ty`. Si ese tipo
-            # esperado es un Option<T> concreto, lo usamos; si no hay
-            # expected_ty (la mayoría de las 22 llamadas a _infer no lo
-            # pasan) o no es un Option<T> con parámetro, mantenemos el
-            # default histórico Option<i32> -- ningún cambio de
-            # comportamiento para el código existente.
-            if (
-                expected_ty is not None
-                and expected_ty.name == OPTION_MARK
-                and expected_ty.args
-            ):
-                return expected_ty
-            return TypeAnn(OPTION_MARK, [T_I32])
-        if isinstance(expr, SomeExpr):
-            # Lo de adentro toma el T del Option esperado
-            # (Some(Err("x")) donde va un Option<Result<str>>, Some(None)
-            # donde va un Option<Option<str>>); si no, lo de adentro quedaría
-            # con su default (Option<i32>/Result<i32>) y sería un error de tipo.
-            esperado_adentro = (expected_ty.args[0] if expected_ty is not None
-                                and expected_ty.name == OPTION_MARK and expected_ty.args
-                                else None)
-            inner = self._infer(expr.expr, env, fn, ret_ty, expected_ty=esperado_adentro)
-            self._envolver_mueve(expr.expr, inner, env, fn)
-            if inner.name == COMP_MARK:
-                self._fail_comp_adentro(OPTION_MARK, expr)
-            return TypeAnn(OPTION_MARK, [inner])
-        if isinstance(expr, OkExpr):
-            esperado_adentro = (expected_ty.args[0] if expected_ty is not None
-                                and expected_ty.name == RESULT and expected_ty.args
-                                else None)
-            inner = self._infer(expr.expr, env, fn, ret_ty, expected_ty=esperado_adentro)
-            self._envolver_mueve(expr.expr, inner, env, fn)
-            if inner.name == COMP_MARK:
-                self._fail_comp_adentro(RESULT, expr)
-            return TypeAnn(RESULT, [inner])
-        if isinstance(expr, ErrExpr):
-            self._infer(expr.expr, env, fn, ret_ty)  # se evalúa, tipo de error no forzado (prototipo)
-            # Como None, un Err toma el tipo
-            # esperado cuando lo hay (`let r: Result<str> = Err(...)`, `r =
-            # Err(...)`, un argumento); si no, el del return de la fn.
-            if expected_ty is not None and expected_ty.name == RESULT and expected_ty.args:
-                return expected_ty
-            if ret_ty.name == RESULT:
-                return TypeAnn(RESULT, ret_ty.args)
-            return TypeAnn(RESULT, [T_I32])
 
         if isinstance(expr, UnaryOp):
             if (expr.op == "-" and isinstance(expr.expr, NumLit)
@@ -3014,47 +3490,56 @@ class Checker:
                 ty = int_literal_type(v)
                 if ty is None:
                     self._fail(
-                        f"literal entero fuera de rango: {_escrito(expr)} no entra en un i64 (va de "
-                        f"-9223372036854775808 a 9223372036854775807)", expr)
+                        tr(f"integer literal out of range: {_written(expr)} does not fit in an i64 (it goes from "
+                        f"-9223372036854775808 to 9223372036854775807)",
+                            f"literal entero fuera de rango: {_written(expr)} no entra en un i64 (va de "
+                        f"-9223372036854775808 a 9223372036854775807)"), expr)
                     ty = T_I64
-                expr.literal_plegado = v
-                expr.tipo_int = ty.name
-                expr.expr.tipo_int = ty.name
+                expr.folded_literal = v
+                expr.int_type = ty.name
+                expr.expr.int_type = ty.name
                 return ty
             ty = self._infer(expr.expr, env, fn, ret_ty)
             if expr.op == "-":
                 if not ty.is_numeric():
-                    self._fail(f"operador unario '-' requiere numérico, se dio {ty!r}", expr)
-                if ty.name in SIN_SIGNO:
+                    self._fail(tr(f"unary operator '-' requires a number, got {ty!r}",
+                        f"operador unario '-' requiere numérico, se dio {ty!r}"), expr)
+                if ty.name in UNSIGNED_TYPES:
                     # el entero con signo donde cabe entero (u8 -> i32, u32 -> i64); un
                     # u64 no cabe entero en ninguno: to_i64, que revisa
-                    con_signo = next((t for t in ENTEROS if t not in SIN_SIGNO and se_amplia(ty.name, t)), None)
-                    revisa = "" if con_signo else " (es un panic si x pasa de 9223372036854775807)"
-                    self._fail(f"un {ty.name} no tiene signo: '-x' no existe. Para restar, 'a - b' "
+                    signed_ = next((t for t in INTEGER_TYPES if t not in UNSIGNED_TYPES and widens_to(ty.name, t)), None)
+                    checks = "" if signed_ else tr(" (it panics if x goes past 9223372036854775807)",
+                        " (es un panic si x pasa de 9223372036854775807)")
+                    self._fail(tr(f"a {ty.name} has no sign: '-x' does not exist. To subtract, 'a - b' "
+                               f"(it panics if the result is below 0), or convert first: "
+                               f"'-to_{signed_ or 'i64'}(x)'{checks}",
+                        f"un {ty.name} no tiene signo: '-x' no existe. Para restar, 'a - b' "
                                f"(es un panic si da menos que 0), o convierte antes: "
-                               f"'-to_{con_signo or 'i64'}(x)'{revisa}", expr)
+                               f"'-to_{signed_ or 'i64'}(x)'{checks}"), expr)
                     return ty
                 if ty.is_integer():
-                    expr.tipo_int = ty.name
+                    expr.int_type = ty.name
                 return ty
             if expr.op == "not":
                 if ty != T_BOOL:
-                    self._fail(f"operador 'not' requiere bool, se dio {ty!r}", expr)
+                    self._fail(tr(f"operator 'not' requires bool, got {ty!r}",
+                        f"operador 'not' requiere bool, se dio {ty!r}"), expr)
                 return T_BOOL
 
         if isinstance(expr, BinOp):
             l = self._infer(expr.left, env, fn, ret_ty)
             r = self._infer(expr.right, env, fn, ret_ty)
             if expr.op in ("+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">="):
-                l, r = self._literales_al_lado(expr, l, r)
+                l, r = self._adjacent_literals(expr, l, r)
             if expr.op in ("and", "or"):
                 if l != T_BOOL or r != T_BOOL:
-                    self._fail(f"'{expr.op}' requiere bool a ambos lados, se dio {l!r} y {r!r}", expr)
+                    self._fail(tr(f"'{expr.op}' requires bool on both sides, got {l!r} and {r!r}",
+                        f"'{expr.op}' requiere bool a ambos lados, se dio {l!r} y {r!r}"), expr)
                 return T_BOOL
             if expr.op in ("&", "|", "^"):
                 # `b & 15` con b: u8 es u8; al lado de un f32 el número no cambia
                 # (los bits no son de decimales, y el error dice lo que se escribió)
-                l, r = self._literales_al_lado(expr, l, r, _LITERAL_ENTERO_SE_ADAPTA)
+                l, r = self._adjacent_literals(expr, l, r, _INT_LITERAL_ADAPTS)
             if expr.op in ("&", "|", "^", "<<", ">>"):
                 # Operadores de bits: solo enteros, sin mezcla con
                 # f64 -- operan en complemento a dos, igual en los dos
@@ -3062,35 +3547,41 @@ class Checker:
                 # & | ^ con un i32 y un i64 dan i64; un corrimiento tiene el
                 # tipo de la izquierda (la cantidad puede ser i32 o i64).
                 if not (l.is_integer() and r.is_integer()):
-                    self._fail(f"'{expr.op}' requiere enteros ({_lista_o(ENTEROS)}) a ambos lados, se dio {l!r} y {r!r}", expr)
+                    self._fail(tr(f"'{expr.op}' requires integers ({_or_list(INTEGER_TYPES)}) on both sides, got {l!r} and {r!r}",
+                        f"'{expr.op}' requiere enteros ({_or_list(INTEGER_TYPES)}) a ambos lados, se dio {l!r} y {r!r}"), expr)
                     return T_I32
                 ty = l if expr.op in ("<<", ">>") else numeric_result(l, r)
                 if ty is None:
                     # (antes se caía el checker con un AttributeError)
-                    self._fail(f"'{expr.op}' con {l!r} y {r!r}: los dos lados tienen que ser del mismo entero", expr)
+                    self._fail(tr(f"'{expr.op}' with {l!r} and {r!r}: both sides must be the same integer",
+                        f"'{expr.op}' con {l!r} y {r!r}: los dos lados tienen que ser del mismo entero"), expr)
                     return T_I32
-                expr.tipo_int = ty.name
+                expr.int_type = ty.name
                 return ty
             if expr.op in ("==", "!="):
                 if l.name in self.enums or r.name in self.enums:
                     enum = l.name if l.name in self.enums else r.name
-                    self._fail(f"un enum no se compara con '{expr.op}' ('{enum}'): para saber "
-                               f"qué variante es, usa match", expr)
+                    self._fail(tr(f"an enum is not compared with '{expr.op}' ('{enum}'): to know "
+                               f"which variant it is, use match",
+                        f"un enum no se compara con '{expr.op}' ('{enum}'): para saber "
+                               f"qué variante es, usa match"), expr)
                     return T_BOOL
-                if not self._compatible(l, r) and not self._compatible(r, l):
-                    self._fail(f"comparación entre tipos incompatibles: {l!r} vs {r!r}", expr)
+                if not self._is_compatible(l, r) and not self._is_compatible(r, l):
+                    self._fail(tr(f"comparison between incompatible types: {l!r} vs {r!r}",
+                        f"comparación entre tipos incompatibles: {l!r} vs {r!r}"), expr)
                 return T_BOOL
             if expr.op in ("<", ">", "<=", ">="):
                 if l.is_numeric() and r.is_numeric():
                     if not numeric_mix_ok(l, r):
-                        self._fallo_i64_f64(expr, l, r)
+                        self._fail_i64_f64(expr, l, r)
                     return T_BOOL
                 # Mismo mecanismo que '+'/'-': un 'T' abstracto con bound
                 # Numeric habilita comparar dos valores del MISMO T. Sin
                 # bound, o con T distintos, se rechaza.
                 if l == r and expr.op in self._type_param_bound_ops(l, fn):
                     return T_BOOL
-                self._fail(f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}", expr)
+                self._fail(tr(f"'{expr.op}' requires numeric operands, got {l!r} and {r!r}",
+                    f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}"), expr)
                 return T_BOOL
             if expr.op == "+" and l == T_STR and r == T_STR:
                 # Concatenación de strings. Único caso no-numérico de
@@ -3104,7 +3595,7 @@ class Checker:
                 return T_STR
             if expr.op in ("+", "-"):
                 if l.is_numeric() and r.is_numeric():
-                    return self._resultado_numerico(expr, l, r)
+                    return self._numeric_result(expr, l, r)
                 # 'T' abstracto con bound Numeric
                 # habilita '+'/'-' entre dos valores del MISMO T (sin
                 # bound, o con tipos T distintos, se rechaza). El resultado
@@ -3114,29 +3605,39 @@ class Checker:
                 # retorno declarado 'T'.
                 if l == r and expr.op in self._type_param_bound_ops(l, fn):
                     return l
-                self._fail(f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}", expr)
+                self._fail(tr(f"'{expr.op}' requires numeric operands, got {l!r} and {r!r}",
+                    f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}"), expr)
                 return T_I32
             if expr.op in ("*", "/", "%"):
                 if l.is_numeric() and r.is_numeric():
-                    return self._resultado_numerico(expr, l, r)
+                    return self._numeric_result(expr, l, r)
                 # Mismo mecanismo que '+'/'-' para '*'/'/' -- '%' se deja afuera a propósito (ver
                 # el comentario de BOUND_OPS), así que sigue rechazado
                 # para un T abstracto igual que antes de esta etapa,
                 # tenga bound o no.
                 if expr.op != "%" and l == r and expr.op in self._type_param_bound_ops(l, fn):
                     return l
-                self._fail(f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}", expr)
+                self._fail(tr(f"'{expr.op}' requires numeric operands, got {l!r} and {r!r}",
+                    f"'{expr.op}' requiere operandos numéricos, se dio {l!r} y {r!r}"), expr)
                 return T_I32
 
         if isinstance(expr, TryExpr):
+            # `e?` (Paso 6d.2) is the match of the enum: on a Result, an Err goes
+            # back as the Err of the fn; on an Option, a None goes back as None.
+            # if_expr.bajar writes it out after this pass.
             inner_ty = self._infer(expr.expr, env, fn, ret_ty)
-            if inner_ty.name != RESULT:
-                self._fail(f"el operador '?' solo aplica sobre Result, se dio {inner_ty!r}", expr)
+            if inner_ty.name not in (RESULT, OPTION_MARK):
+                self._fail(tr(f"the '?' operator applies to a Result or an Option, got {inner_ty!r}",
+                    f"el operador '?' aplica sobre un Result o un Option, se dio {inner_ty!r}"), expr)
                 return T_I32
-            if ret_ty.name != RESULT:
+            if ret_ty.name != inner_ty.name:
+                what_en = "the error" if inner_ty.name == RESULT else "the None"
+                what_es = "el error" if inner_ty.name == RESULT else "el None"
                 self._fail(
-                    f"'?' usado dentro de '{fn.name}', que no devuelve Result "
-                    f"(devuelve {ret_ty!r}) — el error no tiene a dónde propagarse",
+                    tr(f"'?' on a {inner_ty.name} used inside '{fn.name}', which does not return "
+                    f"{inner_ty.name} (it returns {ret_ty!r}) — {what_en} has nowhere to propagate",
+                        f"'?' sobre un {inner_ty.name} usado dentro de '{fn.name}', que no devuelve "
+                    f"{inner_ty.name} (devuelve {ret_ty!r}) — {what_es} no tiene a dónde propagarse"),
                     expr,
                 )
             return inner_ty.args[0] if inner_ty.args else T_I32
@@ -3151,71 +3652,159 @@ class Checker:
             # se mezclan enteros con f64 (`[1, 2.5]`) se amplía a f64, como
             # una cuenta. Cada elemento se trata como el argumento de un
             # push: se amplía si hace falta y, si no es Copy, se mueve.
-            anotado = (expected_ty.args[0] if expected_ty is not None
+            annotated = (expected_ty.args[0] if expected_ty is not None
                        and expected_ty.name == VEC_MARK and expected_ty.args else None)
             if not expr.elems:
-                if anotado is None:
-                    self._fail("un arreglo vacío [] necesita saber su tipo: anótalo "
-                               "(let v: Vec<i32> = []) o usa vec_new()", expr)
+                if annotated is None:
+                    self._fail(tr("an empty array [] needs to know its type: annotate it "
+                               "(let v: Vec<i32> = []) or use vec_new()",
+                        "un arreglo vacío [] necesita saber su tipo: anótalo "
+                               "(let v: Vec<i32> = []) o usa vec_new()"), expr)
                     return TypeAnn(VEC_MARK, [T_I32])
-                expr.tipo_elem = anotado
-                return TypeAnn(VEC_MARK, [anotado])
-            inner = anotado
-            tipos = []
+                expr.elem_type = annotated
+                return TypeAnn(VEC_MARK, [annotated])
+            inner = annotated
+            kinds = []
             for e in expr.elems:
                 t = self._infer(e, env, fn, ret_ty, expected_ty=inner)
-                tipos.append(t)
+                kinds.append(t)
                 if inner is None:
                     inner = t
-                elif (anotado is None and inner != t and inner.is_numeric()
+                elif (annotated is None and inner != t and inner.is_numeric()
                       and t.is_numeric() and numeric_mix_ok(inner, t)):
                     inner = numeric_result(inner, t)
-            for e, t in zip(expr.elems, tipos):
-                if not self._compatible(inner, t, e):
-                    self._fail(f"los elementos de un arreglo tienen que ser todos del mismo "
-                               f"tipo: se esperaba {inner!r}, se dio {t!r}{self._pista(inner, t)}", e)
+            for e, t in zip(expr.elems, kinds):
+                if not self._is_compatible(inner, t, e):
+                    self._fail(tr(f"the elements of an array must all be of the same "
+                               f"type: expected {inner!r}, got {t!r}{self._hint(inner, t)}",
+                        f"los elementos de un arreglo tienen que ser todos del mismo "
+                               f"tipo: se esperaba {inner!r}, se dio {t!r}{self._hint(inner, t)}"), e)
                 else:
                     self._move_if_needed(e, t, env)
-            expr.tipo_elem = inner
+            expr.elem_type = inner
             return TypeAnn(VEC_MARK, [inner])
 
+        if _enum_new(expr):
+            # Una variante armada (enum_match baja `Rect(a, b)` a esto): cada
+            # dato entra al valor nuevo como el campo de un struct literal (la
+            # misma regla para mover o copiar). En un enum genérico (pieza 3),
+            # los T salen de los datos (`Algo(3)`: T = i32) o, si una variante
+            # no los nombra (`Nada`), del tipo que se espera ahí.
+            kinds = dict(self._variants(expr.enum))[expr.variant]
+            params = self._enum_params(expr.enum)
+            binds = {}
+            if (params and expected_ty is not None and expected_ty.name == expr.enum
+                    and len(expected_ty.args) == len(params)):
+                binds = dict(zip(params, expected_ty.args))
+            for a, want_raw in zip(expr.args, kinds):
+                want = self._substitute_type_params_list(want_raw, params, binds) if params else want_raw
+                pending = params and self._mentions_type_param(want, params)
+                actual = self._infer(a, env, fn, ret_ty, expected_ty=None if pending else want)
+                if params and pending:
+                    # Solo un dato cuyo tipo todavía nombra una T la fija. Si el
+                    # tipo esperado ya la fijó (`let c: Caja<u8> = Lleno(3)`), el
+                    # dato solo se revisa contra él y un literal lo toma (3 como
+                    # u8), como un argumento de una fn ya fijado (`settled` en las
+                    # llamadas) y como hacía la regla de Some (Paso 7c)
+                    self._bind_fn_type_params(want_raw, actual, params, binds, a,
+                                              expr.variant, expr.variant)
+                    want = self._substitute_type_params_list(want_raw, params, binds)
+                if not self._is_compatible(want, actual, a):
+                    self._fail(tr(f"the variant '{expr.variant}' expects {want!r}, got {actual!r}",
+                        f"la variante '{expr.variant}' espera {want!r}, se dio {actual!r}"), a)
+                    continue
+                moves = self._field_moves(a, actual, env, fn)
+                if isinstance(a, Ident):
+                    a.moves = moves
+                if moves:
+                    self._move_if_needed(a, actual, env)
+            if not params:
+                return TypeAnn(expr.enum)
+            missing = [p for p in params if p not in binds]
+            if missing:
+                # el ejemplo se escribe como la variante: con paréntesis si lleva datos
+                # (`Err(...)`, `Izq(...)`), sin ellos si no (`None`, `Nada`)
+                shown = expr.variant + ("(...)" if kinds else "")
+                # con un i32 por cada parámetro del enum (`Par<i32, i32>`)
+                ex_ty = f"{expr.enum}<{', '.join('i32' for _ in params)}>"
+                self._fail(tr(f"cannot tell what '{missing[0]}' is in '{expr.variant}' of "
+                              f"'{expr.enum}<{', '.join(params)}>': write the type where it "
+                              f"goes, like `let x: {ex_ty} = {shown}`",
+                              f"no se sabe qué es '{missing[0]}' en '{expr.variant}' de "
+                              f"'{expr.enum}<{', '.join(params)}>': escribe el tipo donde va, "
+                              f"como `let x: {ex_ty} = {shown}`"), expr)
+                for p in missing:
+                    binds[p] = T_I32
+            ty = TypeAnn(expr.enum, [binds[p] for p in params])
+            # el tipo concreto, para el backend de C (una fn genérica lo
+            # canoniza con los T de cada instancia)
+            expr.enum_ty = ty
+            return ty
+
+        if isinstance(expr, EnumTag):
+            self._match_value(expr.value_ref, expr.enum, env, fn, ret_ty)
+            return T_I32
+
+        if isinstance(expr, EnumPayload):
+            if not self._match_value(expr.value_ref, expr.enum, env, fn, ret_ty):
+                return T_I32
+            kind = dict(self._variants(expr.enum))[expr.variant][expr.j]
+            params = self._enum_params(expr.enum)
+            if params:
+                # el dato de un enum genérico, con los T del valor (pieza 3)
+                vty = self._infer(expr.value_ref, env, fn, ret_ty)
+                kind = self._substitute_type_params_list(kind, params, dict(zip(params, vty.args)))
+                if not self._mentions_type_param(kind, params) and (kind.is_copy() or kind.name == "str"):
+                    # el dato es un número, bool o str en este valor (Arbol<i32>):
+                    # ligarlo es una copia, no una vista que el brazo se pueda
+                    # llevar. Queda en el nodo para el backend, que mira
+                    # fresh_owned con los tipos ya monomorfizados (Arbol_i32).
+                    expr.payload_view = False
+            return kind
+
         if isinstance(expr, StructLit):
-            if expr.name not in self.structs:
-                self._fail(f"struct no definido: '{expr.name}'", expr)
+            if expr.name in self.enums:
+                variants = ", ".join(v for v, _ in self.enums[expr.name])
+                self._fail(tr(f"'{expr.name}' is an enum: it is not built with {{ }}, but with "
+                           f"one of its variants ({variants})",
+                    f"'{expr.name}' es un enum: no se construye con {{ }}, sino con "
+                           f"una de sus variantes ({variants})"), expr)
                 return TypeAnn(expr.name)
-            if expr.name in self.enums and not getattr(expr, "interno_enum", False):
-                variantes = ", ".join(v for v, _ in self.enums[expr.name])
-                self._fail(f"'{expr.name}' es un enum: no se construye con {{ }}, sino con "
-                           f"una de sus variantes ({variantes})", expr)
+            if expr.name not in self.structs:
+                self._fail(tr(f"undefined struct: '{expr.name}'",
+                    f"struct no definido: '{expr.name}'"), expr)
                 return TypeAnn(expr.name)
             decl_fields = self.structs[expr.name]
             type_params = self.struct_type_params.get(expr.name, [])
-
             if not type_params:
                 # Camino no genérico, sin cambios de comportamiento.
                 for fname, fexpr in expr.fields.items():
                     if fname not in decl_fields:
-                        self._fail(f"'{expr.name}' no tiene campo '{fname}'", fexpr)
+                        self._fail(tr(f"'{expr.name}' has no field '{fname}'",
+                            f"'{expr.name}' no tiene campo '{fname}'"), fexpr)
                         continue
                     expected = decl_fields[fname]
                     actual = self._infer(fexpr, env, fn, ret_ty, expected_ty=expected)
-                    if not self._compatible(expected, actual, fexpr):
+                    if not self._is_compatible(expected, actual, fexpr):
                         self._fail(
-                            f"campo '{expr.name}.{fname}' espera {expected!r}, se dio {actual!r}"
-                            f"{self._pista(expected, actual)}",
+                            tr(f"field '{expr.name}.{fname}' expects {expected!r}, got {actual!r}"
+                            f"{self._hint(expected, actual)}",
+                                f"campo '{expr.name}.{fname}' espera {expected!r}, se dio {actual!r}"
+                            f"{self._hint(expected, actual)}"),
                             fexpr,
                         )
-                    mueve = self._campo_mueve(fexpr, actual, env, fn)
+                    moves = self._field_moves(fexpr, actual, env, fn)
                     if isinstance(fexpr, Ident):
                         # El codegen le entrega al campo una variable
                         # str solo si acá se movió (si no, la copia): la misma
                         # decisión en los dos.
-                        fexpr.se_mueve = mueve
-                    if mueve:
+                        fexpr.moves = moves
+                    if moves:
                         self._move_if_needed(fexpr, actual, env)
                 for fname in decl_fields:
                     if fname not in expr.fields:
-                        self._fail(f"falta el campo '{fname}' al construir '{expr.name}'", expr)
+                        self._fail(tr(f"missing field '{fname}' when building '{expr.name}'",
+                            f"falta el campo '{fname}' al construir '{expr.name}'"), expr)
                 return TypeAnn(expr.name)
 
             # Struct genérico: 'plantilla + instanciación perezosa'. Sin sintaxis explícita de instanciación (no hay 'Foo<i32>{...}'),
@@ -3233,16 +3822,17 @@ class Checker:
             # demás campos (o, si faltan, los del tipo esperado del struct
             # entero, `let c: Caja<f64> = ...`), reciben su tipo esperado.
             actual_by_field = {}
-            diferidos = []
+            deferred = []
             for fname, fexpr in expr.fields.items():
                 if fname not in decl_fields:
-                    self._fail(f"'{expr.name}' no tiene campo '{fname}'", fexpr)
+                    self._fail(tr(f"'{expr.name}' has no field '{fname}'",
+                        f"'{expr.name}' no tiene campo '{fname}'"), fexpr)
                     continue
-                if self._toma_tipo_de_donde_va(fexpr):
-                    diferidos.append(fname)
+                if self._takes_target_type(fexpr):
+                    deferred.append(fname)
                     continue
                 actual_by_field[fname] = self._infer(fexpr, env, fn, ret_ty)
-                if self._campo_mueve(fexpr, actual_by_field[fname], env, fn):
+                if self._field_moves(fexpr, actual_by_field[fname], env, fn):
                     self._move_if_needed(fexpr, actual_by_field[fname], env)
 
             bindings = {}
@@ -3251,16 +3841,16 @@ class Checker:
                     self._bind_type_params(
                         fty, actual_by_field[fname], type_params, bindings, expr, fname
                     )
-            del_esperado = {}
+            of_expected = {}
             if (expected_ty is not None and expected_ty.name == expr.name
                     and len(expected_ty.args) == len(type_params)):
-                del_esperado = dict(zip(type_params, expected_ty.args))
-            for fname in diferidos:
+                of_expected = dict(zip(type_params, expected_ty.args))
+            for fname in deferred:
                 fexpr = expr.fields[fname]
-                args = [bindings.get(tp, del_esperado.get(tp, TypeAnn(tp))) for tp in type_params]
-                esperado = self._substitute_type_params(decl_fields[fname], expr.name, args)
-                actual_by_field[fname] = self._infer(fexpr, env, fn, ret_ty, expected_ty=esperado)
-                if self._campo_mueve(fexpr, actual_by_field[fname], env, fn):
+                args = [bindings.get(tp, of_expected.get(tp, TypeAnn(tp))) for tp in type_params]
+                want = self._substitute_type_params(decl_fields[fname], expr.name, args)
+                actual_by_field[fname] = self._infer(fexpr, env, fn, ret_ty, expected_ty=want)
+                if self._field_moves(fexpr, actual_by_field[fname], env, fn):
                     self._move_if_needed(fexpr, actual_by_field[fname], env)
                 self._bind_type_params(
                     decl_fields[fname], actual_by_field[fname], type_params, bindings, expr, fname
@@ -3268,63 +3858,78 @@ class Checker:
 
             # un parámetro que ningún campo fijó (todos toman su tipo de donde van):
             # el del tipo esperado del struct entero
-            concrete_args = [bindings.get(tp, del_esperado.get(tp, TypeAnn(tp))) for tp in type_params]
+            concrete_args = [bindings.get(tp, of_expected.get(tp, TypeAnn(tp))) for tp in type_params]
 
             for fname, fexpr in expr.fields.items():
                 if fname not in decl_fields:
                     continue  # ya se reportó arriba
                 expected = self._substitute_type_params(decl_fields[fname], expr.name, concrete_args)
                 actual = actual_by_field[fname]
-                if not self._compatible(expected, actual, fexpr):
+                if not self._is_compatible(expected, actual, fexpr):
                     self._fail(
-                        f"campo '{expr.name}.{fname}' espera {expected!r}, se dio {actual!r}"
-                        f"{self._pista(expected, actual)}",
+                        tr(f"field '{expr.name}.{fname}' expects {expected!r}, got {actual!r}"
+                        f"{self._hint(expected, actual)}",
+                            f"campo '{expr.name}.{fname}' espera {expected!r}, se dio {actual!r}"
+                        f"{self._hint(expected, actual)}"),
                         fexpr,
                     )
             for fname in decl_fields:
                 if fname not in expr.fields:
-                    self._fail(f"falta el campo '{fname}' al construir '{expr.name}'", expr)
+                    self._fail(tr(f"missing field '{fname}' when building '{expr.name}'",
+                        f"falta el campo '{fname}' al construir '{expr.name}'"), expr)
 
             return TypeAnn(expr.name, concrete_args)
 
         if isinstance(expr, FieldAccess):
             if isinstance(expr.obj, (IndexExpr, FieldAccess)):
                 # `v[i].campo`: el elemento es un lugar, no un valor que se saca
-                expr.obj._en_lugar = True
-            camino = self._camino_campo(expr)
-            if camino is not None and not env.is_moved(camino.split(".")[0]):
-                conflicto = env.moved_conflict(camino)
-                if conflicto is not None:
+                expr.obj._in_place = True
+            path_of = self._field_access_path(expr)
+            if path_of is not None and not env.is_moved(path_of.split(".")[0]):
+                conflict = env.moved_conflict(path_of)
+                if conflict is not None:
                     self._fail(
-                        f"uso de '{camino}' después de haber movido '{conflicto}' "
+                        tr(f"use of '{path_of}' after moving '{conflict}' "
+                        f"(when storing it in another variable, a container, a channel or "
+                        f"a task)",
+                            f"uso de '{path_of}' después de haber movido '{conflict}' "
                         f"(al guardarlo en otra variable, un contenedor, un canal o "
-                        f"una task)" + self._texto_donde_mov(camino.split(".")[0]),
+                        f"una task)") + self._moved_where_text(path_of.split(".")[0]),
                         expr,
                     )
-                obj_ty = self._tipo_sin_movidos(expr.obj, env, fn, ret_ty)
+                obj_ty = self._type_without_moved(expr.obj, env, fn, ret_ty)
             else:
                 obj_ty = self._infer(expr.obj, env, fn, ret_ty)
-            if self._campo_de_enum(expr, obj_ty):
+            if obj_ty.name in self.enums:
+                self._fail(tr(f"'{obj_ty.name}' is an enum: it has no fields; what each "
+                           f"variant carries is read with match",
+                    f"'{obj_ty.name}' es un enum: no tiene campos; lo que trae cada "
+                           f"variante se lee con match"), expr)
                 return T_I32
             if obj_ty.name not in self.structs:
-                self._fail(f"'{obj_ty!r}' no es un struct, no se puede acceder a '.{expr.field}'", expr)
+                self._fail(tr(f"'{obj_ty!r}' is not a struct, '.{expr.field}' cannot be accessed",
+                    f"'{obj_ty!r}' no es un struct, no se puede acceder a '.{expr.field}'"), expr)
                 return T_I32
             fields = self.structs[obj_ty.name]
             if expr.field not in fields:
-                self._fail(f"'{obj_ty.name}' no tiene campo '{expr.field}'", expr)
+                self._fail(tr(f"'{obj_ty.name}' has no field '{expr.field}'",
+                    f"'{obj_ty.name}' no tiene campo '{expr.field}'"), expr)
                 return T_I32
-            campo_ty = self._substitute_type_params(fields[expr.field], obj_ty.name, obj_ty.args)
-            if (self._pasa_por_indice(expr.obj) and not getattr(expr, "_en_lugar", False)
-                    and campo_ty.name not in self._ESCALARES_LUGAR):
+            field_ty = self._substitute_type_params(fields[expr.field], obj_ty.name, obj_ty.args)
+            if (self._goes_through_index(expr.obj) and not getattr(expr, "_in_place", False)
+                    and field_ty.name not in self._PLACE_SCALARS):
                 # `let s = v[i].nombre`, `v[i].lista = otra`: sacaría (o pisaría) algo
                 # con dueño de adentro de un Vec sin decirlo
                 self._fail(
-                    f"de un elemento de un Vec, por ahora se leen y escriben campos de números o "
-                    f"bool, y '.{expr.field}' es {campo_ty!r}: se puede indexar o llamar len/get/"
-                    f"suma/punto/push/set sobre él, y para sacarlo entero usa 'v.replace(i, otro)'",
+                    tr(f"from an element of a Vec, for now only number or bool fields are read and written, "
+                    f"and '.{expr.field}' is {field_ty!r}: it can be indexed or you can call len/get/"
+                    f"sum/dot/push/set on it, and to take it out whole use 'v.replace(i, other)'",
+                        f"de un elemento de un Vec, por ahora se leen y escriben campos de números o "
+                    f"bool, y '.{expr.field}' es {field_ty!r}: se puede indexar o llamar len/get/"
+                    f"suma/punto/push/set sobre él, y para sacarlo entero usa 'v.replace(i, otro)'"),
                     expr,
                 )
-            return campo_ty
+            return field_ty
 
         if isinstance(expr, IndexExpr):
             # (ver docstring de IndexExpr en parser.py): solo 'str'
@@ -3335,7 +3940,7 @@ class Checker:
             # se rechaza en el checker en vez de dejar que explote en runtime.
             if isinstance(expr.obj, (IndexExpr, FieldAccess)):
                 # `m[i][j]`, `red[i].pesos[j]`: lo de adentro es un lugar
-                expr.obj._en_lugar = True
+                expr.obj._in_place = True
             obj_ty = self._infer(expr.obj, env, fn, ret_ty)
             idx_ty = self._infer(expr.index, env, fn, ret_ty)
             if obj_ty.name == VEC_MARK:
@@ -3346,127 +3951,166 @@ class Checker:
                 # entonces, get() y replace().
                 elem = obj_ty.args[0] if obj_ty.args else T_I32
                 if idx_ty != T_I32:
-                    self._fail(f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._pista(T_I32, idx_ty)}", expr.index)
+                    self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
+                        f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"), expr.index)
                 if not Parser._is_place(expr.obj):
                     # un Vec temporal (`crear()[0]`) no tiene dueña que lo suelte
                     # después de leerlo: por ahora, el Vec va en una variable
-                    self._fail("'v[i]' es sobre un Vec guardado en una variable o en un campo: "
-                               "guarda primero el resultado (`let v = ...`) y después indexa", expr)
+                    self._fail(tr("'v[i]' works on a Vec stored in a variable or in a field: "
+                               "store the result first (`let v = ...`) and then index",
+                        "'v[i]' es sobre un Vec guardado en una variable o en un campo: "
+                               "guarda primero el resultado (`let v = ...`) y después indexa"), expr)
                     return elem
-                if elem.name not in ESCALARES and not self._type_param_bound_ops(elem, fn):
+                if elem.name not in SCALAR_TYPES and not self._type_param_bound_ops(elem, fn):
                     # (un T con bound Numeric siempre es un número: vale.) Un
                     # elemento con dueño es un lugar: `v[i].campo`, `m[i][j]`,
                     # `m[i].len()`; nunca un valor que se saca del Vec.
-                    if elem.name != VEC_MARK and (elem.name not in self.structs or elem.name in self.enums):
+                    if elem.name != VEC_MARK and elem.name not in self.structs and elem.name not in self.enums:
                         self._fail(
-                            f"'v[i]' es para un Vec de números, bool, structs o Vec, y este es {obj_ty!r}: "
-                            f"para una copia del elemento usa 'v.get(i)', y para sacarlo 'v.replace(i, otro)'",
+                            tr(f"'v[i]' is for a Vec of numbers, bool, structs or Vec, and this one is {obj_ty!r}: "
+                            f"for a copy of the element use 'v.get(i)', and to take it out 'v.replace(i, other)'",
+                                f"'v[i]' es para un Vec de números, bool, structs o Vec, y este es {obj_ty!r}: "
+                            f"para una copia del elemento usa 'v.get(i)', y para sacarlo 'v.replace(i, otro)'"),
                             expr,
                         )
-                    elif not getattr(expr, "_en_lugar", False) and getattr(expr, "_x_for", None):
-                        x, texto = expr._x_for, expr._texto_for
+                    elif not getattr(expr, "_in_place", False) and getattr(expr, "_for_x", None):
+                        x, text = expr._for_x, expr._for_text
                         self._fail(
-                            f"'{x}' es cada elemento de '{texto}' ({obj_ty!r}): un lugar, no un valor"
-                            f"{self._texto_lugar_a_fn(expr)}. Se usa "
+                            tr(f"'{x}' is each element of '{text}' ({obj_ty!r}): a place, not a value"
+                            f"{self._place_to_fn_text(expr)}. It is used "
+                            f"as '{x}.field', '{x}[j]' or '{x}.len()', or passed to an fn that receives it "
+                            f"borrowed. For a copy, walk the indices ('for i in 0..{text}.len()') and "
+                            f"use '{text}.get(i)'",
+                                f"'{x}' es cada elemento de '{text}' ({obj_ty!r}): un lugar, no un valor"
+                            f"{self._place_to_fn_text(expr)}. Se usa "
                             f"como '{x}.campo', '{x}[j]' o '{x}.len()', o se pasa a una fn que lo recibe "
-                            f"prestado. Para una copia, recorre los índices ('for i in 0..{texto}.len()') y "
-                            f"usa '{texto}.get(i)'",
+                            f"prestado. Para una copia, recorre los índices ('for i in 0..{text}.len()') y "
+                            f"usa '{text}.get(i)'"),
                             expr,
                         )
-                    elif not getattr(expr, "_en_lugar", False):
+                    elif not getattr(expr, "_in_place", False):
                         self._fail(
-                            f"'v[i]' de un {obj_ty!r} es un lugar, no un valor"
-                            f"{self._texto_lugar_a_fn(expr)}: se usa como "
+                            tr(f"'v[i]' of a {obj_ty!r} is a place, not a value"
+                            f"{self._place_to_fn_text(expr)}: it is used as "
+                            f"'v[i].field', 'v[i][j]' or 'v[i].len()'. For a copy of the element "
+                            f"use 'v.get(i)', and to take it out 'v.replace(i, other)'",
+                                f"'v[i]' de un {obj_ty!r} es un lugar, no un valor"
+                            f"{self._place_to_fn_text(expr)}: se usa como "
                             f"'v[i].campo', 'v[i][j]' o 'v[i].len()'. Para una copia del elemento "
-                            f"usa 'v.get(i)', y para sacarlo 'v.replace(i, otro)'",
+                            f"usa 'v.get(i)', y para sacarlo 'v.replace(i, otro)'"),
                             expr,
                         )
                 return elem
             if obj_ty != T_STR:
-                self._fail(f"'{obj_ty!r}' no es indexable con '[...]' (solo un str o un Vec lo son)", expr)
+                self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...]' (only a str or a Vec can)",
+                    f"'{obj_ty!r}' no es indexable con '[...]' (solo un str o un Vec lo son)"), expr)
                 return T_STR
             if idx_ty != T_I32:
-                self._fail(f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._pista(T_I32, idx_ty)}", expr.index)
+                self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
+                    f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"), expr.index)
             return T_STR
 
         if isinstance(expr, SliceExpr):
             # v[a..b]: el pedazo de un Vec de
-            # números, sin copiarlo. Por ahora solo con .suma(), .punto() y
-            # .acumular(); su tipo
-            # es el del Vec, así que lo demás (que .punto() pida dos del mismo tipo
+            # números, sin copiarlo. Por ahora solo con .sum(), .dot() y
+            # .accumulate(); su tipo
+            # es el del Vec, así que lo demás (que .dot() pida dos del mismo tipo
             # de elemento, el cero de la suma) sale igual que con el Vec entero.
             if isinstance(expr.obj, (IndexExpr, FieldAccess)):
-                expr.obj._en_lugar = True  # `m[i][a..b]`, `c.pesos[a..b]`
+                expr.obj._in_place = True  # `m[i][a..b]`, `c.pesos[a..b]`
             obj_ty = self._infer(expr.obj, env, fn, ret_ty)
-            if obj_ty.name != VEC_MARK and getattr(expr, "_de_for", None):
-                var, texto = expr._de_for
-                expr._for_fallido = True
-                self._fail(f"'for {var} in {texto}' recorre un Vec, y '{texto}' es {obj_ty!r}"
-                           + (": para recorrer un rango de enteros, 'for i in 0..n'" if obj_ty.is_integer() else ""),
+            if obj_ty.name != VEC_MARK and getattr(expr, "_from_for", None):
+                var, text = expr._from_for
+                expr._for_failed = True
+                self._fail(tr(f"'for {var} in {text}' walks a Vec, and '{text}' is {obj_ty!r}",
+                    f"'for {var} in {text}' recorre un Vec, y '{text}' es {obj_ty!r}")
+                           + (tr(": to walk a range of integers, 'for i in 0..n'",
+                               ": para recorrer un rango de enteros, 'for i in 0..n'") if obj_ty.is_integer() else ""),
                            expr)
                 return obj_ty
-            for lado in (expr.desde, expr.hasta):
-                lado_ty = self._infer(lado, env, fn, ret_ty)
-                if lado_ty != T_I32:
-                    self._fail(f"los bordes de un pedazo 'v[a..b]' son i32, se dio {lado_ty!r}"
-                               f"{self._pista(T_I32, lado_ty)}", lado)
+            for side in (expr.from_pos, expr.to_pos):
+                side_ty = self._infer(side, env, fn, ret_ty)
+                if side_ty != T_I32:
+                    self._fail(tr(f"the bounds of a slice 'v[a..b]' are i32, got {side_ty!r}"
+                               f"{self._hint(T_I32, side_ty)}",
+                        f"los bordes de un pedazo 'v[a..b]' son i32, se dio {side_ty!r}"
+                               f"{self._hint(T_I32, side_ty)}"), side)
             if obj_ty.name != VEC_MARK:
-                self._fail(f"'v[a..b]' es un pedazo de un Vec, y esto es {obj_ty!r}"
-                           + (": para un pedazo de un str usa texto.subtexto(s, a, b)" if obj_ty == T_STR else ""),
+                self._fail(tr(f"'v[a..b]' is a slice of a Vec, and this is {obj_ty!r}",
+                    f"'v[a..b]' es un pedazo de un Vec, y esto es {obj_ty!r}")
+                           + (tr(": for a slice of a str use text.substr(s, a, b)",
+                               ": para un pedazo de un str usa text.substr(s, a, b)") if obj_ty == T_STR else ""),
                            expr)
                 return obj_ty
             elem = obj_ty.args[0] if obj_ty.args else T_I32
-            de_for = getattr(expr, "_de_for", None)
-            if de_for is not None and not self._recorrible(elem):
-                var, texto = de_for
+            from_for = getattr(expr, "_from_for", None)
+            if from_for is not None and not self._iterable(elem):
+                var, text = from_for
                 if self._type_param_bound_ops(elem, fn) or elem.name in getattr(fn, "type_params", ()):
-                    que = f"un {obj_ty!r} adentro de una fn genérica"
+                    que = tr(f"a {obj_ty!r} inside a generic fn", f"un {obj_ty!r} adentro de una fn genérica")
                 else:
-                    que = f"un {obj_ty!r}"
-                expr._for_fallido = True
-                self._fail(f"'for {var} in {texto}' todavía no recorre {que} (recorre un Vec de números, "
-                           f"bool, structs o Vec): recorre los índices, 'for i in 0..{texto}.len()', y lee "
-                           f"cada elemento con '{texto}.get(i)'", expr)
+                    que = tr(f"a {obj_ty!r}", f"un {obj_ty!r}")
+                expr._for_failed = True
+                self._fail(tr(f"'for {var} in {text}' does not walk {que} yet (it walks a Vec of numbers, "
+                           f"bool, structs or Vec): walk the indices, 'for i in 0..{text}.len()', and read "
+                           f"each element with '{text}.get(i)'",
+                    f"'for {var} in {text}' todavía no recorre {que} (recorre un Vec de números, "
+                           f"bool, structs o Vec): recorre los índices, 'for i in 0..{text}.len()', y lee "
+                           f"cada elemento con '{text}.get(i)'"), expr)
                 return obj_ty
-            if not self._elemento_de_pedazo(elem):
-                self._fail(f"por ahora 'v[a..b]' es para un Vec de números, bool, str, structs o Vec, "
-                           f"y este es {obj_ty!r}", expr)
+            if not self._slice_element(elem):
+                self._fail(tr(f"for now 'v[a..b]' is for a Vec of numbers, bool, str, structs or Vec, "
+                           f"and this one is {obj_ty!r}",
+                    f"por ahora 'v[a..b]' es para un Vec de números, bool, str, structs o Vec, "
+                           f"y este es {obj_ty!r}"), expr)
                 return obj_ty
             if not Parser._is_place(expr.obj):
-                self._fail("'v[a..b]' es sobre un Vec guardado en una variable o en un campo: "
-                           "guarda primero el resultado (`let v = ...`) y después toma el pedazo", expr)
+                self._fail(tr("'v[a..b]' works on a Vec stored in a variable or in a field: "
+                           "store the result first (`let v = ...`) and then take the slice",
+                    "'v[a..b]' es sobre un Vec guardado en una variable o en un campo: "
+                           "guarda primero el resultado (`let v = ...`) y después toma el pedazo"), expr)
                 return obj_ty
-            if not getattr(expr, "_pedazo_ok", False) and getattr(expr, "_pedazo_no", None):
-                self._fail(expr._pedazo_no, expr)
-            elif not getattr(expr, "_pedazo_ok", False):
-                self._fail("un pedazo 'v[a..b]' se guarda con 'let p = v[a..b]' o adentro de una variable de "
+            if not getattr(expr, "_slice_ok", False) and getattr(expr, "_slice_no", None):
+                self._fail(expr._slice_no, expr)
+            elif not getattr(expr, "_slice_ok", False):
+                self._fail(tr("a slice 'v[a..b]' is stored with 'let p = v[a..b]' or inside a variable of "
+                           "this fn ('let c = Layer { w: v[a..b] }', 'list.push(v[a..b])', 'c.w = v[a..b]'), "
+                           "used with .sum(), .dot(), .accumulate(), .fill(), .copy_from() and .dot_crelu() "
+                           "('v[a..b].sum()', "
+                           "'w.dot(v[a..b])', 'v[a..b].accumulate(w, k)', 'v[a..b].fill(0)'), passed to an "
+                           "fn that does not change its length ('normalize(v[a..b])') or, if it comes from a parameter, "
+                           "returned. It is a view of another Vec, not a Vec of its own: it cannot go here. For a "
+                           "copy, build a new Vec with push",
+                    "un pedazo 'v[a..b]' se guarda con 'let p = v[a..b]' o adentro de una variable de "
                            "esta fn ('let c = Capa { w: v[a..b] }', 'lista.push(v[a..b])', 'c.w = v[a..b]'), "
-                           "se usa con .suma(), .punto(), .acumular(), .llenar(), .copiar() y .punto_crelu() "
-                           "('v[a..b].suma()', "
-                           "'w.punto(v[a..b])', 'v[a..b].acumular(w, k)', 'v[a..b].llenar(0)'), se pasa a una "
+                           "se usa con .sum(), .dot(), .accumulate(), .fill(), .copy_from() y .dot_crelu() "
+                           "('v[a..b].sum()', "
+                           "'w.dot(v[a..b])', 'v[a..b].accumulate(w, k)', 'v[a..b].fill(0)'), se pasa a una "
                            "fn que no le cambia el largo ('normalizar(v[a..b])') o, si es de un parámetro, se "
                            "devuelve. Es una vista de otro Vec, no un Vec propio: acá no puede ir. Para una "
-                           "copia, arma un Vec nuevo con push", expr)
+                           "copia, arma un Vec nuevo con push"), expr)
             return obj_ty
 
         if isinstance(expr, SpawnExpr):
             call = expr.call
             if not isinstance(call, Call) or not isinstance(call.callee, Ident):
-                self._fail("'spawn' requiere una llamada directa a una tarea", expr)
+                self._fail(tr("'spawn' requires a direct call to a task",
+                    "'spawn' requiere una llamada directa a una tarea"), expr)
                 return TypeAnn(TASK_MARK, [T_I32])
             target = self.functions.get(call.callee.name)
             if target is None or not target.is_task:
-                self._fail(f"'spawn' requiere una 'task', '{call.callee.name}' no lo es", expr)
+                self._fail(tr(f"'spawn' requires a 'task', '{call.callee.name}' is not one",
+                    f"'spawn' requiere una 'task', '{call.callee.name}' no lo es"), expr)
                 return TypeAnn(TASK_MARK, [T_I32])
             # para una task genérica, _check_call_args devuelve el
             # retorno ya sustituido (T -> el tipo concreto de esta llamada).
             # Antes se usaba target.return_type tal cual, y `h.join()` de un
             # `spawn juntar(1, 2)` era Vec<T>, no Vec<i32>.
-            ret_generico = self._check_call_args(target, call.args, env, fn, ret_ty, call_node=expr)
+            ret_generic = self._check_call_args(target, call.args, env, fn, ret_ty, call_node=expr)
             # Regla de ownership (invariante de región): todo argumento no-Copy que se
             # pasa a spawn cruza el límite de la tarea y su propiedad se transfiere.
             # El padre no puede seguir usándolo — así se evita la carrera de datos que
-            # demuestra 06_ataque_region.scar sin esta regla.
+            # demuestra 06_attack_region.scar sin esta regla.
             for arg_expr in call.args:
                 # La raíz puede ser la variable misma (c) o, para permitir pasar
                 # campos de struct como argumento, una cadena de accesos a campo
@@ -3479,7 +4123,7 @@ class Checker:
                     continue
                 arg_ty = self._infer(arg_expr, env, fn, ret_ty)
                 self._move_if_needed(arg_expr, arg_ty, env)
-            inner = ret_generico if ret_generico is not None else (target.return_type or T_VOID)
+            inner = ret_generic if ret_generic is not None else (target.return_type or T_VOID)
             # El segundo elemento de args NO es un tipo de SCAR de
             # verdad -- es el nombre de la 'task' spawneada, envuelto en un
             # TypeAnn solo para viajar adentro del marcador TASK_MARK sin
@@ -3495,13 +4139,14 @@ class Checker:
         if isinstance(expr, PrintExpr):
             for a in expr.args:
                 if isinstance(a, (IndexExpr, FieldAccess)):
-                    a._en_lugar = True  # print solo lee: print(m[i]), print(red[k].pesos)
+                    a._in_place = True  # print solo lee: print(m[i]), print(red[k].pesos)
                 self._infer(a, env, fn, ret_ty)
             return T_VOID
 
         if isinstance(expr, Call):
             if not isinstance(expr.callee, Ident):
-                self._fail("llamada inválida", expr)
+                self._fail(tr("invalid call",
+                    "llamada inválida"), expr)
                 return T_I32
             fname = expr.callee.name
             # Valor función sin captura: si 'fname' resuelve
@@ -3523,24 +4168,27 @@ class Checker:
                 callee_ty = None
             if callee_ty is not None and callee_ty.name == FN_MARK:
                 # El codegen renombra según a qué resolvió la
-                # llamada (ver nombres_c.py); una variable común con el
+                # llamada (ver c_names.py); una variable común con el
                 # nombre de una fn no se puede llamar, así que solo este
                 # caso es una variable.
-                expr.callee.es_valor_fn = True
+                expr.callee.is_fn_value = True
                 # el codegen necesita saber qué devuelve (un str
                 # devuelto es propio, como el de cualquier fn: hay que liberarlo)
-                expr.callee.retorno_valor_fn = callee_ty.args[-1]
+                expr.callee.fn_value_return = callee_ty.args[-1]
                 if env.is_moved(fname):
                     self._fail(
-                        f"uso de '{fname}' después de haber sido movida",
+                        tr(f"use of '{fname}' after it was moved",
+                            f"uso de '{fname}' después de haber sido movida"),
                         expr.callee,
                     )
                 param_types = callee_ty.args[:-1]
                 ret_type = callee_ty.args[-1]
                 if len(expr.args) != len(param_types):
                     self._fail(
-                        f"'{fname}' espera {len(param_types)} argumento(s), "
-                        f"se dieron {len(expr.args)}",
+                        tr(f"'{fname}' expects {len(param_types)} argument(s), "
+                        f"got {len(expr.args)}",
+                            f"'{fname}' espera {len(param_types)} argumento(s), "
+                        f"se dieron {len(expr.args)}"),
                         expr,
                     )
                     return ret_type
@@ -3549,24 +4197,26 @@ class Checker:
                     # llamada directa a una fn que presta
                     if pt.name in (VEC_MARK, MAP_MARK) and isinstance(a, (IndexExpr, FieldAccess)) \
                             and Parser._is_place(a):
-                        a._en_lugar = True
+                        a._in_place = True
                 arg_types = [
                     self._infer(a, env, fn, ret_ty, expected_ty=pt)
                     for a, pt in zip(expr.args, param_types)
                 ]
                 for i, (pt, at) in enumerate(zip(param_types, arg_types)):
-                    if not self._compatible(pt, at, expr.args[i]):
+                    if not self._is_compatible(pt, at, expr.args[i]):
                         self._fail(
-                            f"'{fname}' argumento {i+1}: se esperaba {pt!r}, se dio {at!r}"
-                            f"{self._pista(pt, at)}",
+                            tr(f"'{fname}' argument {i+1}: expected {pt!r}, got {at!r}"
+                            f"{self._hint(pt, at)}",
+                                f"'{fname}' argumento {i+1}: se esperaba {pt!r}, se dio {at!r}"
+                            f"{self._hint(pt, at)}"),
                             expr.args[i],
                         )
                 # un Vec/Map que se pasa a través de un valor fn se PRESTA:
                 # la fn guardada lo recibe prestado (_chequear_contrato_fn_valor
                 # no deja guardar una que se quede con él), y quien llama lo sigue
                 # teniendo. Antes se movía.
-                expr._tipos_params = param_types
-                self._revisar_alias_de_vistas(fname, None, expr)
+                expr._param_types_ann = param_types
+                self._check_view_aliases(fname, None, expr)
                 return ret_type
             if fname == "chan_new":
                 # Única builtin de aridad variable: 0 args (sin límite,
@@ -3582,15 +4232,18 @@ class Checker:
                 # como 'chan_new(4)'.
                 if len(expr.args) not in (0, 1):
                     self._fail(
-                        f"'chan_new' espera 0 o 1 argumento(s) (capacidad "
-                        f"opcional del canal), se dieron {len(expr.args)}",
+                        tr(f"'chan_new' expects 0 or 1 argument(s) (optional "
+                        f"channel capacity), got {len(expr.args)}",
+                            f"'chan_new' espera 0 o 1 argumento(s) (capacidad "
+                        f"opcional del canal), se dieron {len(expr.args)}"),
                         expr,
                     )
                 elif len(expr.args) == 1:
                     cap_ty = self._infer(expr.args[0], env, fn, ret_ty, expected_ty=T_I32)
                     if cap_ty != T_I32:
                         self._fail(
-                            f"'chan_new': la capacidad debe ser i32, se dio {cap_ty!r}",
+                            tr(f"'chan_new': the capacity must be i32, got {cap_ty!r}",
+                                f"'chan_new': la capacidad debe ser i32, se dio {cap_ty!r}"),
                             expr.args[0],
                         )
                 # Chan<i32> por default -- igual que siempre, T real lo
@@ -3610,8 +4263,10 @@ class Checker:
                 # otras dos falla en runtime.
                 if len(expr.args) != 2:
                     self._fail(
-                        f"'inject_chan' espera 2 argumentos (handle, canal), "
-                        f"se dieron {len(expr.args)}",
+                        tr(f"'inject_chan' expects 2 arguments (handle, channel), "
+                        f"got {len(expr.args)}",
+                            f"'inject_chan' espera 2 argumentos (handle, canal), "
+                        f"se dieron {len(expr.args)}"),
                         expr,
                     )
                     return TypeAnn(RESULT, [T_VOID])
@@ -3633,15 +4288,19 @@ class Checker:
                 expr.chan_ty = chan_ty
                 if handle_ty.name != TASK_MARK:
                     self._fail(
-                        f"'inject_chan': el primer argumento debe ser un "
-                        f"TaskHandle (resultado de 'spawn'), se dio {handle_ty!r}",
+                        tr(f"'inject_chan': the first argument must be a "
+                        f"TaskHandle (result of 'spawn'), got {handle_ty!r}",
+                            f"'inject_chan': el primer argumento debe ser un "
+                        f"TaskHandle (resultado de 'spawn'), se dio {handle_ty!r}"),
                         expr.args[0],
                     )
                     return TypeAnn(RESULT, [T_VOID])
                 if chan_ty.name != CHAN_MARK:
                     self._fail(
-                        f"'inject_chan': el segundo argumento debe ser "
-                        f"Chan<T>, se dio {chan_ty!r}",
+                        tr(f"'inject_chan': the second argument must be "
+                        f"Chan<T>, got {chan_ty!r}",
+                            f"'inject_chan': el segundo argumento debe ser "
+                        f"Chan<T>, se dio {chan_ty!r}"),
                         expr.args[1],
                     )
                     return TypeAnn(RESULT, [T_VOID])
@@ -3657,9 +4316,12 @@ class Checker:
                     target = self.functions.get(task_name)
                     if target is not None and chan_ty not in target.accepts:
                         self._fail(
-                            f"'inject_chan': la task '{task_name}' no declaró "
+                            tr(f"'inject_chan': the task '{task_name}' did not declare that it "
+                            f"accepts {chan_ty!r} by injection (add "
+                            f"'accepts {chan_ty!r}' to its signature)",
+                                f"'inject_chan': la task '{task_name}' no declaró "
                             f"aceptar {chan_ty!r} por inyección (agregar "
-                            f"'accepts {chan_ty!r}' a su firma)",
+                            f"'accepts {chan_ty!r}' a su firma)"),
                             expr.args[1],
                         )
                 # Mismo motivo que chan.send()/spawn: el canal cruza el
@@ -3695,29 +4357,39 @@ class Checker:
                     # cosmético: el runtime no tendría de qué slot drenar.
                     # Se rechaza en compilación en vez de adivinar.
                     self._fail(
-                        "'accept_chan()' solo puede usarse como la expresión "
+                        tr("'accept_chan()' can only be used as the expression "
+                        "of an annotated 'let', e.g. "
+                        "'let x: Option<Chan<T>> = accept_chan()' -- there is no "
+                        "other way for the compiler to know which T is "
+                        "expected",
+                            "'accept_chan()' solo puede usarse como la expresión "
                         "de un 'let' anotado, ej. "
                         "'let x: Option<Chan<T>> = accept_chan()' -- no hay "
                         "otra forma de que el compilador sepa qué T se "
-                        "espera",
+                        "espera"),
                         expr,
                     )
                     return TypeAnn(OPTION_MARK, [TypeAnn(CHAN_MARK, [T_I32])])
                 if expr.args:
                     self._fail(
-                        f"'accept_chan' no toma argumentos, se dieron "
+                        tr(f"'accept_chan' takes no arguments, got "
                         f"{len(expr.args)}",
+                            f"'accept_chan' no toma argumentos, se dieron "
+                        f"{len(expr.args)}"),
                         expr,
                     )
                 if not fn.is_task:
                     self._fail(
-                        "'accept_chan' solo puede usarse dentro de una 'task'",
+                        tr("'accept_chan' can only be used inside a 'task'",
+                            "'accept_chan' solo puede usarse dentro de una 'task'"),
                         expr,
                     )
                 elif not fn.accepts:
                     self._fail(
-                        f"'accept_chan': la task '{fn.name}' no declaró "
-                        f"ningún tipo con 'accepts' en su firma",
+                        tr(f"'accept_chan': the task '{fn.name}' did not declare "
+                        f"any type with 'accepts' in its signature",
+                            f"'accept_chan': la task '{fn.name}' no declaró "
+                        f"ningún tipo con 'accepts' en su firma"),
                         expr,
                     )
                 return TypeAnn(OPTION_MARK, [TypeAnn(CHAN_MARK, [T_I32])])
@@ -3734,16 +4406,20 @@ class Checker:
                 # función).
                 if len(expr.args) not in (0, 1):
                     self._fail(
-                        f"'vec_new' espera 0 o 1 argumento(s) (capacidad "
-                        f"inicial opcional del buffer), se dieron "
+                        tr(f"'vec_new' expects 0 or 1 argument(s) (optional initial "
+                        f"buffer capacity), got "
                         f"{len(expr.args)}",
+                            f"'vec_new' espera 0 o 1 argumento(s) (capacidad "
+                        f"inicial opcional del buffer), se dieron "
+                        f"{len(expr.args)}"),
                         expr,
                     )
                 elif len(expr.args) == 1:
                     cap_ty = self._infer(expr.args[0], env, fn, ret_ty, expected_ty=T_I32)
                     if cap_ty != T_I32:
                         self._fail(
-                            f"'vec_new': la capacidad debe ser i32, se dio {cap_ty!r}",
+                            tr(f"'vec_new': the capacity must be i32, got {cap_ty!r}",
+                                f"'vec_new': la capacidad debe ser i32, se dio {cap_ty!r}"),
                             expr.args[0],
                         )
                 # Vec<i32> por default -- igual que chan_new(), T real lo
@@ -3758,78 +4434,89 @@ class Checker:
                 # marca igual que en una asignación.
                 n_args = 1 if fname == "abs" else 2
                 if len(expr.args) != n_args:
-                    self._fail(f"'{fname}' espera {n_args} argumento(s), se dieron {len(expr.args)}", expr)
+                    self._fail(tr(f"'{fname}' expects {n_args} argument(s), got {len(expr.args)}",
+                        f"'{fname}' espera {n_args} argumento(s), se dieron {len(expr.args)}"), expr)
                     return T_F64
                 tys = [self._infer(a, env, fn, ret_ty) for a in expr.args]
                 for a, t in zip(expr.args, tys):
                     if not t.is_numeric():
-                        self._fail(f"'{fname}' espera un número ({_lista_o(NUMERICOS)}), se dio {t!r}", a)
+                        self._fail(tr(f"'{fname}' expects a number ({_or_list(NUMERIC_TYPES)}), got {t!r}",
+                            f"'{fname}' espera un número ({_or_list(NUMERIC_TYPES)}), se dio {t!r}"), a)
                         return T_F64
                 if fname == "abs":
                     res = tys[0]
                 else:
-                    for adapta in [t for t in tys if t.name in LITERAL_SE_ADAPTA]:
+                    for adapts in [t for t in tys if t.name in LITERAL_ADAPTS]:
                         # min(x, 0.0) con x: f32: el literal es f32; max(b, 1) con b: u8, u8
-                        tys = [adapta if (t != adapta and self._literal_al_tipo(a, adapta.name, al_lado=True))
+                        tys = [adapts if (t != adapts and self._literal_to_type(a, adapts.name, beside=True))
                                else t for a, t in zip(expr.args, tys)]
                         break
                     res = numeric_result(tys[0], tys[1])
                     if res is None:
-                        self._fallo_i64_f64(expr, tys[0], tys[1], que=f"'{fname}'")
+                        self._fail_i64_f64(expr, tys[0], tys[1], que=f"'{fname}'")
                         return T_F32 if T_F32 in tys else T_I64
                     for a, t in zip(expr.args, tys):
-                        self._compatible(res, t, a)
+                        self._is_compatible(res, t, a)
                 if res.is_integer():
-                    expr.tipo_int = res.name
+                    expr.int_type = res.name
                 return res
-            if fname == "a_texto":
+            if fname == "to_str":
                 if len(expr.args) != 1:
-                    self._fail(f"'a_texto' espera 1 argumento, se dieron {len(expr.args)}", expr)
+                    self._fail(tr(f"'to_str' expects 1 argument, got {len(expr.args)}",
+                        f"'to_str' espera 1 argumento, se dieron {len(expr.args)}"), expr)
                     return T_STR
                 at = self._infer(expr.args[0], env, fn, ret_ty)
-                if at.name not in ESCALARES_STR or at.args:
-                    self._fail(f"'a_texto' convierte un número, un bool o un str; se dio {at!r}",
+                if at.name not in SCALAR_TYPES_STR or at.args:
+                    self._fail(tr(f"'to_str' converts a number, a bool or a str; got {at!r}",
+                        f"'to_str' convierte un número, un bool o un str; se dio {at!r}"),
                                expr.args[0])
                 return T_STR
-            if fname in ("suma_ciclica", "resta_ciclica", "mult_ciclica"):
+            if fname in ("wrapping_add", "wrapping_sub", "wrapping_mul"):
                 # La cuenta dando la vuelta, para los enteros sin signo:
                 # los dos del mismo tipo sin signo,
                 # o uno de ellos un número escrito.
                 if len(expr.args) != 2:
-                    self._fail(f"'{fname}' espera 2 argumentos, se dieron {len(expr.args)}", expr)
+                    self._fail(tr(f"'{fname}' expects 2 arguments, got {len(expr.args)}",
+                        f"'{fname}' espera 2 argumentos, se dieron {len(expr.args)}"), expr)
                     return T_U8
                 tys = [self._infer(a, env, fn, ret_ty) for a in expr.args]
-                sin = [t for t in tys if t.name in SIN_SIGNO and not t.args]
+                sin = [t for t in tys if t.name in UNSIGNED_TYPES and not t.args]
                 if not sin:
-                    self._fail(f"'{fname}' es para enteros sin signo ({', '.join(SIN_SIGNO)}): da la vuelta "
-                               f"en vez de un panic. Se dio {tys[0]!r} y {tys[1]!r}", expr)
+                    self._fail(tr(f"'{fname}' is for unsigned integers ({', '.join(UNSIGNED_TYPES)}): it wraps around "
+                               f"instead of panicking. Got {tys[0]!r} and {tys[1]!r}",
+                        f"'{fname}' es para enteros sin signo ({', '.join(UNSIGNED_TYPES)}): da la vuelta "
+                               f"en vez de un panic. Se dio {tys[0]!r} y {tys[1]!r}"), expr)
                     return T_U8
                 # el más ancho de los dos: un u8 pasa solo a u32 (como en `x + d`)
                 res = sin[0]
-                if len(sin) == 2 and se_amplia(sin[0].name, sin[1].name):
+                if len(sin) == 2 and widens_to(sin[0].name, sin[1].name):
                     res = sin[1]
                 for a, t in zip(expr.args, tys):
-                    if t == res or self._literal_al_tipo(a, res.name):
+                    if t == res or self._literal_to_type(a, res.name):
                         continue
-                    if t.name in SIN_SIGNO and not t.args and se_amplia(t.name, res.name):
-                        a.promover_a = res.name
+                    if t.name in UNSIGNED_TYPES and not t.args and widens_to(t.name, res.name):
+                        a.promote_to = res.name
                         continue
-                    self._fail(f"'{fname}' necesita los dos del mismo tipo sin signo (o uno que "
-                               f"pase solo al otro): se dio {tys[0]!r} y {tys[1]!r}{self._pista(res, t)}", a)
-                expr.tipo_int = res.name
+                    self._fail(tr(f"'{fname}' needs both of the same unsigned type (or one that "
+                               f"converts to the other on its own): got {tys[0]!r} and {tys[1]!r}{self._hint(res, t)}",
+                        f"'{fname}' necesita los dos del mismo tipo sin signo (o uno que "
+                               f"pase solo al otro): se dio {tys[0]!r} y {tys[1]!r}{self._hint(res, t)}"), a)
+                expr.int_type = res.name
                 return res
-            if fname in _CONVERSIONES:
+            if fname in _CONVERSIONS:
                 # Conversiones explícitas entre los números: to_<tipo> por cada
                 # tipo numérico (types_.NUMERICOS).
-                destino = _CONVERSIONES[fname]
+                dest = _CONVERSIONS[fname]
                 if len(expr.args) != 1:
-                    self._fail(f"'{fname}' espera 1 argumento, se dieron {len(expr.args)}", expr)
-                    return destino
+                    self._fail(tr(f"'{fname}' expects 1 argument, got {len(expr.args)}",
+                        f"'{fname}' espera 1 argumento, se dieron {len(expr.args)}"), expr)
+                    return dest
                 at = self._infer(expr.args[0], env, fn, ret_ty)
                 if not at.is_numeric():
-                    self._fail(f"'{fname}' espera un número ({_lista_o(NUMERICOS)}), se dio {at!r}", expr.args[0])
-                expr.tipo_origen = at.name
-                return destino
+                    self._fail(tr(f"'{fname}' expects a number ({_or_list(NUMERIC_TYPES)}), got {at!r}",
+                        f"'{fname}' espera un número ({_or_list(NUMERIC_TYPES)}), se dio {at!r}"), expr.args[0])
+                expr.origin_type = at.name
+                return dest
             if fname in BUILTIN_FN_TYPES:
                 param_types, ret = BUILTIN_FN_TYPES[fname]
                 # zip corta en el más corto -- si sobran args (aridad ya mal),
@@ -3844,13 +4531,16 @@ class Checker:
                     for a in expr.args[len(param_types):]
                 ]
                 if len(arg_types) != len(param_types):
-                    self._fail(f"'{fname}' espera {len(param_types)} argumento(s), se dieron {len(arg_types)}", expr)
+                    self._fail(tr(f"'{fname}' expects {len(param_types)} argument(s), got {len(arg_types)}",
+                        f"'{fname}' espera {len(param_types)} argumento(s), se dieron {len(arg_types)}"), expr)
                 else:
                     for i, (pt, at) in enumerate(zip(param_types, arg_types)):
-                        if not self._compatible(pt, at, expr.args[i]):
+                        if not self._is_compatible(pt, at, expr.args[i]):
                             self._fail(
-                                f"'{fname}' argumento {i+1}: se esperaba {pt!r}, se dio {at!r}"
-                                f"{self._pista(pt, at)}",
+                                tr(f"'{fname}' argument {i+1}: expected {pt!r}, got {at!r}"
+                                f"{self._hint(pt, at)}",
+                                    f"'{fname}' argumento {i+1}: se esperaba {pt!r}, se dio {at!r}"
+                                f"{self._hint(pt, at)}"),
                                 expr.args[i],
                             )
                 return ret
@@ -3879,44 +4569,56 @@ class Checker:
                         # que ser de alguien (y el nativo no tiene a quién
                         # devolverle un temporal para liberarlo).
                         self._fail(
-                            f"'{fname}': el Vec del parámetro '{p.name}' se presta a C y lo que C "
+                            tr(f"'{fname}': the Vec of the parameter '{p.name}' is lent to C and what C "
+                            f"changes comes back to it: pass a variable (or a field), not a value "
+                            f"built in the call",
+                                f"'{fname}': el Vec del parámetro '{p.name}' se presta a C y lo que C "
                             f"cambie vuelve a él: pasa una variable (o un campo), no un valor "
-                            f"armado en la llamada",
+                            f"armado en la llamada"),
                             arg_expr,
                         )
                 return extern_target.return_type or T_VOID
             target = self.functions.get(fname)
             if target is None:
-                self._fail(f"función no definida: '{fname}'", expr)
+                self._fail(tr(f"undefined function: '{fname}'",
+                    f"función no definida: '{fname}'"), expr)
                 return T_I32
-            if getattr(self, "llevadas", {}).get(fname) and not getattr(expr, "_lleva_ok", False):
-                self._fail(f"lo que devuelve {fname}() guarda un pedazo de lo que recibe, y acá no se puede "
+            if getattr(self, "carried", {}).get(fname) and not getattr(expr, "_carry_ok", False):
+                self._fail(tr(f"what {fname}() returns keeps a slice of what it receives, and here it cannot be "
+                           f"used directly: it is to the right of an 'and'/'or', in the condition of a "
+                           f"'while', inside another value, or after another call in the same "
+                           f"statement. Store it first with 'let c = {fname}(...)' and use 'c'",
+                    f"lo que devuelve {fname}() guarda un pedazo de lo que recibe, y acá no se puede "
                            f"usar directo: está a la derecha de un 'and'/'or', en la condición de un "
                            f"'while', adentro de otro valor, o después de otra llamada de la misma "
-                           f"sentencia. Guárdalo antes con 'let c = {fname}(...)' y usa 'c'", expr)
-            if getattr(self, "devueltas", {}).get(fname) and not getattr(expr, "_vista_ok", False):
-                self._fail(f"{fname}() devuelve un pedazo de lo que recibe (una vista, no un Vec propio), y "
+                           f"sentencia. Guárdalo antes con 'let c = {fname}(...)' y usa 'c'"), expr)
+            if getattr(self, "returned_fns", {}).get(fname) and not getattr(expr, "_view_ok", False):
+                self._fail(tr(f"{fname}() returns a slice of what it receives (a view, not a Vec of its own), and "
+                           f"here it cannot be used directly: it is to the right of an 'and'/'or', in the "
+                           f"condition of a 'while', inside another value, or after another call in "
+                           f"the same statement. Store it first with 'let p = {fname}(...)' and use 'p'",
+                    f"{fname}() devuelve un pedazo de lo que recibe (una vista, no un Vec propio), y "
                            f"acá no se puede usar directo: está a la derecha de un 'and'/'or', en la "
                            f"condición de un 'while', adentro de otro valor, o después de otra llamada de "
-                           f"la misma sentencia. Guárdalo antes con 'let p = {fname}(...)' y usa 'p'",
+                           f"la misma sentencia. Guárdalo antes con 'let p = {fname}(...)' y usa 'p'"),
                            expr)
             for j, (p, arg_expr) in enumerate(zip(target.params, expr.args)):
                 # un lugar (`p.lista`, `m[i]`) pasado a un Vec/Map prestado se presta
                 # en su sitio
-                if (j in getattr(self, "contenedores_prestados", {}).get(fname, ())
+                if (j in getattr(self, "borrowed_containers", {}).get(fname, ())
                         and isinstance(arg_expr, (IndexExpr, FieldAccess)) and Parser._is_place(arg_expr)):
-                    arg_expr._en_lugar = True
+                    arg_expr._in_place = True
                 elif (isinstance(arg_expr, IndexExpr) and Parser._is_place(arg_expr)
-                        and self._struct_prestado(fname, target, j)):
+                        and self._borrowed_struct(fname, target, j)):
                     # un elemento struct (`red[i]`, o `c` en `for c in red`) pasado a
                     # un parámetro struct que la fn no se queda ni devuelve: se
                     # presta en su sitio, como un struct en una variable
-                    arg_expr._en_lugar = True
+                    arg_expr._in_place = True
                 elif isinstance(arg_expr, IndexExpr) and Parser._is_place(arg_expr):
-                    arg_expr._lugar_a_fn = (fname, self._por_que_no_presta(fname, target, j))
+                    arg_expr._place_to_fn = (fname, self._why_not_lend(fname, target, j))
                 if isinstance(arg_expr, SliceExpr):
-                    self._revisar_pedazo_arg(fname, target, j, arg_expr, expr)
-            self._revisar_alias_de_vistas(fname, target, expr)
+                    self._check_slice_arg(fname, target, j, arg_expr, expr)
+            self._check_view_aliases(fname, target, expr)
             generic_ret = self._check_call_args(target, expr.args, env, fn, ret_ty, call_node=expr)
             # Mismo mecanismo que usan spawn/chan.send()/.push()/.set()
             # (_move_if_needed) -- una `fn`/`task` normal (llamada directa,
@@ -3927,32 +4629,62 @@ class Checker:
             # recibiéndose por ALIAS en una `fn` normal (salvo los que la fn
             # consume, ver `consumed` abajo).
             consumed = getattr(self, "consumed_params", {}).get(fname, ())
-            prestados = getattr(self, "contenedores_prestados", {}).get(fname, ())
+            if target.type_params and getattr(expr, "_type_bindings", None) is not None:
+                # a generic fn: what this instance keeps, with its T (as the C
+                # sees it, which analyzes each instance)
+                consumed = self._consumed_of_instance(fname, target, expr._type_bindings)
+            borrowed = getattr(self, "borrowed_containers", {}).get(fname, ())
             for j, (p, arg_expr) in enumerate(zip(target.params, expr.args)):
                 p_ty = p.type_ann or T_I32
-                if p_ty.name in (VEC_MARK, MAP_MARK) and j in prestados:
+                if p_ty.name in (VEC_MARK, MAP_MARK) and j in borrowed:
                     pass  # la fn lo recibe prestado: quien llama lo sigue teniendo
                 elif p_ty.name in (VEC_MARK, MAP_MARK):
-                    porque = self.prestados_motivos.get(fname, {}).get(j)
-                    self._motivo_mov = (f"{fname}() se queda con su parámetro '{p.name}' porque {porque}"
-                                        if porque else None)
+                    because = self.borrowed_reasons.get(fname, {}).get(j)
+                    self._move_reason = (tr(f"{fname}() keeps its parameter '{p.name}' because it {because}",
+                        f"{fname}() se queda con su parámetro '{p.name}' porque {because}")
+                                        if because else None)
                     self._move_if_needed(arg_expr, p_ty, env)
-                    self._motivo_mov = None
+                    self._move_reason = None
+                elif (p_ty.name == OPTION_MARK and p_ty.args
+                        and p_ty.args[0].name in (VEC_MARK, MAP_MARK)):
+                    # an Option<Vec>/Option<Map>: the fn always gets it moved, as
+                    # the C has it (_is_moved_container_type). Before, the caller
+                    # could still use it, and a fn that grew the Vec left it
+                    # pointing to freed memory.
+                    self._move_reason = tr(f"{fname}() gets an Option<{p_ty.args[0].name}> moved "
+                                           f"(parameter '{p.name}')",
+                        f"{fname}() recibe movido un Option<{p_ty.args[0].name}> (parámetro '{p.name}')")
+                    self._move_if_needed(arg_expr, p_ty, env)
+                    self._move_reason = None
                 elif (j in getattr(self, "consumed_option_params", {}).get(fname, ())
-                        and p_ty.name == "Option" and p_ty.args and p_ty.args[0].name in self.structs):
+                        and p_ty.name == "Option" and p_ty.args and self._is_compound(p_ty.args[0].name)):
                     # Gemelo para Option<Struct> (la fn se queda con
                     # el contenido en algún camino): el argumento se mueve.
                     self._move_if_needed(arg_expr, p_ty, env)
-                elif j in consumed and p_ty.name in self.structs:
+                elif j in consumed and (self._is_compound(p_ty.name)
+                                        or p_ty.name in (OPTION_MARK, RESULT)):
                     # Esta fn se queda con el struct (lo mete en un contenedor,
                     # lo embebe, lo devuelve envuelto...): el argumento se
                     # mueve, igual que un Vec/Map, para que el llamador no lo
                     # siga usando ni liberando mientras el contenedor lo tiene.
-                    porque = self.consumed_motivos.get(fname, {}).get(j)
-                    self._motivo_mov = (f"{fname}() se queda con su parámetro '{p.name}'"
-                                        + (f" porque {porque}" if porque else ""))
+                    because = self.consumed_reasons.get(fname, {}).get(j)
+                    if getattr(target, "from_prelude", False) and because:
+                        # (a line of the prelude says nothing to the user)
+                        because = re.sub(r" \((line|línea) \d+\)", "", because)
+                    who_en, who_es, _ = self._call_who(target, expr)
+                    if getattr(expr, "method_call", False) and j == 0:
+                        keeps_en, keeps_es = (f"{who_en} keeps the value it is called on",
+                                              f"{who_es} se queda con el valor sobre el que se llama")
+                    else:
+                        keeps_en, keeps_es = (f"{who_en} keeps its parameter '{p.name}'",
+                                              f"{who_es} se queda con su parámetro '{p.name}'")
+                    if who_en == f"'{target.name}'":
+                        keeps_en = keeps_en.replace(who_en, f"{fname}()", 1)
+                        keeps_es = keeps_es.replace(who_es, f"{fname}()", 1)
+                    self._move_reason = (tr(keeps_en, keeps_es)
+                                        + (tr(f" because it {because}", f" porque {because}") if because else ""))
                     self._move_if_needed(arg_expr, p_ty, env)
-                    self._motivo_mov = None
+                    self._move_reason = None
             # Para una fn no genérica, `_check_call_args`
             # devuelve None (camino de siempre, sin cambios) y este 'or'
             # cae exactamente al mismo `target.return_type or T_VOID` de
@@ -3961,68 +4693,81 @@ class Checker:
             return generic_ret if generic_ret is not None else (target.return_type or T_VOID)
 
         if isinstance(expr, MethodCall):
-            if isinstance(expr.obj, (IndexExpr, FieldAccess)) and expr.method in self._METODOS_DE_LUGAR:
+            if isinstance(expr.obj, (IndexExpr, FieldAccess)) and expr.method in self._PLACE_METHODS:
                 # `m[i].len()`, `red[i].pesos.push(x)`: el método trabaja en el lugar
-                expr.obj._en_lugar = True
-            if isinstance(expr.obj, SliceExpr) and expr.method in ("suma", "punto", "acumular", "llenar",
-                                                                    "copiar", "punto_crelu", "acumular_desde",
-                                                                    "punto_crelu2", "precargar",
-                                                                    "acumular_producto"):
-                expr.obj._pedazo_ok = True  # w[a..b].suma(), .punto(x), .acumular(x, k), .llenar(x), .copiar(x)
+                expr.obj._in_place = True
+            if isinstance(expr.obj, SliceExpr) and expr.method in ("sum", "dot", "accumulate", "fill",
+                                                                    "copy_from", "dot_crelu", "accumulate_from",
+                                                                    "dot_crelu2", "prefetch",
+                                                                    "accumulate_product"):
+                expr.obj._slice_ok = True  # w[a..b].sum(), .dot(x), .accumulate(x, k), .fill(x), .copy_from(x)
             for j, a in enumerate(expr.args):
-                if arg_vec_leido(expr.method, j):
+                if vec_arg_is_read(expr.method, j):
                     if isinstance(a, (IndexExpr, FieldAccess)):
-                        a._en_lugar = True  # el otro Vec se presta
+                        a._in_place = True  # el otro Vec se presta
                     elif isinstance(a, SliceExpr):
-                        a._pedazo_ok = True
-            if expr.method == "punto":
+                        a._slice_ok = True
+            if expr.method == "dot":
                 for a in expr.args:
                     if isinstance(a, (IndexExpr, FieldAccess)):
-                        a._en_lugar = True  # el otro Vec de punto se presta
+                        a._in_place = True  # el otro Vec de punto se presta
                     elif isinstance(a, SliceExpr):
-                        a._pedazo_ok = True  # x.punto(w[a..b])
+                        a._slice_ok = True  # x.dot(w[a..b])
+            # The receiver of a method of an impl is its first argument, with the
+            # rule of any argument (`v[i].area()` lends `v[i]` like `area(v[i])`).
+            # Its type is looked at first as a place; if the method turns out to
+            # be a builtin one, the receiver is looked at again as before.
+            speculative = (expr.method in getattr(self, "_method_names", ())
+                           and isinstance(expr.obj, (IndexExpr, FieldAccess))
+                           and not getattr(expr.obj, "_in_place", False))
+            if speculative:
+                expr.obj._in_place = True
             obj_ty = self._infer(expr.obj, env, fn, ret_ty)
-            if getattr(expr, "desde_indice", False) and obj_ty.name != VEC_MARK:
+            if speculative:
+                del expr.obj._in_place
+            if self._method_call(expr, obj_ty) is not None:
+                return self._infer_node(expr, env, fn, ret_ty, expected_ty)
+            if speculative:
+                obj_ty = self._infer(expr.obj, env, fn, ret_ty)
+            if getattr(expr, "from_index", False) and obj_ty.name != VEC_MARK:
                 # `x[i] = valor` (el parser lo bajó a x.set(i, valor)) sobre algo
                 # que no es un Vec: el error con la forma que se escribió
                 if obj_ty == T_STR:
-                    self._fail("un str no se cambia por partes con 's[i] = ...': arma uno nuevo "
-                               "(por ejemplo con '+')", expr)
+                    self._fail(tr("a str is not changed piece by piece with 's[i] = ...': build a new one "
+                               "(for example with '+')",
+                        "un str no se cambia por partes con 's[i] = ...': arma uno nuevo "
+                               "(por ejemplo con '+')"), expr)
                 else:
-                    self._fail(f"'{obj_ty!r}' no es indexable con '[...] = ...' (solo un Vec lo es)", expr)
+                    self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...] = ...' (only a Vec can)",
+                        f"'{obj_ty!r}' no es indexable con '[...] = ...' (solo un Vec lo es)"), expr)
                 return T_VOID
-            esperado_match = getattr(expr, "match_sobre", None)
-            if esperado_match is not None and obj_ty.name != esperado_match:
-                # la condición que arma enum_match para un match
-                # sobre un Option/Result; el error habla del match, no del
-                # método que el usuario no escribió
-                if getattr(expr, "match_error_ya_dado", False):
-                    return T_STR
-                pats = "Some/None" if esperado_match == OPTION_MARK else "Ok/Err"
-                self._fail(f"un match con {pats} es sobre un {esperado_match}, y el valor es "
-                           f"de tipo {obj_ty!r}", expr)
-                return T_BOOL
             # El valor que entra a un Vec, Map o Chan toma el tipo
             # del elemento, como un argumento de fn: v.push(None) en un
             # Vec<Option<str>> o m.set(k, Err("x")) en un Map<K, Result<str>>.
-            esperados = self._esperados_de_metodo(obj_ty, expr.method)
-            arg_types = [
-                self._infer(a, env, fn, ret_ty,
-                            expected_ty=esperados[i] if i < len(esperados) else None)
-                for i, a in enumerate(expr.args)
-            ]
+            wants = self._method_expected(obj_ty, expr.method)
+            if obj_ty.name == GPU_MARK and expr.method in Checker._GPU_MOVE_METHODS:
+                arg_types = self._infer_gpu_move_args(expr, env, fn, ret_ty, expected_ty)
+            else:
+                arg_types = [
+                    self._infer(a, env, fn, ret_ty,
+                                expected_ty=wants[i] if i < len(wants) else None)
+                    for i, a in enumerate(expr.args)
+                ]
             if obj_ty.name == TASK_MARK:
                 if expr.method == "join":
                     return obj_ty.args[0] if obj_ty.args else T_VOID
-                self._fail(f"Task no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Task has no method '.{expr.method}()'",
+                    f"Task no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == CHAN_MARK:
                 inner = obj_ty.args[0] if obj_ty.args else T_I32
                 if expr.method == "send":
                     if len(arg_types) == 1:
-                        if not self._compatible(inner, arg_types[0], expr.args[0]):
-                            self._fail(f"chan.send espera {inner!r}, se dio {arg_types[0]!r}"
-                                       f"{self._pista(inner, arg_types[0])}", expr.args[0])
+                        if not self._is_compatible(inner, arg_types[0], expr.args[0]):
+                            self._fail(tr(f"chan.send expects {inner!r}, got {arg_types[0]!r}"
+                                       f"{self._hint(inner, arg_types[0])}",
+                                f"chan.send espera {inner!r}, se dio {arg_types[0]!r}"
+                                       f"{self._hint(inner, arg_types[0])}"), expr.args[0])
                         else:
                             # Mismo motivo que en 'spawn': un canal es la vía
                             # sancionada para cruzar el límite de una tarea, y
@@ -4042,55 +4787,70 @@ class Checker:
                     return T_VOID
                 if expr.method in ("sender", "receiver"):
                     return obj_ty
-                self._fail(f"Chan no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Chan has no method '.{expr.method}()'",
+                    f"Chan no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == COMP_MARK:
-                # t.leer(i) / t.poner(i, x): atómicos relajados de 64 bits;
-                # t.clonar(): otra referencia al MISMO arreglo (no copia nada)
-                if expr.method == "leer":
+                # t.get(i) / t.set(i, x): atómicos relajados de 64 bits;
+                # t.clone(): otra referencia al MISMO arreglo (no copia nada)
+                if expr.method == "get":
                     self._check_comp_args(expr, arg_types, [T_I32])
                     return T_U64
-                if expr.method == "poner":
+                if expr.method == "set":
                     self._check_comp_args(expr, arg_types, [T_I32, T_U64])
                     return T_VOID
-                if expr.method == "precargar":
-                    # t.precargar(i): le pide a la memoria la entrada i antes de
+                if expr.method == "prefetch":
+                    # t.prefetch(i): le pide a la memoria la entrada i antes de
                     # leerla (no lee ni cambia nada; fuera de rango es un panic)
                     self._check_comp_args(expr, arg_types, [T_I32])
                     return T_VOID
-                if expr.method == "poner_par":
-                    # t.poner_par(i, a, b): t[i] = a y t[i + 1] = b de una vez (i par):
+                if expr.method == "set_pair":
+                    # t.set_pair(i, a, b): t[i] = a y t[i + 1] = b de una vez (i par):
                     # quien los lee con buscar_par ve los dos de antes o los dos nuevos
                     self._check_comp_args(expr, arg_types, [T_I32, T_U64, T_U64])
                     return T_VOID
-                if expr.method == "buscar_par":
-                    # t.buscar_par(i, a): lee t[i] y t[i + 1] de una vez (i par); si
+                if expr.method == "find_pair":
+                    # t.find_pair(i, a): lee t[i] y t[i + 1] de una vez (i par); si
                     # t[i] es a, Some(t[i + 1]), si no None (una tabla de
                     # transposición: la clave y el dato, sin la cuenta clave ^ dato)
                     self._check_comp_args(expr, arg_types, [T_I32, T_U64])
                     return TypeAnn(OPTION_MARK, [T_U64])
-                if expr.method == "largo":
+                if expr.method == "len":
                     self._check_comp_args(expr, arg_types, [])
                     return T_I32
-                if expr.method == "clonar":
+                if expr.method == "clone":
                     self._check_comp_args(expr, arg_types, [])
                     return TypeAnn(COMP_MARK)
-                self._fail(f"Compartida no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Shared has no method '.{expr.method}()'",
+                    f"Shared no tiene método '.{expr.method}()'"), expr)
+                return T_I32
+            if obj_ty.name == GPU_MARK:
+                return self._check_gpu_method(expr, arg_types, expected_ty)
+            if obj_ty.name == GPUVEC_MARK:
+                if expr.method == "len":
+                    self._check_comp_args(expr, arg_types, [])
+                    return T_I32
+                self._fail(tr(f"GpuVec has no method '.{expr.method}()' (the Gpu does the work: "
+                              f"g.download(v), g.accumulate_product(c, a, b, m, k, n)...)",
+                              f"GpuVec no tiene método '.{expr.method}()' (el trabajo lo hace la Gpu: "
+                              f"g.download(v), g.accumulate_product(c, a, b, m, k, n)...)"), expr)
                 return T_I32
             if obj_ty.name == PIPE_MARK:
                 if expr.method in ("read_fd", "write_fd"):
                     return T_I32
-                self._fail(f"Pipe no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Pipe has no method '.{expr.method}()'",
+                    f"Pipe no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == FILE_MARK:
                 if expr.method == "read_all":
                     return TypeAnn(RESULT, [T_STR])
                 if expr.method in ("read_bytes", "read_u8"):
                     self._check_read_bytes(expr, arg_types, "file")
-                    return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [_ELEM_LEIDO[expr.method]])])
+                    return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [_READ_ELEM[expr.method]])])
                 if expr.method == "write":
-                    if len(arg_types) == 1 and not self._compatible(T_STR, arg_types[0]):
-                        self._fail(f"file.write espera str, se dio {arg_types[0]!r}", expr.args[0])
+                    if len(arg_types) == 1 and not self._is_compatible(T_STR, arg_types[0]):
+                        self._fail(tr(f"file.write expects str, got {arg_types[0]!r}",
+                            f"file.write espera str, se dio {arg_types[0]!r}"), expr.args[0])
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "write_bytes":
                     self._check_write_bytes(expr, arg_types, "file")
@@ -4100,53 +4860,59 @@ class Checker:
                 # write_f32 cuentan números, no bytes
                 if expr.method == "read_f32":
                     if len(arg_types) != 1 or arg_types[0] != T_I32:
-                        self._fail(f"file.read_f32 espera un i32 (cantidad de números), se dio {arg_types}", expr)
+                        self._fail(tr(f"file.read_f32 expects an i32 (how many numbers), got {arg_types}",
+                            f"file.read_f32 espera un i32 (cantidad de números), se dio {arg_types}"), expr)
                     return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [T_F32])])
                 if expr.method == "write_f32":
                     if len(arg_types) != 1 or arg_types[0] != TypeAnn(VEC_MARK, [T_F32]):
-                        self._fail(f"file.write_f32 espera un Vec<f32>, se dio {arg_types}", expr)
+                        self._fail(tr(f"file.write_f32 expects a Vec<f32>, got {arg_types}",
+                            f"file.write_f32 espera un Vec<f32>, se dio {arg_types}"), expr)
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "close":
                     return T_VOID
-                self._fail(f"File no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"File has no method '.{expr.method}()'",
+                    f"File no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == SOCKET_MARK:
                 if expr.method == "read":
                     return TypeAnn(RESULT, [T_STR])
                 if expr.method in ("read_bytes", "read_u8"):
                     self._check_read_bytes(expr, arg_types, "socket")
-                    return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [_ELEM_LEIDO[expr.method]])])
+                    return TypeAnn(RESULT, [TypeAnn(VEC_MARK, [_READ_ELEM[expr.method]])])
                 if expr.method == "write":
-                    if len(arg_types) == 1 and not self._compatible(T_STR, arg_types[0]):
-                        self._fail(f"socket.write espera str, se dio {arg_types[0]!r}", expr.args[0])
+                    if len(arg_types) == 1 and not self._is_compatible(T_STR, arg_types[0]):
+                        self._fail(tr(f"socket.write expects str, got {arg_types[0]!r}",
+                            f"socket.write espera str, se dio {arg_types[0]!r}"), expr.args[0])
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "write_bytes":
                     self._check_write_bytes(expr, arg_types, "socket")
                     return TypeAnn(RESULT, [T_I32])
                 if expr.method == "close":
                     return T_VOID
-                self._fail(f"Socket no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Socket has no method '.{expr.method}()'",
+                    f"Socket no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == LISTENER_MARK:
                 if expr.method == "accept":
                     return TypeAnn(RESULT, [TypeAnn(SOCKET_MARK)])
                 if expr.method == "close":
                     return T_VOID
-                if expr.method == "puerto":
+                if expr.method == "port":
                     # el puerto en que escucha: con tcp_listen(0) lo elige el
                     # sistema (uno libre); -1 si ya se cerró
                     return T_I32
-                self._fail(f"Listener no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Listener has no method '.{expr.method}()'",
+                    f"Listener no tiene método '.{expr.method}()'"), expr)
                 return T_I32
-            if obj_ty.name in (RESULT, OPTION_MARK):
-                return self._metodo_result_option(expr, obj_ty, arg_types)
             if obj_ty.name == VEC_MARK:
                 inner = obj_ty.args[0] if obj_ty.args else T_I32
                 if expr.method == "push":
                     if len(arg_types) == 1:
-                        if not self._compatible(inner, arg_types[0], expr.args[0]):
-                            self._fail(f"vec.push espera {inner!r}, se dio {arg_types[0]!r}"
-                                       f"{self._pista(inner, arg_types[0])}", expr.args[0])
+                        if not self._is_compatible(inner, arg_types[0], expr.args[0]):
+                            self._fail(tr(f"vec.push expects {inner!r}, got {arg_types[0]!r}"
+                                       f"{self._hint(inner, arg_types[0])}",
+                                f"vec.push espera {inner!r}, se dio {arg_types[0]!r}"
+                                       f"{self._hint(inner, arg_types[0])}"), expr.args[0])
                         else:
                             # Mismo razonamiento que chan.send(): empujar un
                             # valor no-Copy al Vec le transfiere la propiedad
@@ -4157,11 +4923,13 @@ class Checker:
                             # mutable, la misma clase de ataque que 06/08.
                             self._move_if_needed(expr.args[0], arg_types[0], env)
                     else:
-                        self._fail(f"vec.push espera 1 argumento, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.push expects 1 argument, got {len(arg_types)}",
+                            f"vec.push espera 1 argumento, se dieron {len(arg_types)}"), expr)
                     return T_VOID
                 if expr.method == "get":
                     if len(arg_types) != 1 or arg_types[0] != T_I32:
-                        self._fail(f"vec.get espera un índice i32, se dio {arg_types}", expr)
+                        self._fail(tr(f"vec.get expects an i32 index, got {arg_types}",
+                            f"vec.get espera un índice i32, se dio {arg_types}"), expr)
                     return TypeAnn(OPTION_MARK, [inner])
                 if expr.method == "pop":
                     return TypeAnn(OPTION_MARK, [inner])
@@ -4171,15 +4939,20 @@ class Checker:
                     # que existir ya (chequeado en runtime, ver ScarVec.set()
                     # en el intérprete / scar_vec_set_<T> en codegen/).
                     if len(arg_types) != 2:
-                        self._fail(f"vec.set espera 2 argumentos (índice, valor), se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.set expects 2 arguments (index, value), got {len(arg_types)}",
+                            f"vec.set espera 2 argumentos (índice, valor), se dieron {len(arg_types)}"), expr)
                     else:
-                        forma = "'v[i] = ...'" if getattr(expr, "desde_indice", False) else "vec.set"
+                        shape = "'v[i] = ...'" if getattr(expr, "from_index", False) else "vec.set"
                         if arg_types[0] != T_I32:
-                            self._fail(f"{forma} espera un índice i32, se dio {arg_types[0]!r}"
-                                       f"{self._pista(T_I32, arg_types[0])}", expr.args[0])
-                        if not self._compatible(inner, arg_types[1], expr.args[1]):
-                            self._fail(f"{forma} espera {inner!r}, se dio {arg_types[1]!r}"
-                                       f"{self._pista(inner, arg_types[1])}", expr.args[1])
+                            self._fail(tr(f"{shape} expects an i32 index, got {arg_types[0]!r}"
+                                       f"{self._hint(T_I32, arg_types[0])}",
+                                f"{shape} espera un índice i32, se dio {arg_types[0]!r}"
+                                       f"{self._hint(T_I32, arg_types[0])}"), expr.args[0])
+                        if not self._is_compatible(inner, arg_types[1], expr.args[1]):
+                            self._fail(tr(f"{shape} expects {inner!r}, got {arg_types[1]!r}"
+                                       f"{self._hint(inner, arg_types[1])}",
+                                f"{shape} espera {inner!r}, se dio {arg_types[1]!r}"
+                                       f"{self._hint(inner, arg_types[1])}"), expr.args[1])
                         else:
                             # Mismo razonamiento que vec.push(): el valor que
                             # entra al Vec le transfiere la propiedad al Vec.
@@ -4190,155 +4963,204 @@ class Checker:
                     # el que estaba, sin copiarlo (pasa a ser de quien llama).
                     # x entra al Vec como en set() (se mueve).
                     if len(arg_types) != 2:
-                        self._fail(f"vec.replace espera 2 argumentos (índice, valor), se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.replace expects 2 arguments (index, value), got {len(arg_types)}",
+                            f"vec.replace espera 2 argumentos (índice, valor), se dieron {len(arg_types)}"), expr)
                     else:
                         if arg_types[0] != T_I32:
-                            self._fail(f"vec.replace espera un índice i32, se dio {arg_types[0]!r}", expr.args[0])
-                        if not self._compatible(inner, arg_types[1], expr.args[1]):
-                            self._fail(f"vec.replace espera {inner!r}, se dio {arg_types[1]!r}"
-                                       f"{self._pista(inner, arg_types[1])}", expr.args[1])
+                            self._fail(tr(f"vec.replace expects an i32 index, got {arg_types[0]!r}",
+                                f"vec.replace espera un índice i32, se dio {arg_types[0]!r}"), expr.args[0])
+                        if not self._is_compatible(inner, arg_types[1], expr.args[1]):
+                            self._fail(tr(f"vec.replace expects {inner!r}, got {arg_types[1]!r}"
+                                       f"{self._hint(inner, arg_types[1])}",
+                                f"vec.replace espera {inner!r}, se dio {arg_types[1]!r}"
+                                       f"{self._hint(inner, arg_types[1])}"), expr.args[1])
                         else:
                             self._move_if_needed(expr.args[1], arg_types[1], env)
                     # el nativo libera el str que devuelve si nadie se queda
                     # con él (no sabe el tipo sin el entorno)
-                    expr.devuelve_str = inner == T_STR
+                    expr.returns_str = inner == T_STR
                     # en una fn genérica inner puede ser T: el codegen lo
                     # resuelve en cada instancia (Vec<T> con T = str)
-                    expr.tipo_replace = inner
+                    expr.replace_type = inner
                     return inner
                 if expr.method == "len":
                     return T_I32
-                if expr.method == "llenar":
-                    # v.llenar(x): cada elemento queda en x, en su lugar; el largo no
+                if expr.method == "fill":
+                    # v.fill(x): cada elemento queda en x, en su lugar; el largo no
                     # cambia. Para números y bool: con
                     # elementos con dueño habría que copiar x en cada lugar.
-                    if inner.name not in ESCALARES:
-                        self._fail(f"'.llenar()' es para un Vec de números o bool ({_lista_o(ESCALARES)}), y "
+                    if inner.name not in SCALAR_TYPES:
+                        self._fail(tr(f"'.fill()' is for a Vec of numbers or bool ({_or_list(SCALAR_TYPES)}), and "
+                                   f"this one is {obj_ty!r}: for a Vec of strings, structs or Vec, walk it with a "
+                                   f"while and change each element with set",
+                            f"'.fill()' es para un Vec de números o bool ({_or_list(SCALAR_TYPES)}), y "
                                    f"este es {obj_ty!r}: para un Vec de textos, structs o Vec, recorre con un "
-                                   f"while y cambia cada elemento con set", expr)
+                                   f"while y cambia cada elemento con set"), expr)
                         return T_VOID
                     if len(arg_types) != 1:
-                        self._fail(f"vec.llenar(x) lleva 1 argumento, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.fill(x) takes 1 argument, got {len(arg_types)}",
+                            f"vec.fill(x) lleva 1 argumento, se dieron {len(arg_types)}"), expr)
                         return T_VOID
-                    if not self._compatible(inner, arg_types[0], expr.args[0]):
-                        self._fail(f"vec.llenar() espera {inner!r}, se dio {arg_types[0]!r}"
-                                   f"{self._pista(inner, arg_types[0])}", expr.args[0])
-                    elif not self._lectura_simple(expr.args[0]):
+                    if not self._is_compatible(inner, arg_types[0], expr.args[0]):
+                        self._fail(tr(f"vec.fill() expects {inner!r}, got {arg_types[0]!r}"
+                                   f"{self._hint(inner, arg_types[0])}",
+                            f"vec.fill() espera {inner!r}, se dio {arg_types[0]!r}"
+                                   f"{self._hint(inner, arg_types[0])}"), expr.args[0])
+                    elif not self._simple_read(expr.args[0]):
                         # el valor se calcula antes de llenar: si una llamada cambiara
                         # el mismo Vec, el binario y el intérprete no podrían dar lo mismo
-                        self._fail("el valor de vec.llenar(x) no puede llamar a una función: guárdalo primero "
-                                   "en una variable (`let x = ...`)", expr.args[0])
+                        self._fail(tr("the value of vec.fill(x) cannot call a function: store it first "
+                                   "in a variable (`let x = ...`)",
+                            "el valor de vec.fill(x) no puede llamar a una función: guárdalo primero "
+                                   "en una variable (`let x = ...`)"), expr.args[0])
                     if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
-                        self._fail("'.llenar()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo",
+                        self._fail(tr("'.fill()' changes the Vec in place: it must be in a variable or in a field",
+                            "'.fill()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo"),
                                    expr)
-                    expr.tipo_llenar = inner.name
+                    expr.fill_type = inner.name
                     return T_VOID
-                if expr.method == "copiar":
-                    # a.copiar(b): a[i] = b[i], los dos del mismo largo (si no,
+                if expr.method == "copy_from":
+                    # a.copy_from(b): a[i] = b[i], los dos del mismo largo (si no,
                     # panic). Si son dos pedazos del mismo Vec que se pisan, da lo
                     # mismo que copiar b aparte primero (memmove).
-                    if inner.name not in NUMERICOS:
-                        self._fail(f"'.copiar()' es para un Vec de números ({_lista_o(NUMERICOS)}), y este es "
-                                   f"{obj_ty!r}", expr)
+                    if inner.name not in NUMERIC_TYPES:
+                        self._fail(tr(f"'.copy_from()' is for a Vec of numbers ({_or_list(NUMERIC_TYPES)}), and this one is "
+                                   f"{obj_ty!r}",
+                            f"'.copy_from()' es para un Vec de números ({_or_list(NUMERIC_TYPES)}), y este es "
+                                   f"{obj_ty!r}"), expr)
                         return T_VOID
                     if len(arg_types) != 1:
-                        self._fail(f"vec.copiar(otro) lleva 1 argumento, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.copy_from(other) takes 1 argument, got {len(arg_types)}",
+                            f"vec.copy_from(otro) lleva 1 argumento, se dieron {len(arg_types)}"), expr)
                         return T_VOID
                     if arg_types[0] != obj_ty:
-                        self._fail(f"vec.copiar() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                        self._fail(tr(f"vec.copy_from() expects another {obj_ty!r}, got {arg_types[0]!r}",
+                            f"vec.copy_from() espera otro {obj_ty!r}, se dio {arg_types[0]!r}"), expr.args[0])
                     elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
-                        self._fail("el Vec de vec.copiar(otro) tiene que estar en una variable o en un campo: "
-                                   "guarda primero el resultado (`let otro = ...`)", expr.args[0])
+                        self._fail(tr("the Vec of vec.copy_from(other) must be in a variable or in a field: "
+                                   "store the result first (`let other = ...`)",
+                            "el Vec de vec.copy_from(otro) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let otro = ...`)"), expr.args[0])
                     if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
-                        self._fail("'.copiar()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo",
+                        self._fail(tr("'.copy_from()' changes the Vec in place: it must be in a variable or in a field",
+                            "'.copy_from()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo"),
                                    expr)
-                    expr.tipo_reduccion = inner.name
+                    expr.reduction_type = inner.name
                     return T_VOID
-                if expr.method == "punto_crelu":
-                    # a.punto_crelu(w, tope): la suma de clamp(a[i], 0, tope) * w[i],
+                if expr.method == "dot_crelu":
+                    # a.dot_crelu(w, tope): la suma de clamp(a[i], 0, tope) * w[i],
                     # exacta. Para la salida de una red NNUE: Vec<i16> da i32 y
                     # Vec<i32> da i64; panic si tope < 0, si los largos no son
                     # iguales o si la suma no cabe en el tipo del resultado.
                     res = TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
                     if inner.name not in _CRELU_RESULTADO:
-                        self._fail(f"'.punto_crelu()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}", expr)
+                        self._fail(tr(f"'.dot_crelu()' is for a Vec<i16> or a Vec<i32>, and this one is {obj_ty!r}",
+                            f"'.dot_crelu()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}"), expr)
                         return res
                     if len(arg_types) != 2:
-                        self._fail(f"vec.punto_crelu(w, tope) lleva 2 argumentos, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.dot_crelu(w, cap) takes 2 arguments, got {len(arg_types)}",
+                            f"vec.dot_crelu(w, tope) lleva 2 argumentos, se dieron {len(arg_types)}"), expr)
                         return res
                     if arg_types[0] != obj_ty:
-                        self._fail(f"vec.punto_crelu() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                        self._fail(tr(f"vec.dot_crelu() expects another {obj_ty!r}, got {arg_types[0]!r}",
+                            f"vec.dot_crelu() espera otro {obj_ty!r}, se dio {arg_types[0]!r}"), expr.args[0])
                     elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
-                        self._fail("el Vec de vec.punto_crelu(w, tope) tiene que estar en una variable o en un campo: "
-                                   "guarda primero el resultado (`let w = ...`)", expr.args[0])
-                    if not self._compatible(inner, arg_types[1], expr.args[1]):
-                        self._fail(f"el tope de vec.punto_crelu(w, tope) es {inner!r}, se dio {arg_types[1]!r}"
-                                   f"{self._pista(inner, arg_types[1])}", expr.args[1])
-                    expr.tipo_reduccion = inner.name
+                        self._fail(tr("the Vec of vec.dot_crelu(w, cap) must be in a variable or in a field: "
+                                   "store the result first (`let w = ...`)",
+                            "el Vec de vec.dot_crelu(w, tope) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let w = ...`)"), expr.args[0])
+                    if not self._is_compatible(inner, arg_types[1], expr.args[1]):
+                        self._fail(tr(f"the cap of vec.dot_crelu(w, cap) is {inner!r}, got {arg_types[1]!r}"
+                                   f"{self._hint(inner, arg_types[1])}",
+                            f"el tope de vec.dot_crelu(w, tope) es {inner!r}, se dio {arg_types[1]!r}"
+                                   f"{self._hint(inner, arg_types[1])}"), expr.args[1])
+                    expr.reduction_type = inner.name
                     return res
-                if expr.method in ("acumular_desde", "punto_crelu2", "precargar"):
+                if expr.method in ("accumulate_from", "dot_crelu2", "prefetch"):
                     return self._vec_nnue(expr, obj_ty, inner, arg_types)
-                if expr.method == "acumular_producto":
-                    # c.acumular_producto(a, b, m, k, n): c (m x n) += a (m x k) · b
+                if expr.method == "accumulate_product":
+                    # c.accumulate_product(a, b, m, k, n): c (m x n) += a (m x k) · b
                     # (k x n), las tres fila por fila. Cada c[i][j] suma sus productos
                     # en orden, así que el binario (por mosaicos, con SIMD) da lo mismo
                     # que el intérprete. Los largos se revisan al correr (panic), y c
                     # no puede pisarse con a ni con b (panic).
                     if inner.name not in ("f32", "f64"):
-                        self._fail(f"'.acumular_producto()' es para un Vec<f32> o un Vec<f64>, y este es {obj_ty!r}",
+                        self._fail(tr(f"'.accumulate_product()' is for a Vec<f32> or a Vec<f64>, and this one is {obj_ty!r}",
+                            f"'.accumulate_product()' es para un Vec<f32> o un Vec<f64>, y este es {obj_ty!r}"),
                                    expr)
                         return T_VOID
                     if len(arg_types) != 5:
-                        self._fail("c.acumular_producto(a, b, m, k, n) lleva 5 argumentos, "
-                                   f"se dieron {len(arg_types)}", expr)
+                        self._fail(tr("c.accumulate_product(a, b, m, k, n) takes 5 arguments, "
+                                   f"got {len(arg_types)}",
+                            "c.accumulate_product(a, b, m, k, n) lleva 5 argumentos, "
+                                   f"se dieron {len(arg_types)}"), expr)
                         return T_VOID
                     for j, que in ((0, "a"), (1, "b")):
                         if arg_types[j] != obj_ty:
-                            self._fail(f"en c.acumular_producto(a, b, m, k, n), {que} tiene que ser otro {obj_ty!r}, "
-                                       f"se dio {arg_types[j]!r}", expr.args[j])
+                            self._fail(tr(f"in c.accumulate_product(a, b, m, k, n), {que} must be another {obj_ty!r}, "
+                                       f"got {arg_types[j]!r}",
+                                f"en c.accumulate_product(a, b, m, k, n), {que} tiene que ser otro {obj_ty!r}, "
+                                       f"se dio {arg_types[j]!r}"), expr.args[j])
                         elif not Parser._is_place(expr.args[j]) and not isinstance(expr.args[j], SliceExpr):
-                            self._fail(f"el Vec {que} de c.acumular_producto(a, b, m, k, n) tiene que estar en una "
-                                       f"variable o en un campo: guarda primero el resultado (`let {que} = ...`)",
+                            self._fail(tr(f"the Vec {que} of c.accumulate_product(a, b, m, k, n) must be in a "
+                                       f"variable or in a field: store the result first (`let {que} = ...`)",
+                                f"el Vec {que} de c.accumulate_product(a, b, m, k, n) tiene que estar en una "
+                                       f"variable o en un campo: guarda primero el resultado (`let {que} = ...`)"),
                                        expr.args[j])
                     for j, que in ((2, "m"), (3, "k"), (4, "n")):
-                        if not self._compatible(T_I32, arg_types[j], expr.args[j]):
-                            self._fail(f"{que} de c.acumular_producto(a, b, m, k, n) es un i32, se dio "
-                                       f"{arg_types[j]!r}{self._pista(T_I32, arg_types[j])}", expr.args[j])
+                        if not self._is_compatible(T_I32, arg_types[j], expr.args[j]):
+                            self._fail(tr(f"{que} of c.accumulate_product(a, b, m, k, n) is an i32, got "
+                                       f"{arg_types[j]!r}{self._hint(T_I32, arg_types[j])}",
+                                f"{que} de c.accumulate_product(a, b, m, k, n) es un i32, se dio "
+                                       f"{arg_types[j]!r}{self._hint(T_I32, arg_types[j])}"), expr.args[j])
                     if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
-                        self._fail("'.acumular_producto()' cambia el Vec en su lugar: tiene que estar en una "
-                                   "variable o en un campo", expr)
-                    expr.tipo_reduccion = inner.name
+                        self._fail(tr("'.accumulate_product()' changes the Vec in place: it must be in a "
+                                   "variable or in a field",
+                            "'.accumulate_product()' cambia el Vec en su lugar: tiene que estar en una "
+                                   "variable o en un campo"), expr)
+                    expr.reduction_type = inner.name
                     return T_VOID
-                if expr.method == "acumular":
-                    # a.acumular(b, k): a[i] = a[i] + k * b[i] en su lugar.
+                if expr.method == "accumulate":
+                    # a.accumulate(b, k): a[i] = a[i] + k * b[i] en su lugar.
                     # Cada elemento se calcula solo, así que el binario lo hace con
                     # SIMD y da lo mismo que el intérprete. Con enteros (i32, i64) la
                     # cuenta de cada elemento es exacta, y si no cabe en el tipo es panic.
-                    if inner.name not in NUMERICOS:
-                        self._fail(f"'.acumular()' es para un Vec de números ({_lista_o(NUMERICOS)}), y este es "
-                                   f"{obj_ty!r}", expr)
+                    if inner.name not in NUMERIC_TYPES:
+                        self._fail(tr(f"'.accumulate()' is for a Vec of numbers ({_or_list(NUMERIC_TYPES)}), and this one is "
+                                   f"{obj_ty!r}",
+                            f"'.accumulate()' es para un Vec de números ({_or_list(NUMERIC_TYPES)}), y este es "
+                                   f"{obj_ty!r}"), expr)
                         return T_VOID
                     if len(arg_types) != 2:
-                        self._fail(f"vec.acumular(otro, k) lleva 2 argumentos, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.accumulate(other, k) takes 2 arguments, got {len(arg_types)}",
+                            f"vec.accumulate(otro, k) lleva 2 argumentos, se dieron {len(arg_types)}"), expr)
                         return T_VOID
-                    if arg_types[0] != obj_ty and not self._vec_mas_angosto(arg_types[0], inner):
-                        self._fail(f"vec.acumular() espera otro {obj_ty!r}"
-                                   + (f" (o un Vec de un entero que pase solo a {inner!r}, como Vec<i8>)"
-                                      if inner.name in ENTEROS else "")
-                                   + f", se dio {arg_types[0]!r}", expr.args[0])
+                    if arg_types[0] != obj_ty and not self._narrower_vec(arg_types[0], inner):
+                        self._fail(tr(f"vec.accumulate() expects another {obj_ty!r}",
+                                      f"vec.accumulate() espera otro {obj_ty!r}")
+                                   + (tr(f" (or a Vec of an integer that converts to {inner!r} on its own, like Vec<i8>)",
+                                       f" (o un Vec de un entero que pase solo a {inner!r}, como Vec<i8>)")
+                                      if inner.name in INTEGER_TYPES else "")
+                                   + tr(f", got {arg_types[0]!r}",
+                                       f", se dio {arg_types[0]!r}"), expr.args[0])
                     elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
-                        self._fail("el Vec de vec.acumular(otro, k) tiene que estar en una variable o en un campo: "
-                                   "guarda primero el resultado (`let otro = ...`)", expr.args[0])
-                    if not self._compatible(inner, arg_types[1], expr.args[1]):
-                        self._fail(f"el número de vec.acumular(otro, k) es {inner!r}, se dio {arg_types[1]!r}"
-                                   f"{self._pista(inner, arg_types[1])}", expr.args[1])
+                        self._fail(tr("the Vec of vec.accumulate(other, k) must be in a variable or in a field: "
+                                   "store the result first (`let other = ...`)",
+                            "el Vec de vec.accumulate(otro, k) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let otro = ...`)"), expr.args[0])
+                    if not self._is_compatible(inner, arg_types[1], expr.args[1]):
+                        self._fail(tr(f"the number of vec.accumulate(other, k) is {inner!r}, got {arg_types[1]!r}"
+                                   f"{self._hint(inner, arg_types[1])}",
+                            f"el número de vec.accumulate(otro, k) es {inner!r}, se dio {arg_types[1]!r}"
+                                   f"{self._hint(inner, arg_types[1])}"), expr.args[1])
                     if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
-                        self._fail("'.acumular()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo",
+                        self._fail(tr("'.accumulate()' changes the Vec in place: it must be in a variable or in a field",
+                            "'.accumulate()' cambia el Vec en su lugar: tiene que estar en una variable o en un campo"),
                                    expr)
-                    expr.tipo_reduccion = inner.name
+                    expr.reduction_type = inner.name
                     return T_VOID
-                if expr.method in ("suma", "punto"):
-                    # v.suma() y a.punto(b):
+                if expr.method in ("sum", "dot"):
+                    # v.sum() y a.dot(b):
                     # para un Vec de números; los decimales se suman en 16 carriles
                     # con el orden fijo del diseño, los enteros dan la suma exacta
                     # (panic si no cabe). Devuelven el tipo del elemento.
@@ -4346,43 +5168,56 @@ class Checker:
                         # un Vec<T> vacío en el intérprete no sabe si su suma es 0 o
                         # 0.0 (no sabe qué es T); el binario sí: por ahora, solo con
                         # el tipo concreto
-                        self._fail(f"'.{expr.method}()' todavía no está para un Vec<{inner!r}> de una fn genérica: "
-                                   f"recorre con v[i] (o llama desde donde el tipo es concreto)", expr)
+                        self._fail(tr(f"'.{expr.method}()' is not available yet for a Vec<{inner!r}> of a generic fn: "
+                                   f"walk it with v[i] (or call it from where the type is concrete)",
+                            f"'.{expr.method}()' todavía no está para un Vec<{inner!r}> de una fn genérica: "
+                                   f"recorre con v[i] (o llama desde donde el tipo es concreto)"), expr)
                         return inner
-                    if inner.name not in NUMERICOS:
-                        self._fail(f"'.{expr.method}()' es para un Vec de números ({_lista_o(NUMERICOS)}), "
-                                   f"y este es {obj_ty!r}", expr)
+                    if inner.name not in NUMERIC_TYPES:
+                        self._fail(tr(f"'.{expr.method}()' is for a Vec of numbers ({_or_list(NUMERIC_TYPES)}), "
+                                   f"and this one is {obj_ty!r}",
+                            f"'.{expr.method}()' es para un Vec de números ({_or_list(NUMERIC_TYPES)}), "
+                                   f"y este es {obj_ty!r}"), expr)
                         return inner
                     # el intérprete necesita el tipo para el cero de un Vec vacío
-                    expr.tipo_reduccion = inner.name
-                    if expr.method == "suma":
+                    expr.reduction_type = inner.name
+                    if expr.method == "sum":
                         if arg_types:
-                            self._fail(f"vec.suma() no lleva argumentos, se dieron {len(arg_types)}", expr)
+                            self._fail(tr(f"vec.sum() takes no arguments, got {len(arg_types)}",
+                                f"vec.sum() no lleva argumentos, se dieron {len(arg_types)}"), expr)
                         return inner
                     if len(arg_types) != 1:
-                        self._fail(f"vec.punto(otro) lleva 1 argumento, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"vec.dot(other) takes 1 argument, got {len(arg_types)}",
+                            f"vec.dot(otro) lleva 1 argumento, se dieron {len(arg_types)}"), expr)
                         return inner
                     if arg_types[0] != obj_ty:
-                        self._fail(f"vec.punto() espera otro {obj_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
+                        self._fail(tr(f"vec.dot() expects another {obj_ty!r}, got {arg_types[0]!r}",
+                            f"vec.dot() espera otro {obj_ty!r}, se dio {arg_types[0]!r}"), expr.args[0])
                     elif not Parser._is_place(expr.args[0]) and not isinstance(expr.args[0], SliceExpr):
                         # el otro Vec se presta, no se mueve: tiene que tener dueña
                         # (un Vec temporal no lo soltaría nadie)
-                        self._fail("el Vec de vec.punto(otro) tiene que estar en una variable o en un campo: "
-                                   "guarda primero el resultado (`let otro = ...`)", expr.args[0])
+                        self._fail(tr("the Vec of vec.dot(other) must be in a variable or in a field: "
+                                   "store the result first (`let other = ...`)",
+                            "el Vec de vec.dot(otro) tiene que estar en una variable o en un campo: "
+                                   "guarda primero el resultado (`let otro = ...`)"), expr.args[0])
                     return inner
-                self._fail(f"Vec no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Vec has no method '.{expr.method}()'",
+                    f"Vec no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == MAP_MARK:
                 key_ty = obj_ty.args[0] if obj_ty.args else T_I32
                 val_ty = obj_ty.args[1] if len(obj_ty.args) > 1 else T_I32
                 if expr.method == "set":
                     if len(arg_types) != 2:
-                        self._fail(f"map.set espera 2 argumentos (key, value), se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"map.set expects 2 arguments (key, value), got {len(arg_types)}",
+                            f"map.set espera 2 argumentos (key, value), se dieron {len(arg_types)}"), expr)
                     else:
-                        if not self._compatible(key_ty, arg_types[0], expr.args[0]):
-                            self._fail(f"map.set espera key {key_ty!r}, se dio {arg_types[0]!r}", expr.args[0])
-                        if not self._compatible(val_ty, arg_types[1], expr.args[1]):
-                            self._fail(f"map.set espera value {val_ty!r}, se dio {arg_types[1]!r}", expr.args[1])
+                        if not self._is_compatible(key_ty, arg_types[0], expr.args[0]):
+                            self._fail(tr(f"map.set expects key {key_ty!r}, got {arg_types[0]!r}",
+                                f"map.set espera key {key_ty!r}, se dio {arg_types[0]!r}"), expr.args[0])
+                        if not self._is_compatible(val_ty, arg_types[1], expr.args[1]):
+                            self._fail(tr(f"map.set expects value {val_ty!r}, got {arg_types[1]!r}",
+                                f"map.set espera value {val_ty!r}, se dio {arg_types[1]!r}"), expr.args[1])
                         else:
                             # Mismo razonamiento que vec.push()/chan.send(): guardar
                             # un valor no-Copy en el Map le transfiere la propiedad
@@ -4391,16 +5226,19 @@ class Checker:
                             self._move_if_needed(expr.args[1], arg_types[1], env)
                     return T_VOID
                 if expr.method == "get":
-                    if len(arg_types) != 1 or not self._compatible(key_ty, arg_types[0], expr.args[0]):
-                        self._fail(f"map.get espera una key {key_ty!r}, se dio {arg_types}", expr)
+                    if len(arg_types) != 1 or not self._is_compatible(key_ty, arg_types[0], expr.args[0]):
+                        self._fail(tr(f"map.get expects a key {key_ty!r}, got {arg_types}",
+                            f"map.get espera una key {key_ty!r}, se dio {arg_types}"), expr)
                     return TypeAnn(OPTION_MARK, [val_ty])
                 if expr.method == "remove":
-                    if len(arg_types) != 1 or not self._compatible(key_ty, arg_types[0], expr.args[0]):
-                        self._fail(f"map.remove espera una key {key_ty!r}, se dio {arg_types}", expr)
+                    if len(arg_types) != 1 or not self._is_compatible(key_ty, arg_types[0], expr.args[0]):
+                        self._fail(tr(f"map.remove expects a key {key_ty!r}, got {arg_types}",
+                            f"map.remove espera una key {key_ty!r}, se dio {arg_types}"), expr)
                     return TypeAnn(OPTION_MARK, [val_ty])
                 if expr.method == "len":
                     return T_I32
-                self._fail(f"Map no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"Map has no method '.{expr.method}()'",
+                    f"Map no tiene método '.{expr.method}()'"), expr)
                 return T_I32
             if obj_ty.name == "str":
                 # Métodos de solo lectura sobre str. A diferencia de la
@@ -4411,77 +5249,92 @@ class Checker:
                 # como método (s.len()).
                 if expr.method == "len":
                     if arg_types:
-                        self._fail(f"'.len()' no toma argumentos, se dieron {len(arg_types)}", expr)
+                        self._fail(tr(f"'.len()' takes no arguments, got {len(arg_types)}",
+                            f"'.len()' no toma argumentos, se dieron {len(arg_types)}"), expr)
                     return T_I32
                 if expr.method in ("contains", "starts_with", "ends_with"):
                     if len(arg_types) != 1 or arg_types[0] != T_STR:
                         self._fail(
-                            f"'.{expr.method}()' espera un argumento str, se dio {arg_types}",
+                            tr(f"'.{expr.method}()' expects a str argument, got {arg_types}",
+                                f"'.{expr.method}()' espera un argumento str, se dio {arg_types}"),
                             expr,
                         )
                     return T_BOOL
-                self._fail(f"str no tiene método '.{expr.method}()'", expr)
+                self._fail(tr(f"str has no method '.{expr.method}()'",
+                    f"str no tiene método '.{expr.method}()'"), expr)
                 return T_I32
-            self._fail(f"tipo '{obj_ty!r}' no tiene método '.{expr.method}()'", expr)
+            self._fail(tr(f"type '{obj_ty!r}' has no method '.{expr.method}()'",
+                f"tipo '{obj_ty!r}' no tiene método '.{expr.method}()'"), expr)
             return T_I32
 
-        self._fail(f"expresión no soportada por el checker: {type(expr).__name__}", expr)
+        self._fail(tr(f"expression not supported by the checker: {type(expr).__name__}",
+            f"expresión no soportada por el checker: {type(expr).__name__}"), expr)
         return T_I32
 
-    def _struct_prestado(self, fname, target, j):
+    def _borrowed_struct(self, fname, target, j):
         """El parámetro j de fname es un struct común que la fn recibe prestado:
         no se lo queda (consumed_params) ni lo devuelve (returned_params). Solo
         fns normales y no genéricas, que son las que tienen esas tablas."""
         if target.is_task or target.type_params or j >= len(target.params):
             return False
         ty = target.params[j].type_ann
-        if ty is None or ty.args or ty.name not in self.structs or ty.name in self.enums:
+        if ty is None:
+            return False
+        is_enum = ty.name in self.enums   # pieza 4: un enum (también genérico), como un struct
+        if not is_enum and (ty.args or ty.name not in self.structs):
             return False
         return (j not in getattr(self, "consumed_params", {}).get(fname, ())
                 and j not in getattr(self, "returned_params", {}).get(fname, ()))
 
-    def _texto_lugar_a_fn(self, expr):
-        info = getattr(expr, "_lugar_a_fn", None)
+    def _place_to_fn_text(self, expr):
+        info = getattr(expr, "_place_to_fn", None)
         if info is None:
             return ""
-        fname, motivo = info
-        return f" (acá se le pasa a {fname}(), que {motivo})" if motivo else f" (acá se le pasa a {fname}())"
+        fname, reason = info
+        return tr(f" (here it is passed to {fname}(), which {reason})",
+            f" (acá se le pasa a {fname}(), que {reason})") if reason else tr(f" (here it is passed to {fname}())",
+            f" (acá se le pasa a {fname}())")
 
-    def _por_que_no_presta(self, fname, target, j):
+    def _why_not_lend(self, fname, target, j):
         """Por qué un elemento de un Vec no se puede pasar al parámetro j de fname
         (para el mensaje), o None."""
         if target.is_task:
-            return "es una task"
+            return tr("it is a task", "es una task")
         if target.type_params:
-            return "es genérica"
+            return tr("it is generic", "es genérica")
         if j in getattr(self, "consumed_params", {}).get(fname, ()):
-            motivo = getattr(self, "consumed_motivos", {}).get(fname, {}).get(j)
-            return "se queda con lo que recibe" + (f" ({motivo})" if isinstance(motivo, str) else "")
+            reason = getattr(self, "consumed_reasons", {}).get(fname, {}).get(j)
+            return (tr("keeps what it receives", "se queda con lo que recibe")
+                    + (f" ({reason})" if isinstance(reason, str) else ""))
         if j in getattr(self, "returned_params", {}).get(fname, ()):
-            return "puede devolver lo que recibe"
+            return tr("may return what it receives", "puede devolver lo que recibe")
         return None
 
-    def _recorrible(self, elem):
+    def _iterable(self, elem):
         """Lo que recorre `for x in v`: lo mismo que da `v[i]` (un número o bool,
         que se copia, o un struct o un Vec, que es un lugar) y que admite un
         pedazo."""
-        if elem.name in ESCALARES and not elem.args:
+        if elem.name in SCALAR_TYPES and not elem.args:
             return True
         if elem.name == VEC_MARK:
-            return self._elemento_de_pedazo(elem)
-        return elem.name != "str" and self._elemento_de_pedazo(elem)
+            return self._slice_element(elem)
+        return elem.name != "str" and self._slice_element(elem)
 
-    def _elemento_de_pedazo(self, elem):
+    def _slice_element(self, elem):
         """De qué puede ser el Vec de un pedazo `v[a..b]`: números, bool, str, un
-        struct común (no genérico, no un enum) o un Vec de esas cosas."""
-        if elem.name in ESCALARES_STR and not elem.args:
+        struct común (no genérico) o un Vec de esas cosas. Un enum no."""
+        if elem.name in SCALAR_TYPES_STR and not elem.args:
             return True
         if elem.name == VEC_MARK:
-            return bool(elem.args) and self._elemento_de_pedazo(elem.args[0])
-        return (elem.name in self.structs and elem.name not in self.enums and not elem.args
+            return bool(elem.args) and self._slice_element(elem.args[0])
+        if elem.name in self.enums:
+            # pieza 4 de la 2.7: un enum, como un struct (también uno genérico:
+            # en el binario cada instancia es un enum propio)
+            return True
+        return (elem.name in self.structs and not elem.args
                 and not self.struct_type_params.get(elem.name))
 
-    def _revisar_pedazo_arg(self, fname, target, j, pedazo, llamada):
+    def _check_slice_arg(self, fname, target, j, piece, call):
         """Un pedazo v[a..b] pasado a una fn: vale si el
         parámetro es un Vec prestado que la fn nunca agranda ni achica, y si
         ningún otro argumento de la llamada puede cambiarle el largo al Vec de
@@ -4489,26 +5342,32 @@ class Checker:
         motivo para el error del pedazo."""
         p = target.params[j]
         if j not in getattr(self, "vec_fijos", {}).get(fname, ()):
-            if j in getattr(self, "contenedores_prestados", {}).get(fname, ()):
-                porque = self.fijos_motivos.get(fname, {}).get(j)
-                pedazo._pedazo_no = (f"a {fname}() no se le puede pasar un pedazo en '{p.name}': "
-                                     f"puede cambiarle el largo" + (f" ({porque})" if porque else "")
-                                     + ", y un pedazo no se agranda ni se achica")
+            if j in getattr(self, "borrowed_containers", {}).get(fname, ()):
+                because = self.fixed_reasons.get(fname, {}).get(j)
+                piece._slice_no = (tr(f"a slice cannot be passed to {fname}() in '{p.name}': "
+                                     f"it may change its length",
+                    f"a {fname}() no se le puede pasar un pedazo en '{p.name}': "
+                                     f"puede cambiarle el largo") + (f" ({because})" if because else "")
+                                     + tr(", and a slice neither grows nor shrinks",
+                                         ", y un pedazo no se agranda ni se achica"))
             else:
-                pedazo._pedazo_no = (f"a {fname}() no se le puede pasar un pedazo en '{p.name}': "
+                piece._slice_no = (tr(f"a slice cannot be passed to {fname}() in '{p.name}': "
+                                     f"it keeps that Vec (receives it moved), and a slice is a view "
+                                     f"of another Vec, not a Vec of its own",
+                    f"a {fname}() no se le puede pasar un pedazo en '{p.name}': "
                                      f"se queda con ese Vec (lo recibe movido), y un pedazo es una vista "
-                                     f"de otro Vec, no un Vec propio")
+                                     f"de otro Vec, no un Vec propio"))
             return
-        pedazo._pedazo_ok = True
+        piece._slice_ok = True
 
-    def _revisar_alias_de_vistas(self, fname, target, llamada):
+    def _check_view_aliases(self, fname, target, call):
         """En una llamada, un Vec que la fn va a mirar por un pedazo (el argumento
         es un pedazo, o la fn toma uno de ese parámetro) no puede llegar además por
         otro argumento que le cambie el largo o lo suelte: el pedazo quedaría
         apuntando a nada. Valen, del mismo Vec: otro pedazo, el Vec mismo a un
         parámetro que no cambia de largo, y un número leído sin llamadas
         (`w.len()`, `w[0]`). Lo que contiene al Vec (`m` para un pedazo de `m[i]`,
-        `c` para uno de `c.pesos`) solo vale a un parámetro quieto (pedazos.py):
+        `c` para uno de `c.pesos`) solo vale a un parámetro quieto (slices.py):
         cambiarle un elemento suelta el Vec.
 
         Lo mismo para un elemento prestado en su lugar (`agrega(m[i], m)`): la fn
@@ -4516,175 +5375,200 @@ class Checker:
         parámetro agranda `m`, esa dirección queda apuntando al buffer viejo.
         `target` es None en una llamada a través de un valor fn (no se sabe a cuál
         se llama: no hay parámetros quietos)."""
-        fijos = self.vec_fijos.get(fname, ()) if target is not None else ()
-        vistas = self.vistas.get(fname, ()) if target is not None else ()
-        quietos = self.quietos.get(fname, ()) if target is not None else ()
-        hondas = self.vistas_hondas.get(fname, ()) if target is not None else ()
-        tipos = ([p.type_ann for p in target.params] if target is not None
-                 else list(getattr(llamada, "_tipos_params", ())))
-        for j, arg in enumerate(llamada.args):
-            es_pedazo = isinstance(arg, SliceExpr)
+        fixed = self.vec_fijos.get(fname, ()) if target is not None else ()
+        views = self.views.get(fname, ()) if target is not None else ()
+        still = self.still.get(fname, ()) if target is not None else ()
+        deep_views = self.deep_views.get(fname, ()) if target is not None else ()
+        kinds = ([p.type_ann for p in target.params] if target is not None
+                 else list(getattr(call, "_param_types_ann", ())))
+        for j, arg in enumerate(call.args):
+            is_slice = isinstance(arg, SliceExpr)
             # (caminos reales: un pedazo guardado es otro nombre de un trozo de su Vec)
             # (un pedazo reasignado puede ser cualquiera de sus orígenes: la regla vale
             # para cada uno)
-            for cam in pedazos.caminos_reales(arg.obj if es_pedazo else arg):
-                self._alias_de_un_camino(fname, target, llamada, j, arg, es_pedazo, cam,
-                                         fijos, vistas, quietos, hondas, tipos)
+            for cam in slices.real_paths(arg.obj if is_slice else arg):
+                self._path_alias(fname, target, call, j, arg, is_slice, cam,
+                                         fixed, views, still, deep_views, kinds)
 
-    def _alias_de_un_camino(self, fname, target, llamada, j, arg, es_pedazo, cam,
-                            fijos, vistas, quietos, hondas, tipos):
-        en_lugar = (not es_pedazo and getattr(arg, "_en_lugar", False) and pedazos.tiene_indice(cam))
-        if es_pedazo and not getattr(arg, "_pedazo_ok", False):
+    def _path_alias(self, fname, target, call, j, arg, is_slice, cam,
+                            fixed, views, still, deep_views, kinds):
+        in_place = (not is_slice and getattr(arg, "_in_place", False) and slices.has_index(cam))
+        if is_slice and not getattr(arg, "_slice_ok", False):
             return
-        if not es_pedazo and j not in vistas and not en_lugar:
+        if not is_slice and j not in views and not in_place:
             return
-        mirado = es_pedazo or j in vistas  # un pedazo lo mira: tampoco puede cambiar de largo
-        hondo = j in hondas
-        for k, otro in enumerate(llamada.args):
-            if k == j or not self._menciona(otro, cam[0]):
+        looked = is_slice or j in views  # un pedazo lo mira: tampoco puede cambiar de largo
+        is_deep = j in deep_views
+        for k, other in enumerate(call.args):
+            if k == j or not self._mentions_name(other, cam[0]):
                 continue
-            otro_pedazo = isinstance(otro, SliceExpr)
-            if any(self._alias_choca(fname, target, j, arg, es_pedazo, cam, k, otro, otro_pedazo, co,
-                                     fijos, vistas, quietos, hondas, tipos, mirado, hondo)
-                   for co in (pedazos.caminos_reales(otro.obj if otro_pedazo else otro) or [None])):
+            other_slice = isinstance(other, SliceExpr)
+            if any(self._alias_clashes(fname, target, j, arg, is_slice, cam, k, other, other_slice, co,
+                                     fixed, views, still, deep_views, kinds, looked, is_deep)
+                   for co in (slices.real_paths(other.obj if other_slice else other) or [None])):
                 break
 
-    def _alias_choca(self, fname, target, j, arg, es_pedazo, cam, k, otro, otro_pedazo, co,
-                     fijos, vistas, quietos, hondas, tipos, mirado, hondo):
+    def _alias_clashes(self, fname, target, j, arg, is_slice, cam, k, other, other_slice, co,
+                     fixed, views, still, deep_views, kinds, looked, is_deep):
         """Una combinación (camino del argumento j, camino del otro): True si falló."""
-        contiene = co is not None and len(co) < len(cam) and pedazos.es_prefijo(co, cam)
-        if co is not None and not pedazos.es_prefijo(co, cam) and not pedazos.es_prefijo(cam, co):
+        contains = co is not None and len(co) < len(cam) and slices.is_prefix(co, cam)
+        if co is not None and not slices.is_prefix(co, cam) and not slices.is_prefix(cam, co):
             return False  # otro lugar: otro campo (`c.pesos` y `c.sesgos`), otro elemento (`m[0]` y `m[1]`)
-        if hondo:
+        if is_deep:
             # la fn mira algo de adentro de lo que recibe en j: por el otro
             # lado no puede cambiar nada de adentro (no alcanza con que no
             # le cambie el largo: `b[0].push(x)`)
-            if co is not None and k in quietos:
+            if co is not None and k in still:
                 return False
         else:
-            if otro_pedazo and co is not None and not contiene:
+            if other_slice and co is not None and not contains:
                 return False  # otro pedazo: tampoco cambia el largo
-            if not otro_pedazo and co is not None and not contiene and (k in fijos or not mirado):
+            if not other_slice and co is not None and not contains and (k in fixed or not looked):
                 return False  # el Vec mismo a un parámetro que no cambia de largo, u otro elemento
-            if co is not None and k in quietos:
+            if co is not None and k in still:
                 return False  # a un parámetro que no le cambia el largo a nada de adentro
-        if self._lectura_simple(otro) and k < len(tipos) and \
-                getattr(tipos[k], "name", None) in ESCALARES_STR:
+        if self._simple_read(other) and k < len(kinds) and \
+                getattr(kinds[k], "name", None) in SCALAR_TYPES_STR:
             return False  # un número leído antes de la llamada (v.len(), v[0])
-        if es_pedazo:
-            arg._pedazo_ok = False
-            arg._pedazo_no = (f"no se puede pasar un pedazo de '{cam[0]}' y, en la misma llamada, "
+        if is_slice:
+            arg._slice_ok = False
+            arg._slice_no = (tr(f"cannot pass a slice of '{cam[0]}' and, in the same call, "
+                              f"'{cam[0]}' in another way to {fname}(): the fn could change its length "
+                              f"and the slice would be pointing at nothing",
+                f"no se puede pasar un pedazo de '{cam[0]}' y, en la misma llamada, "
                               f"'{cam[0]}' de otra forma a {fname}(): la fn podría cambiarle el largo "
-                              f"y el pedazo quedaría apuntando a nada")
-        elif mirado and hondo and not es_pedazo:
-            self._fail(f"no se puede pasar '{cam[0]}' a {fname}() por '{target.params[j].name}' y, en la "
+                              f"y el pedazo quedaría apuntando a nada"))
+        elif looked and is_deep and not is_slice:
+            self._fail(tr(f"cannot pass '{cam[0]}' to {fname}() through '{target.params[j].name}' and, in the "
+                       f"same call, in another way: {fname}() takes a slice of something that is "
+                       f"inside '{target.params[j].name}', and through the other side it could grow it or "
+                       f"release it: the slice would be pointing at nothing",
+                f"no se puede pasar '{cam[0]}' a {fname}() por '{target.params[j].name}' y, en la "
                        f"misma llamada, de otra forma: {fname}() toma un pedazo de algo que está "
                        f"adentro de '{target.params[j].name}', y por el otro lado podría agrandarlo o "
-                       f"soltarlo: el pedazo quedaría apuntando a nada", otro)
-        elif mirado:
-            self._fail(f"no se puede pasar '{cam[0]}' a {fname}() por '{target.params[j].name}' y, en la "
+                       f"soltarlo: el pedazo quedaría apuntando a nada"), other)
+        elif looked:
+            self._fail(tr(f"cannot pass '{cam[0]}' to {fname}() through '{target.params[j].name}' and, in the "
+                       f"same call, in another way: {fname}() takes a slice of "
+                       f"'{target.params[j].name}', and if the other side changes its length the slice "
+                       f"would be pointing at nothing",
+                f"no se puede pasar '{cam[0]}' a {fname}() por '{target.params[j].name}' y, en la "
                        f"misma llamada, de otra forma: {fname}() toma un pedazo de "
                        f"'{target.params[j].name}', y si por el otro lado le cambian el largo el pedazo "
-                       f"quedaría apuntando a nada", otro)
+                       f"quedaría apuntando a nada"), other)
         else:
-            self._fail(f"no se puede pasar '{pedazos.texto_camino(cam)}' y, en la misma llamada, "
-                       f"'{cam[0]}' de otra forma a {fname}(): '{pedazos.texto_camino(cam)}' se presta "
+            self._fail(tr(f"cannot pass '{slices.path_text(cam)}' and, in the same call, "
+                       f"'{cam[0]}' in another way to {fname}(): '{slices.path_text(cam)}' is lent "
+                       f"in place, and if the fn grows or changes the Vec that contains it it would "
+                       f"be pointing at nothing. Do it in two steps",
+                f"no se puede pasar '{slices.path_text(cam)}' y, en la misma llamada, "
+                       f"'{cam[0]}' de otra forma a {fname}(): '{slices.path_text(cam)}' se presta "
                        f"en su lugar, y si la fn agranda o cambia el Vec que lo contiene quedaría "
-                       f"apuntando a nada. Hazlo en dos pasos", otro)
+                       f"apuntando a nada. Hazlo en dos pasos"), other)
         return True
 
     @staticmethod
-    def _menciona(expr, nombre):
+    def _mentions_name(expr, name):
         if isinstance(expr, Ident):
             # (un pedazo guardado de `nombre` también lo nombra)
-            vista = getattr(expr, "_vista", None)
-            if vista is not None:
-                return nombre in {f[0] for f in vista.fuentes_reales()} | {f[0] for f, _ in vista.fuentes}
-            lleva = getattr(expr, "_lleva", None)  # una variable que guarda pedazos de `nombre` (2.5c)
-            return expr.name == nombre or (lleva is not None and nombre in {f[0] for f in lleva.fuentes_reales()})
+            view = getattr(expr, "_view", None)
+            if view is not None:
+                return name in {f[0] for f in view.real_sources_of()} | {f[0] for f, _ in view.sources_list}
+            carries = getattr(expr, "_carry", None)  # una variable que guarda pedazos de `nombre` (2.5c)
+            return expr.name == name or (carries is not None and name in {f[0] for f in carries.real_sources_of()})
         if isinstance(expr, Node):
-            return any(Checker._menciona(h, nombre) for h in hijos(expr))
+            return any(Checker._mentions_name(h, name) for h in child_nodes(expr))
         if isinstance(expr, (list, tuple)):
-            return any(Checker._menciona(h, nombre) for h in expr)
+            return any(Checker._mentions_name(h, name) for h in expr)
         if isinstance(expr, dict):
-            return any(Checker._menciona(h, nombre) for h in expr.values())
+            return any(Checker._mentions_name(h, name) for h in expr.values())
         return False
 
     @staticmethod
-    def _lectura_simple(expr):
+    def _simple_read(expr):
         """True si `expr` solo lee: variables, campos, índices, números,
         operaciones, y los métodos que no cambian nada. Ninguna llamada."""
         if isinstance(expr, (Ident, NumLit, StrLit, BoolLit)):
             return True
         if isinstance(expr, (FieldAccess, IndexExpr, SliceExpr)):
-            return all(Checker._lectura_simple(h) for h in hijos(expr) if isinstance(h, Node))
+            return all(Checker._simple_read(h) for h in child_nodes(expr) if isinstance(h, Node))
         if isinstance(expr, BinOp):
-            return Checker._lectura_simple(expr.left) and Checker._lectura_simple(expr.right)
+            return Checker._simple_read(expr.left) and Checker._simple_read(expr.right)
         if isinstance(expr, UnaryOp):
-            return Checker._lectura_simple(expr.expr)
-        if isinstance(expr, MethodCall) and expr.method in ("len", "suma", "punto", "punto_crelu", "punto_crelu2"):
-            return Checker._lectura_simple(expr.obj) and all(Checker._lectura_simple(a) for a in expr.args)
+            return Checker._simple_read(expr.expr)
+        if isinstance(expr, MethodCall) and expr.method in ("len", "sum", "dot", "dot_crelu", "dot_crelu2"):
+            return Checker._simple_read(expr.obj) and all(Checker._simple_read(a) for a in expr.args)
         return False
 
     # lo que se puede leer o escribir directo de un elemento de un Vec (v[i].campo)
-    _ESCALARES_LUGAR = ESCALARES
+    _PLACE_SCALARS = SCALAR_TYPES
     # los métodos que trabajan sobre un lugar sin sacarlo del Vec (m[i].len())
     @staticmethod
-    def _vec_mas_angosto(ty, inner):
+    def _narrower_vec(ty, inner):
         """¿ty es un Vec de un entero que pasa solo al entero `inner` (Vec<i8>
         para un acumulador de i16)? Lo pueden tomar acumular y acumular_desde."""
-        return (ty.name == VEC_MARK and len(ty.args) == 1 and inner.name in ENTEROS
-                and ty.args[0].name in ENTEROS and se_amplia(ty.args[0].name, inner.name))
+        return (ty.name == VEC_MARK and len(ty.args) == 1 and inner.name in INTEGER_TYPES
+                and ty.args[0].name in INTEGER_TYPES and widens_to(ty.args[0].name, inner.name))
 
     def _vec_nnue(self, expr, obj_ty, inner, arg_types):
         """Los tres de una red NNUE que van más allá de acumular y punto_crelu:
 
-        - d.acumular_desde(o, w1, s1, w2, s2, w3, s3): d[i] = o[i] + s1 * w1[i]
+        - d.accumulate_from(o, w1, s1, w2, s2, w3, s3): d[i] = o[i] + s1 * w1[i]
           + s2 * w2[i] + s3 * w3[i], de una pasada (copiar y tres acumular);
-        - a.punto_crelu2(wa, b, wb, tope): a.punto_crelu(wa, tope) +
-          b.punto_crelu(wb, tope), de una vez;
-        - v.precargar(): le pide al procesador que vaya trayendo el Vec (o el
+        - a.dot_crelu2(wa, b, wb, tope): a.dot_crelu(wa, tope) +
+          b.dot_crelu(wb, tope), de una vez;
+        - v.prefetch(): le pide al procesador que vaya trayendo el Vec (o el
           pedazo) a la caché; no lee ni cambia nada."""
         m = expr.method
-        nombres = {"acumular_desde": "d.acumular_desde(o, w1, s1, w2, s2, w3, s3)",
-                   "punto_crelu2": "a.punto_crelu2(wa, b, wb, tope)", "precargar": "v.precargar()"}[m]
-        cuantos = {"acumular_desde": 7, "punto_crelu2": 4, "precargar": 0}[m]
-        res = T_VOID if m != "punto_crelu2" else TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
-        if m == "precargar":
-            if inner.name not in ESCALARES:
-                self._fail(f"'.precargar()' es para un Vec de números o de bool, y este es {obj_ty!r}", expr)
+        names = {"accumulate_from": "d.accumulate_from(o, w1, s1, w2, s2, w3, s3)",
+                   "dot_crelu2": "a.dot_crelu2(wa, b, wb, tope)", "prefetch": "v.prefetch()"}[m]
+        how_many = {"accumulate_from": 7, "dot_crelu2": 4, "prefetch": 0}[m]
+        res = T_VOID if m != "dot_crelu2" else TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
+        if m == "prefetch":
+            if inner.name not in SCALAR_TYPES:
+                self._fail(tr(f"'.prefetch()' is for a Vec of numbers or bool, and this one is {obj_ty!r}",
+                    f"'.prefetch()' es para un Vec de números o de bool, y este es {obj_ty!r}"), expr)
                 return res
         elif inner.name not in _CRELU_RESULTADO:
-            self._fail(f"'.{m}()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}", expr)
+            self._fail(tr(f"'.{m}()' is for a Vec<i16> or a Vec<i32>, and this one is {obj_ty!r}",
+                f"'.{m}()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}"), expr)
             return res
-        if len(arg_types) != cuantos:
-            self._fail(f"{nombres} lleva {cuantos} argumentos, se dieron {len(arg_types)}", expr)
+        if len(arg_types) != how_many:
+            self._fail(tr(f"{names} takes {how_many} arguments, got {len(arg_types)}",
+                f"{names} lleva {how_many} argumentos, se dieron {len(arg_types)}"), expr)
             return res
         if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
-            self._fail(f"'.{m}()' es para un Vec en una variable o en un campo, o un pedazo (`v[a..b]`)", expr)
-        filas = [t for j, t in enumerate(arg_types) if m == "acumular_desde" and j in (1, 3, 5)]
+            self._fail(tr(f"'.{m}()' is for a Vec in a variable or in a field, or a slice (`v[a..b]`)",
+                f"'.{m}()' es para un Vec en una variable o en un campo, o un pedazo (`v[a..b]`)"), expr)
+        rows = [t for j, t in enumerate(arg_types) if m == "accumulate_from" and j in (1, 3, 5)]
         for j, (a, t) in enumerate(zip(expr.args, arg_types)):
-            if arg_vec_leido(m, j):
-                if m == "acumular_desde" and j in (1, 3, 5) and t != obj_ty and self._vec_mas_angosto(t, inner):
-                    if any(f != t for f in filas):
-                        self._fail(f"{nombres}: las tres filas tienen que ser del mismo tipo (se dieron "
-                                   f"{', '.join(repr(f) for f in filas)})", a)
+            if vec_arg_is_read(m, j):
+                if m == "accumulate_from" and j in (1, 3, 5) and t != obj_ty and self._narrower_vec(t, inner):
+                    if any(f != t for f in rows):
+                        self._fail(tr(f"{names}: the three rows must be of the same type (got "
+                                   f"{', '.join(repr(f) for f in rows)})",
+                            f"{names}: las tres filas tienen que ser del mismo tipo (se dieron "
+                                   f"{', '.join(repr(f) for f in rows)})"), a)
                 elif t != obj_ty:
-                    self._fail(f"{nombres}: el argumento {j + 1} tiene que ser otro {obj_ty!r}, se dio {t!r}", a)
+                    self._fail(tr(f"{names}: argument {j + 1} must be another {obj_ty!r}, got {t!r}",
+                        f"{names}: el argumento {j + 1} tiene que ser otro {obj_ty!r}, se dio {t!r}"), a)
                 elif not Parser._is_place(a) and not isinstance(a, SliceExpr):
-                    self._fail(f"el Vec del argumento {j + 1} de {nombres} tiene que estar en una variable o en un "
-                               "campo, o ser un pedazo: guarda primero el resultado (`let w = ...`)", a)
-            elif not self._compatible(inner, t, a):
-                self._fail(f"el argumento {j + 1} de {nombres} es {inner!r}, se dio {t!r}{self._pista(inner, t)}", a)
-        expr.tipo_reduccion = inner.name
+                    self._fail(tr(f"the Vec of argument {j + 1} of {names} must be in a variable or in a "
+                               "field, or be a slice: store the result first (`let w = ...`)",
+                        f"el Vec del argumento {j + 1} de {names} tiene que estar en una variable o en un "
+                               "campo, o ser un pedazo: guarda primero el resultado (`let w = ...`)"), a)
+            elif not self._is_compatible(inner, t, a):
+                self._fail(tr(f"argument {j + 1} of {names} is {inner!r}, got {t!r}{self._hint(inner, t)}",
+                    f"el argumento {j + 1} de {names} es {inner!r}, se dio {t!r}{self._hint(inner, t)}"), a)
+        expr.reduction_type = inner.name
         return res
 
-    _METODOS_DE_LUGAR = ("len", "get", "suma", "punto", "acumular", "llenar", "copiar", "punto_crelu",
-                         "acumular_desde", "punto_crelu2", "precargar", "acumular_producto",
+    _PLACE_METHODS = ("len", "get", "sum", "dot", "accumulate", "fill", "copy_from", "dot_crelu",
+                         "accumulate_from", "dot_crelu2", "prefetch", "accumulate_product",
                          "set", "push", "pop", "replace")
 
     @staticmethod
-    def _pasa_por_indice(expr):
+    def _goes_through_index(expr):
         """True si la cadena de campos e índices `expr` pasa por un v[i]."""
         while isinstance(expr, (FieldAccess, IndexExpr)):
             if isinstance(expr, IndexExpr):
@@ -4692,18 +5576,18 @@ class Checker:
             expr = expr.obj
         return False
 
-    def _camino_campo(self, expr):
+    def _field_access_path(self, expr):
         """"r.a.b" para una cadena de campos que arranca en una
         variable; None si no."""
-        partes = []
+        parts = []
         while isinstance(expr, FieldAccess):
-            partes.append(expr.field)
+            parts.append(expr.field)
             expr = expr.obj
-        if not isinstance(expr, Ident) or not partes:
+        if not isinstance(expr, Ident) or not parts:
             return None
-        return ".".join([expr.name] + list(reversed(partes)))
+        return ".".join([expr.name] + list(reversed(parts)))
 
-    def _tipo_sin_movidos(self, expr, env, fn, ret_ty):
+    def _type_without_moved(self, expr, env, fn, ret_ty):
         """Tipo de una variable o cadena de campos sin el chequeo de
         'movido' del Ident (el camino ya se chequeó entero en FieldAccess)."""
         if isinstance(expr, Ident):
@@ -4711,34 +5595,31 @@ class Checker:
                 return self._infer(expr, env, fn, ret_ty)  # reporta el error de siempre
             return env.get(expr.name, expr)
         if isinstance(expr, FieldAccess):
-            obj_ty = self._tipo_sin_movidos(expr.obj, env, fn, ret_ty)
-            if (obj_ty.name not in self.structs or expr.field not in self.structs[obj_ty.name]
-                    or obj_ty.name in self.enums):
+            obj_ty = self._type_without_moved(expr.obj, env, fn, ret_ty)
+            if obj_ty.name not in self.structs or expr.field not in self.structs[obj_ty.name]:
                 return self._infer(expr, env, fn, ret_ty)
             return self._substitute_type_params(
                 self.structs[obj_ty.name][expr.field], obj_ty.name, obj_ty.args)
         return self._infer(expr, env, fn, ret_ty)
 
-    def _campo_de_enum(self, expr, obj_ty):
-        """Un acceso a campo que toca un enum. Los que arma
-        enum_match (marcados con `interno_enum`) leen el tag y los datos: ahí
-        se chequea que el valor del match sea del enum de sus brazos (una
-        sola vez por match). Uno escrito por el usuario es un error: un enum
-        no tiene campos. True si hubo error (el llamador devuelve i32)."""
-        enum = getattr(expr, "interno_enum", None)
-        if enum is not None:
-            if obj_ty.name == enum:
-                return False
-            clave = (getattr(expr.obj, "line", None), getattr(expr.obj, "col", None), enum)
-            if clave not in self._match_reportados:
-                self._match_reportados.add(clave)
-                self._fail(f"el match es sobre un valor de tipo '{obj_ty!r}', pero sus "
-                           f"brazos son variantes del enum '{enum}'", expr.obj)
+    def _match_value(self, value, enum, env, fn, ret_ty):
+        """El valor de un match (EnumTag/EnumDato, de enum_match) tiene que ser
+        del enum de sus brazos. El error va una sola vez por match. True si
+        está bien."""
+        if isinstance(value, (IndexExpr, FieldAccess)):
+            # mirar la variante de un lugar (`match v[i]`, `match x` de un for)
+            # no lo saca de donde está (pieza 4)
+            value._in_place = True
+        ty = self._infer(value, env, fn, ret_ty)
+        if ty.name == enum:
             return True
-        if obj_ty.name in self.enums:
-            self._fail(f"'{obj_ty.name}' es un enum: no tiene campos; lo que trae cada "
-                       f"variante se lee con match", expr)
-            return True
+        key = (getattr(value, "line", None), getattr(value, "col", None), enum)
+        if key not in self._reported_matches:
+            self._reported_matches.add(key)
+            self._fail(tr(f"the match is over a value of type '{ty!r}', but its "
+                       f"arms are variants of the enum '{enum}'",
+                f"el match es sobre un valor de tipo '{ty!r}', pero sus "
+                       f"brazos son variantes del enum '{enum}'"), value)
         return False
 
     def _lvalue_root_name(self, expr):
@@ -4752,6 +5633,16 @@ class Checker:
         if isinstance(expr, Ident):
             return expr.name
         return None
+
+    @staticmethod
+    def _call_who(target, call_node):
+        """How a message names a call: `'f'`, or for a method called as
+        `x.m(...)` (an impl, Paso 6c.3) `the method 'm' of 'T'`, whose
+        arguments are counted without self (the 1 that is returned)."""
+        if getattr(call_node, "method_call", False) and getattr(target, "method_of", None):
+            m, t = target.method_name, target.method_of
+            return f"the method '{m}' of '{t}'", f"el método '{m}' de '{t}'", 1
+        return f"'{target.name}'", f"'{target.name}'", 0
 
     def _check_call_args(self, target: FnDecl, arg_exprs, env, fn, ret_ty, call_node=None):
         # Si 'target' es una fn/task genérica
@@ -4778,17 +5669,22 @@ class Checker:
             for a in arg_exprs[len(target.params):]
         ]
         if len(arg_types) != len(target.params):
+            who_en, who_es, off = self._call_who(target, call_node)
             self._fail(
-                f"'{target.name}' espera {len(target.params)} argumento(s), se dieron {len(arg_types)}",
+                tr(f"{who_en} expects {len(target.params) - off} argument(s), got {len(arg_types) - off}",
+                    f"{who_es} espera {len(target.params) - off} argumento(s), se dieron {len(arg_types) - off}"),
                 call_node,
             )
             return None
         for i, (p, at) in enumerate(zip(target.params, arg_types)):
             expected = p.type_ann or T_I32
-            if not self._compatible(expected, at, arg_exprs[i]):
+            if not self._is_compatible(expected, at, arg_exprs[i]):
+                who_en, who_es, off = self._call_who(target, call_node)
                 self._fail(
-                    f"'{target.name}' argumento {i+1} ('{p.name}'): se esperaba {expected!r}, se dio {at!r}"
-                    f"{self._pista(expected, at)}",
+                    tr(f"{who_en} argument {i+1-off} ('{p.name}'): expected {expected!r}, got {at!r}"
+                    f"{self._hint(expected, at)}",
+                        f"{who_es} argumento {i+1-off} ('{p.name}'): se esperaba {expected!r}, se dio {at!r}"
+                    f"{self._hint(expected, at)}"),
                     arg_exprs[i],
                 )
         return None
@@ -4839,15 +5735,56 @@ class Checker:
         (identidad si el retorno no menciona ningún type_param, ej.
         `-> i32` fijo) -- el llamador
         (`_infer`/Call) lo usa en vez de `target.return_type` a secas."""
-        arg_types = [self._infer(a, env, fn, ret_ty) for a in arg_exprs]
+        # Una variante de un enum genérico que no dice sus T (`valor(Nada, 9)`)
+        # se infiere al final, con lo que fijaron los demás argumentos (pieza 3
+        # de la 2.7): `Nada` toma el tipo del parámetro ya sustituido.
+        later = [i for i, a in enumerate(arg_exprs)
+                 if self._needs_expected_enum(a) and i < len(target.params)]
+        # The arguments go in order. When the type of a parameter is already
+        # whole with what the earlier ones fixed (`d: T` in `o.unwrap_or(0)`,
+        # T fixed by self), that argument is looked at with that expected type,
+        # as in a call to an ordinary fn: a literal takes it (`0` as an i64,
+        # `0.5` as an f32) and an i32 widens to an i64. Such a parameter does
+        # not fix its T again (`settled`); it is only checked to fit.
+        arg_types = [None] * len(arg_exprs)
+        settled = set()
+        so_far = {}
+        for i, a in enumerate(arg_exprs):
+            if i in later:
+                continue
+            want = None
+            p_ty = target.params[i].type_ann or T_I32 if i < len(target.params) else None
+            if p_ty is not None and self._mentions_type_param(p_ty, type_params):
+                whole = self._substitute_type_params_list(p_ty, type_params, so_far)
+                if not self._mentions_type_param(whole, type_params):
+                    want = whole
+                    settled.add(i)
+            arg_types[i] = self._infer(a, env, fn, ret_ty, expected_ty=want)
+            if p_ty is not None and i not in settled and arg_types[i] is not None:
+                self._bind_fn_type_params(p_ty, arg_types[i], type_params, so_far,
+                                          call_node, target.params[i].name, target.name)
+        if later:
+            early = {}
+            for i, (p, at) in enumerate(zip(target.params, arg_types)):
+                if at is not None:
+                    self._bind_fn_type_params(p.type_ann or T_I32, at, type_params, early,
+                                              call_node, p.name, target.name)
+            for i in later:
+                want = self._substitute_type_params_list(
+                    target.params[i].type_ann or T_I32, type_params, early)
+                arg_types[i] = self._infer(arg_exprs[i], env, fn, ret_ty, expected_ty=want)
         if len(arg_types) != len(target.params):
+            who_en, who_es, off = self._call_who(target, call_node)
             self._fail(
-                f"'{target.name}' espera {len(target.params)} argumento(s), se dieron {len(arg_types)}",
+                tr(f"{who_en} expects {len(target.params) - off} argument(s), got {len(arg_types) - off}",
+                    f"{who_es} espera {len(target.params) - off} argumento(s), se dieron {len(arg_types) - off}"),
                 call_node,
             )
             return target.return_type or T_VOID
         bindings = {}
-        for p, at in zip(target.params, arg_types):
+        for i, (p, at) in enumerate(zip(target.params, arg_types)):
+            if i in settled:
+                continue
             p_ty = p.type_ann or T_I32
             self._bind_fn_type_params(p_ty, at, type_params, bindings, call_node, p.name, target.name)
         # Con los bindings ya fijos, valida que cada
@@ -4860,18 +5797,23 @@ class Checker:
             bound_ty = bindings.get(tp)
             if bound_ty is not None and not self._bound_satisfied(bound, bound_ty) and not self._bound_forwarded(bound, bound_ty, fn):
                 self._fail(
-                    f"'{target.name}': '{tp}' requiere el bound '{bound}', se dio {bound_ty!r}",
+                    tr(f"'{target.name}': '{tp}' requires the bound '{bound}', got {bound_ty!r}",
+                        f"'{target.name}': '{tp}' requiere el bound '{bound}', se dio {bound_ty!r}"),
                     call_node,
                 )
         for i, (p, at) in enumerate(zip(target.params, arg_types)):
             p_ty = p.type_ann or T_I32
             expected = self._substitute_type_params_list(p_ty, type_params, bindings)
-            if not self._compatible(expected, at, arg_exprs[i]):
+            if not self._is_compatible(expected, at, arg_exprs[i]):
+                who_en, who_es, off = self._call_who(target, call_node)
                 self._fail(
-                    f"'{target.name}' argumento {i+1} ('{p.name}'): se esperaba {expected!r}, se dio {at!r}"
-                    f"{self._pista(expected, at)}",
+                    tr(f"{who_en} argument {i+1-off} ('{p.name}'): expected {expected!r}, got {at!r}"
+                    f"{self._hint(expected, at)}",
+                        f"{who_es} argumento {i+1-off} ('{p.name}'): se esperaba {expected!r}, se dio {at!r}"
+                    f"{self._hint(expected, at)}"),
                     arg_exprs[i],
                 )
+        call_node._type_bindings = bindings
         return self._substitute_type_params_list(target.return_type or T_VOID, type_params, bindings)
 
 
@@ -4882,33 +5824,35 @@ def check(program: Program):
     programa que reciben después el intérprete y el codegen es el bajado. Un
     error de enum/match se devuelve solo, sin correr el resto del checker
     (ver el docstring de enum_match)."""
+    # the methods of Option and Result, written in SCAR (prelude.py, Paso 6c.4)
+    prelude.add_methods(program)
     # main -> Result<i32> se baja antes (su envoltorio usa un match)
-    errores = bajar_main_result(program) or bajar_enums(program, NOMBRES_BUILTIN)
-    if errores:
-        return [TypeError_(e.msg, e.line, e.col, getattr(e, "archivo", None)) for e in errores]
-    # `continue` se baja a if (continuar.py): el resto no lo ve
+    errors = lower_main_result(program) or lower_enums(program, BUILTIN_NAMES)
+    if errors:
+        return [TypeError_(e.msg, e.line, e.col, getattr(e, "source_file", None)) for e in errors]
+    # `continue` se baja a if (continue_stmt.py): el resto no lo ve
     bajar_continue(program)
     # Un `if` que da un valor se baja
     # (if_expr.bajar) después de un primer pase, que da los errores y el tipo
     # de cada uno; el checker vuelve a correr sobre el programa bajado, que es
     # el que reciben el intérprete y el codegen. Sin ningún if así, un solo
     # pase, como siempre.
-    hay_if = hay_if_expr(program)
+    any_if = any_if_expr(program)
     checker = Checker()
-    checker._registrar_tipos = hay_if
-    errores = checker.check_program(program)
-    if hay_if and not errores:
-        errores_if = bajar_if_expr(program)
-        if errores_if:
-            return [TypeError_(e.msg, e.line, e.col, e.archivo) for e in errores_if]
-        errores = Checker().check_program(program)
+    checker._register_types = any_if
+    errors = checker.check_program(program)
+    if any_if and not errors:
+        errors_if = bajar_if_expr(program)
+        if errors_if:
+            return [TypeError_(e.msg, e.line, e.col, e.source_file) for e in errors_if]
+        errors = Checker().check_program(program)
     # El valor de un match se lee una vez por brazo en el código
     # bajado; si está movido, el error sería el mismo varias veces.
-    vistos = set()
-    unicos = []
-    for e in errores:
-        clave = (str(e), getattr(e, "line", None), getattr(e, "col", None))
-        if clave not in vistos:
-            vistos.add(clave)
-            unicos.append(e)
-    return unicos
+    seen = set()
+    unique = []
+    for e in errors:
+        key = (str(e), getattr(e, "line", None), getattr(e, "col", None))
+        if key not in seen:
+            seen.add(key)
+            unique.append(e)
+    return unique

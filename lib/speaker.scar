@@ -1,0 +1,47 @@
+# lib/speaker.scar: hacer sonar un audio.Sound en vivo (use "speaker").
+#
+#   use "audio"
+#   use "speaker"
+#
+#   let la = audio.sine(440.0, 0.3, 1.0, 44100)
+#   audio.adsr(la, 0.01, 0.1, 0.7, 0.2)
+#   speaker.play(la)          # vuelve enseguida: suena mientras el programa sigue
+#   speaker.wait()          # hasta que termine
+#
+# sonar le pasa a C las muestras de una vez (un Vec<f64> en la firma de una
+# extern fn: puntero + largo) y C las pone en
+# la cola del parlante de SDL (native/scarsdl.c). Lo que se manda mientras algo
+# suena va detrás, sin cortes. Sin parlante (una máquina sin sonido, la CI),
+# sonar devuelve false y no pasa nada más; el resto del programa sigue igual.
+
+use "audio"
+
+extern "C" fn scar_sdl_sonar(muestras: Vec<f64>, canales: i32, tasa: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_sonando() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_callar() -> i32 from "scarsdl"
+
+# Pone el sonido en la cola del parlante. true si quedó sonando.
+fn play(s: audio.Sound) -> bool {
+    return scar_sdl_sonar(s.data, s.channels, s.rate) == 0
+}
+
+# Cuántas muestras quedan por sonar (de todos los canales; 0 si terminó).
+fn pending() -> i32 {
+    return scar_sdl_sonando()
+}
+
+fn playing() -> bool {
+    return scar_sdl_sonando() > 0
+}
+
+# Espera a que termine lo que está en la cola.
+fn wait() {
+    while scar_sdl_sonando() > 0 {
+        sleep(0.01)
+    }
+}
+
+# Corta lo que está sonando.
+fn stop() {
+    scar_sdl_callar()
+}

@@ -1,5 +1,6 @@
 """Parser recursivo descendente para SCAR. Produce un AST de dicts/nodos simples."""
 
+from i18n import tr
 import copy
 
 from lexer import tokenize, Token
@@ -26,25 +27,25 @@ class Node:
     col = None
     # Módulos: el archivo de donde viene el nodo, si no es el
     # programa principal (lo pone modulos.cargar; los errores lo muestran).
-    archivo = None
+    source_file = None
     # El checker lo pone en True en una expresión i32 usada donde
     # se espera f64 (ver TypeChecker._compatible); el intérprete la convierte.
-    promover_f64 = False
+    promote_f64 = False
     # Lo mismo para un i32 usado donde se espera i64; el intérprete lo
     # marca como i64 (para que una cuenta posterior desborde en 64 bits).
-    promover_i64 = False
+    promote_i64 = False
     # Una ampliación que no pierde nada y no tiene marca propia (u8 -> i32, i64,
     # f32, f64): el nombre del tipo al que se amplía, o None (type_checker._compatible)
-    promover_a = None
+    promote_to = None
     # El checker anota el tipo entero ("i32"/"i64") de un literal y de
     # cada cuenta entera (BinOp, '-' unario), y el valor de un `-N` plegado.
-    tipo_int = None
+    int_type = None
     # El intérprete guarda acá, la primera vez que evalúa el nodo, la función
     # que lo evalúa (o lo ejecuta, si es una sentencia) con su ampliación de tipo
     # ya resuelta (Interpreter._resolver_eval). Las marcas de arriba las pone el
     # checker antes de correr y no cambian, así que se resuelve una sola vez.
     _ev = None
-    literal_plegado = None
+    folded_literal = None
     # Un literal usado como f32 (`let x: f32 = 0.5`, `x * 2.0` con x: f32):
     # el checker guarda acá su valor ya redondeado a f32 (types_.literal_f32).
     # En un '-' unario, que su literal es f32.
@@ -53,11 +54,11 @@ class Node:
     # mover (en una sola rama de un if): se comprueba en tiempo de ejecución
     # (verificar_movida); y un movimiento de esa variable, que lo anota
     # (registra_mov). Los pone el checker; ver TypeChecker._uso_en_vuelta.
-    verificar_movida = False
-    registra_mov = False
+    check_moved_flag = False
+    records_move = False
     # En un loop, las variables de afuera que su cuerpo mueve (una
     # lista de nodos Ident; ver TypeChecker._check_vuelta_siguiente).
-    mueve_de_afuera = ()
+    moves_from_outside = ()
 
     def at(self, tok):
         """Marca este nodo con la posición de `tok` (un Token, ver lexer.py).
@@ -74,18 +75,18 @@ class Node:
 
 
 class Program(Node):
-    def __init__(self, items, usos=None):
+    def __init__(self, items, uses=None):
         self.items = items
         # Módulos: los `use "ruta"` del principio del archivo, que
         # resuelve modulos.cargar (antes del checker). Un Program armado con
         # parse() suelto los trae sin resolver.
-        self.usos = usos or []
+        self.uses = uses or []
 
 
 class UseDecl(Node):
     """`use "gui"` / `use "comun/json"`: trae el módulo; sus nombres se usan
     con el prefijo `gui.` (la última parte de la ruta)."""
-    def __init__(self, ruta, nombre): self.ruta = ruta; self.nombre = nombre
+    def __init__(self, path, name): self.route = path; self.name_str = name
 
 class StructDecl(Node):
     def __init__(self, name, fields, type_params=None, type_bounds=None):
@@ -142,16 +143,16 @@ class ExternFnDecl(Node):
         self.abi = abi; self.library = library
 
 class ExternLibDecl(Node):
-    """`extern lib "nombre" en_proceso`: las extern fn de esa
+    """`extern lib "nombre" in_process`: las extern fn de esa
     librería corren dentro del proceso de SCAR, con la guardia de señales
     (un crash en C se vuelve panic), en vez de en el proceso worker aislado
     que se usa por defecto. Hace falta para una librería que
     recibe un callback o un struct por valor (el pipe del worker no los
     puede llevar), o para una que se llama miles de veces por segundo (una
     GUI: cada llamada por el pipe cuesta decenas de microsegundos). `modo`
-    es hoy siempre "en_proceso"."""
-    def __init__(self, library, modo="en_proceso"):
-        self.library = library; self.modo = modo
+    es hoy siempre "in_process"."""
+    def __init__(self, library, mode="in_process"):
+        self.library = library; self.link_mode = mode
 
 class ExternTypeDecl(Node):
     """FFI, ownership en la frontera: `extern type Nombre`.
@@ -175,27 +176,79 @@ class ExternTypeDecl(Node):
 
 class EnumDecl(Node):
     """`enum Forma { Circulo(f64)  Rect(f64, f64)  Nada }`.
-    `variants` es una lista de EnumVariant. No llega al checker ni a los
-    backends: enum_match.bajar_enums lo reemplaza por un struct con tag y una
-    fn constructora por variante."""
-    def __init__(self, name, variants): self.name = name; self.variants = variants
+    `variants` es una lista de EnumVariant. Es un tipo propio en todas las
+    capas (2.7, opción B): enum_match.bajar_enums lo valida, le agrega una fn
+    constructora por variante (que arma el valor con EnumNuevo) y baja cada
+    match a probar la variante (EnumTag) y leer sus datos (EnumDato)."""
+    def __init__(self, name, variants, type_params=None, type_bounds=None):
+        self.name = name
+        self.variants = variants
+        # pieza 3 de la 2.7: `enum Arbol<T> { ... }`, como StructDecl.type_params
+        self.type_params = type_params or []
+        self.type_bounds = type_bounds or {}
 
 class EnumVariant(Node):
     def __init__(self, name, types): self.name = name; self.types = types
+
+class EnumNew(Node):
+    """Un valor del enum `enum`, de la variante número `indice` (`variante`), con
+    los datos `args`. Solo lo arma enum_match, en el cuerpo de la fn
+    constructora de cada variante (`Rect(w, h)` es una llamada a esa fn)."""
+    def __init__(self, enum, variant, index, args):
+        self.enum = enum; self.variant = variant; self.index_pos = index; self.args = args
+
+    @property
+    def expr(self):
+        """El dato de una variante con uno solo (`Some(x)`: x), como el `.expr`
+        de los nodos viejos (Paso 7a)."""
+        return self.args[0] if len(self.args) == 1 else None
+
+    @expr.setter
+    def expr(self, v):
+        self.args[0] = v
+
+def variant_name(e):
+    """"Some", "None", "Ok" o "Err" si `e` arma esa variante del preludio; si no,
+    None."""
+    if type(e) is EnumNew and e.enum in ("Option", "Result"):
+        return e.variant
+    return None
+
+
+def is_variant(e, *names) -> bool:
+    return variant_name(e) in names
+
+
+def is_enum_new(e) -> bool:
+    return type(e) is EnumNew
+
+
+class EnumTag(Node):
+    """El número de la variante de `valor` (un lugar, de tipo `enum`). Solo lo
+    arma enum_match, en la condición de un brazo de match."""
+    def __init__(self, value, enum): self.value_ref = value; self.enum = enum
+
+class EnumPayload(Node):
+    """El dato número `j` de `valor` (un lugar, de tipo `enum`), que es de la
+    variante `variante` (número `indice`). Solo lo arma enum_match, en las
+    ligaduras de un brazo, donde ya se sabe que `valor` es de esa variante."""
+    def __init__(self, value, enum, variant, index, j):
+        self.value_ref = value; self.enum = enum; self.variant = variant
+        self.index_pos = index; self.j = j
 
 class MatchExpr(Node):
     """`match x { Circulo(r) => ...  Nada => ...  _ => ... }`.
     `es_sentencia` es True cuando el match es una sentencia (sus brazos pueden
     ser bloques); si no, da un valor. enum_match.bajar_enums lo baja a una
     cadena de if/else; nunca llega al checker ni a los backends."""
-    def __init__(self, scrutinee, arms, es_sentencia=False):
-        self.scrutinee = scrutinee; self.arms = arms; self.es_sentencia = es_sentencia
+    def __init__(self, scrutinee, arms, is_statement=False):
+        self.scrutinee = scrutinee; self.arms = arms; self.is_statement = is_statement
 
 class MatchArm(Node):
     """Un brazo: `pattern => body`. body es un Block o una expresión."""
     def __init__(self, pattern, body): self.pattern = pattern; self.body = body
 
-class Patron(Node):
+class Pattern(Node):
     """`_` (name='_', binds=None), `Nada` (binds=None) o `Rect(w, _)` (binds:
     lista de Ident; un '_' no liga nada)."""
     def __init__(self, name, binds): self.name = name; self.binds = binds
@@ -243,7 +296,7 @@ class AssignStmt(Node):
 
 # Expressions
 class NumLit(Node):
-    escrito = None   # cómo se escribió, si no es el decimal de su valor (0xFF)
+    written = None   # cómo se escribió, si no es el decimal de su valor (0xFF)
 
     def __init__(self, value): self.value = value
 
@@ -282,10 +335,10 @@ class IndexExpr(Node):
 class SliceExpr(Node):
     """v[a..b]: el pedazo de un Vec de números que va de a (incluido) a b (sin
     incluir), sin copiarlo. Por ahora solo
-    se usa con .suma(), .punto() y .acumular(): `w[a..b].punto(x)`,
-    `x.punto(w[a..b])`, `w[a..b].acumular(x, k)`. Fuera
+    se usa con .sum(), .dot() y .accumulate(): `w[a..b].dot(x)`,
+    `x.dot(w[a..b])`, `w[a..b].accumulate(x, k)`. Fuera
     de rango (o a > b) es panic, como v[i]."""
-    def __init__(self, obj, desde, hasta): self.obj = obj; self.desde = desde; self.hasta = hasta
+    def __init__(self, obj, start_from, until): self.obj = obj; self.from_pos = start_from; self.to_pos = until
 
 class StructLit(Node):
     def __init__(self, name, fields): self.name = name; self.fields = fields
@@ -311,32 +364,31 @@ class SpawnExpr(Node):
 class TryExpr(Node):
     def __init__(self, expr): self.expr = expr
 
-class OkExpr(Node):
-    def __init__(self, expr): self.expr = expr
-
-class ErrExpr(Node):
-    def __init__(self, expr): self.expr = expr
-
-class SomeExpr(Node):
-    def __init__(self, expr): self.expr = expr
-
-class NoneExpr(Node):
-    pass
-
 class PrintExpr(Node):
-    def __init__(self, args): self.args = args
+    # `print(...)` writes to the normal output; `eprint(...)` (to_stderr) to
+    # standard error, with the same format. It is the same node: one path.
+    def __init__(self, args, to_stderr=False):
+        self.args = args
+        self.to_stderr = to_stderr
 
 
 # Un archivo que termina antes de cerrar algo (típico mientras se
 # escribe) decía "expresión inesperada eof:None".
-_FIN_ANTES_DE_TIEMPO = ("el archivo termina antes de tiempo, en línea {line}: falta "
-                        "cerrar algo (una '}}', un ')') o terminar la última línea")
+def _early_eof(line):
+    return tr(f"the file ends too early, on line {line}: something is left "
+              f"unclosed (a '}}', a ')') or the last line is unfinished",
+              f"el archivo termina antes de tiempo, en línea {line}: falta "
+              f"cerrar algo (una '}}', un ')') o terminar la última línea")
 
 
 class Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, prelude=False):
         self.toks = tokens
         self.pos = 0
+        # Only when reading the prelude (prelude.py): `Option`, `Result`, `Some`,
+        # `None`, `Ok` and `Err` are still keywords of the language, and there
+        # they are read as the names of the enum and of its variants.
+        self.prelude = prelude
         # Ver GRAMMAR.md §6.2: cuando es True, PrimaryExpr no intenta leer un
         # identificador en mayúscula seguido de '{' como literal de struct.
         # Se activa solo mientras se parsea la condición de if/while/for (donde
@@ -344,7 +396,7 @@ class Parser:
         # un struct), y se desactiva apenas se entra a paréntesis o argumentos
         # de una llamada, donde un struct literal vuelve a ser inequívoco.
         self.no_struct_literal = False
-        self.modulos = set()  # nombres de los módulos traídos con `use`
+        self.modules_list = set()  # nombres de los módulos traídos con `use`
 
     def parse_cond_expr(self):
         prev = self.no_struct_literal
@@ -389,73 +441,147 @@ class Parser:
             return self.advance()
         t = self.peek()
         if t.kind == "eof":
-            raise ParseError(_FIN_ANTES_DE_TIEMPO.format(line=t.line), t.line, t.col)
+            raise ParseError(_early_eof(t.line), t.line, t.col)
         raise ParseError(
-            f"esperaba {kind}:{value} pero encontré {t.kind}:{t.value!r} en línea {t.line}",
+            tr(f"expected {kind}:{value} but found {t.kind}:{t.value!r} on line {t.line}",
+                f"esperaba {kind}:{value} pero encontré {t.kind}:{t.value!r} en línea {t.line}"),
             t.line, t.col,
         )
 
     # ---- Programa ----
     def parse_program(self):
         start_tok = self.peek()
-        usos = []
+        uses = []
         while self.check("kw", "use"):
-            usos.append(self.parse_use())
+            uses.append(self.parse_use())
         items = []
         while not self.check("eof"):
             if self.check("kw", "use"):
                 t = self.peek()
                 raise ParseError(
-                    f"'use' va al principio del archivo, antes de cualquier declaración, "
-                    f"en línea {t.line}", t.line, t.col)
+                    tr(f"'use' goes at the top of the file, before any declaration, "
+                    f"on line {t.line}",
+                        f"'use' va al principio del archivo, antes de cualquier declaración, "
+                    f"en línea {t.line}"), t.line, t.col)
+            if self.check("kw", "impl"):
+                items.extend(self.parse_impl())
+                continue
             items.append(self.parse_item())
-        return Program(items, usos).at(start_tok)
+        return Program(items, uses).at(start_tok)
+
+    def parse_impl(self):
+        """`impl Tipo<T> { fn m(self, ...) -> R { ... } ... }` (Pieza 5, Paso
+        6c.3): the methods of a struct or an enum. Each one is an ordinary fn
+        named `Tipo.m` whose first parameter is `self: Tipo<T>`, with the T of the
+        impl (and its own, if it has any). `x.m(a)` is the call `Tipo.m(x, a)`:
+        the checker turns it into that call once it knows the type of x, so the
+        interpreter and the C only see fns."""
+        start_tok = self.expect("kw", "impl")
+        type_tok = self.peek()
+        type_name = self._expect_enum_name().value
+        type_params = []
+        type_bounds = {}
+        if self.match("sym", "<"):
+            self._parse_type_param(type_params, type_bounds)
+            while self.match("sym", ","):
+                self._parse_type_param(type_params, type_bounds)
+            self.expect("sym", ">")
+        self_type = TypeAnn(type_name, [TypeAnn(t) for t in type_params])
+        self.expect("sym", "{")
+        methods = []
+        while not self.check("sym", "}"):
+            t = self.peek()
+            if not self.check("kw", "fn"):
+                raise ParseError(
+                    tr(f"inside 'impl {type_name}' go only its methods (fn name(self, ...)), "
+                    f"not {t.kind}:{t.value!r}, on line {t.line}",
+                        f"dentro de 'impl {type_name}' van solo sus métodos (fn nombre(self, ...)), "
+                    f"no {t.kind}:{t.value!r}, en línea {t.line}"), t.line, t.col)
+            decl = self.parse_fn(is_task=False)
+            if not decl.params or decl.params[0].name != "self" or decl.params[0].type_ann is not None:
+                raise ParseError(
+                    tr(f"the method '{decl.name}' of '{type_name}' starts with 'self' (without a type: "
+                    f"it is the {type_name} the method is called on), on line {t.line}",
+                        f"el método '{decl.name}' de '{type_name}' empieza con 'self' (sin tipo: "
+                    f"es el {type_name} sobre el que se llama), en línea {t.line}"), t.line, t.col)
+            clash = [p for p in decl.type_params if p in type_params]
+            if clash:
+                raise ParseError(
+                    tr(f"the method '{decl.name}' repeats the type parameter '{clash[0]}' of "
+                    f"'impl {type_name}', on line {t.line}",
+                        f"el método '{decl.name}' repite el parámetro de tipo '{clash[0]}' de "
+                    f"'impl {type_name}', en línea {t.line}"), t.line, t.col)
+            decl.params[0].type_ann = copy.deepcopy(self_type).at(type_tok) \
+                if hasattr(self_type, "at") else copy.deepcopy(self_type)
+            decl.method_of = type_name
+            decl.method_name = decl.name
+            decl.name = f"{type_name}.{decl.name}"
+            decl.type_params = list(type_params) + list(decl.type_params)
+            decl.type_bounds = {**type_bounds, **decl.type_bounds}
+            methods.append(decl)
+        self.expect("sym", "}")
+        if not methods:
+            raise ParseError(
+                tr(f"'impl {type_name}' has no methods, on line {start_tok.line}",
+                    f"'impl {type_name}' no tiene métodos, en línea {start_tok.line}"),
+                start_tok.line, start_tok.col)
+        return methods
 
     def parse_use(self):
         """Módulos: `use "gui"`. El nombre del módulo es la última parte de la
-        ruta, y tiene que poder escribirse como nombre (`gui.boton`)."""
+        ruta, y tiene que poder escribirse como nombre (`gui.button`)."""
         start_tok = self.expect("kw", "use")
         t = self.peek()
         if t.kind != "str":
             raise ParseError(
-                f"después de 'use' va la ruta del módulo entre comillas (use \"gui\"), "
-                f"en línea {t.line}", t.line, t.col)
+                tr(f"after 'use' comes the module path in quotes (use \"gui\"), "
+                f"on line {t.line}",
+                    f"después de 'use' va la ruta del módulo entre comillas (use \"gui\"), "
+                f"en línea {t.line}"), t.line, t.col)
         self.advance()
-        ruta = t.value
-        nombre = ruta.rstrip("/").split("/")[-1]
-        if nombre.endswith(".scar"):
+        path = t.value
+        name = path.rstrip("/").split("/")[-1]
+        if name.endswith(".scar"):
             raise ParseError(
-                f"la ruta de 'use' va sin '.scar' (use \"{ruta[:-5]}\"), en línea {t.line}",
+                tr(f"the 'use' path goes without '.scar' (use \"{path[:-5]}\"), on line {t.line}",
+                    f"la ruta de 'use' va sin '.scar' (use \"{path[:-5]}\"), en línea {t.line}"),
                 t.line, t.col)
-        if not nombre or not (nombre[0].isalpha() or nombre[0] == "_") \
-                or not all(c.isalnum() or c == "_" for c in nombre):
+        if not name or not (name[0].isalpha() or name[0] == "_") \
+                or not all(c.isalnum() or c == "_" for c in name):
             raise ParseError(
-                f"el módulo '{ruta}' no sirve como nombre: la última parte de la ruta se "
-                f"escribe delante de lo que trae (gui.boton), así que solo puede tener "
-                f"letras, dígitos y '_', en línea {t.line}", t.line, t.col)
-        if nombre in self.modulos:
+                tr(f"the module '{path}' does not work as a name: the last part of the path is "
+                f"written in front of what it brings (gui.button), so it can only have "
+                f"letters, digits and '_', on line {t.line}",
+                    f"el módulo '{path}' no sirve como nombre: la última parte de la ruta se "
+                f"escribe delante de lo que trae (gui.button), así que solo puede tener "
+                f"letras, dígitos y '_', en línea {t.line}"), t.line, t.col)
+        if name in self.modules_list:
             raise ParseError(
-                f"dos 'use' traen un módulo llamado '{nombre}', en línea {t.line}", t.line, t.col)
-        self.modulos.add(nombre)
-        return UseDecl(ruta, nombre).at(start_tok)
+                tr(f"two 'use' bring a module named '{name}', on line {t.line}",
+                    f"dos 'use' traen un módulo llamado '{name}', en línea {t.line}"), t.line, t.col)
+        self.modules_list.add(name)
+        return UseDecl(path, name).at(start_tok)
 
-    def _nombre_de_modulo(self, primero, tok):
-        """`gui.boton`: si `primero` es un módulo traído con `use` y sigue
-        `.nombre`, consume el resto y devuelve "gui.boton". Lo privado (con `_`
+    def _module_name(self, first, tok):
+        """`gui.button`: si `primero` es un módulo traído con `use` y sigue
+        `.nombre`, consume el resto y devuelve "gui.button". Lo privado (con `_`
         adelante) no se puede usar desde afuera."""
-        if primero not in self.modulos or not self.check("sym", "."):
+        if first not in self.modules_list or not self.check("sym", "."):
             return None
         self.advance()
         t = self.peek()
         if t.kind != "id":
             raise ParseError(
-                f"después de '{primero}.' va un nombre del módulo, en línea {t.line}", t.line, t.col)
+                tr(f"after '{first}.' comes a name from the module, on line {t.line}",
+                    f"después de '{first}.' va un nombre del módulo, en línea {t.line}"), t.line, t.col)
         self.advance()
         if t.value.startswith("_"):
             raise ParseError(
-                f"'{primero}.{t.value}' es privado del módulo '{primero}' (empieza con '_'), "
-                f"en línea {t.line}", t.line, t.col)
-        return f"{primero}.{t.value}"
+                tr(f"'{first}.{t.value}' is private to the module '{first}' (it starts with '_'), "
+                f"on line {t.line}",
+                    f"'{first}.{t.value}' es privado del módulo '{first}' (empieza con '_'), "
+                f"en línea {t.line}"), t.line, t.col)
+        return f"{first}.{t.value}"
 
     def parse_item(self):
         if self.check("kw", "struct"):
@@ -473,10 +599,12 @@ class Parser:
             if not self.check("kw", "fn"):
                 n = self.peek()
                 raise ParseError(
-                    f"después de 'export' va una fn (`export fn nombre(...)`), no "
-                    f"{n.kind}:{n.value!r}, en línea {n.line}", n.line, n.col)
+                    tr(f"after 'export' comes an fn (`export fn name(...)`), not "
+                    f"{n.kind}:{n.value!r}, on line {n.line}",
+                        f"después de 'export' va una fn (`export fn nombre(...)`), no "
+                    f"{n.kind}:{n.value!r}, en línea {n.line}"), n.line, n.col)
             decl = self.parse_fn(is_task=False)
-            decl.exportada = True
+            decl.exported = True
             return decl
         if self.check("kw", "extern"):
             # 'extern type Nombre' vs 'extern "C" fn ...': se distinguen mirando el token que sigue a 'extern'
@@ -492,10 +620,13 @@ class Parser:
         if (t.kind == "id" and t.value in ("usar", "importar", "import", "incluir", "include", "require")
                 and self.peek(1).kind == "str"):
             raise ParseError(
-                f"para traer un módulo, en SCAR se escribe use \"{self.peek(1).value}\" "
-                f"(no '{t.value}'), en línea {t.line}", t.line, t.col)
+                tr(f"to bring a module, SCAR uses use \"{self.peek(1).value}\" "
+                f"(not '{t.value}'), on line {t.line}",
+                    f"para traer un módulo, en SCAR se escribe use \"{self.peek(1).value}\" "
+                f"(no '{t.value}'), en línea {t.line}"), t.line, t.col)
         raise ParseError(
-            f"declaración inesperada {t.kind}:{t.value!r} en línea {t.line}", t.line, t.col
+            tr(f"unexpected declaration {t.kind}:{t.value!r} on line {t.line}",
+                f"declaración inesperada {t.kind}:{t.value!r} en línea {t.line}"), t.line, t.col
         )
 
     def parse_struct(self):
@@ -524,23 +655,27 @@ class Parser:
         separadas por un salto de línea o una coma."""
         start_tok = self.peek()
         self.expect("kw", "enum")
-        name = self.expect("id").value
-        if self.check("sym", "<"):
-            t = self.peek()
-            raise ParseError(
-                f"un enum genérico (enum {name}<T>) todavía no se puede declarar, en línea {t.line}",
-                t.line, t.col)
+        name = self._expect_enum_name().value
+        type_params = []
+        type_bounds = {}
+        if self.match("sym", "<"):
+            self._parse_type_param(type_params, type_bounds)
+            while self.match("sym", ","):
+                self._parse_type_param(type_params, type_bounds)
+            self.expect("sym", ">")
         self.expect("sym", "{")
         variants = []
         while not self.check("sym", "}"):
-            vtok = self.expect("id")
+            vtok = self._expect_enum_name()
             types = []
             if self.match("sym", "("):
                 if self.check("sym", ")"):
                     t = self.peek()
                     raise ParseError(
-                        f"la variante '{vtok.value}' tiene paréntesis vacíos: una variante "
-                        f"sin datos se escribe sin paréntesis, en línea {t.line}", t.line, t.col)
+                        tr(f"the variant '{vtok.value}' has empty parentheses: a variant "
+                        f"without data is written without parentheses, on line {t.line}",
+                            f"la variante '{vtok.value}' tiene paréntesis vacíos: una variante "
+                        f"sin datos se escribe sin paréntesis, en línea {t.line}"), t.line, t.col)
                 types.append(self.parse_type())
                 while self.match("sym", ","):
                     types.append(self.parse_type())
@@ -548,9 +683,16 @@ class Parser:
             variants.append(EnumVariant(vtok.value, types).at(vtok))
             self.match("sym", ",")
         self.expect("sym", "}")
-        return EnumDecl(name, variants).at(start_tok)
+        return EnumDecl(name, variants, type_params, type_bounds).at(start_tok)
 
-    def parse_match(self, es_sentencia):
+    def _expect_enum_name(self):
+        """The name of an enum or of a variant: an identifier, or in the
+        prelude one of its words (see __init__)."""
+        if self.prelude and self.peek().kind == "kw" and self.peek().value in PRELUDE_WORDS:
+            return self.advance()
+        return self.expect("id")
+
+    def parse_match(self, is_statement):
         """`match expr { Patrón => cuerpo ... }`. El cuerpo de un brazo
         es un bloque o una expresión; los brazos van separados por un salto
         de línea o una coma."""
@@ -559,7 +701,7 @@ class Parser:
         self.expect("sym", "{")
         arms = []
         while not self.check("sym", "}"):
-            pattern = self.parse_patron()
+            pattern = self.parse_pattern()
             self.expect("sym", "=>")
             if self.check("sym", "{"):
                 body = self.parse_block()
@@ -568,24 +710,23 @@ class Parser:
             arms.append(MatchArm(pattern, body).at(pattern))
             self.match("sym", ",")
         self.expect("sym", "}")
-        return MatchExpr(scrutinee, arms, es_sentencia).at(start_tok)
+        return MatchExpr(scrutinee, arms, is_statement).at(start_tok)
 
-    def parse_patron(self):
+    def parse_pattern(self):
         t = self.peek()
-        # Some/None/Ok/Err son palabras clave: se leen como nombres para que
-        # el error ("todavía no se puede hacer match sobre un Option") lo dé
-        # enum_match, con el resto del programa ya leído.
-        nombre = t.value
-        if t.kind == "id" or (t.kind == "kw" and t.value in ("Some", "None", "Ok", "Err")):
+        name = t.value
+        if t.kind == "id":
             self.advance()
             if t.kind == "id":
-                nombre = self._nombre_de_modulo(t.value, t) or t.value  # gui.Rojo
+                name = self._module_name(t.value, t) or t.value  # gui.Rojo
         elif t.kind == "eof":
-            raise ParseError(_FIN_ANTES_DE_TIEMPO.format(line=t.line), t.line, t.col)
+            raise ParseError(_early_eof(t.line), t.line, t.col)
         else:
             raise ParseError(
-                f"se esperaba un patrón (una variante, como Rect(w, h) o Nada, o '_') "
-                f"y se encontró {t.kind}:{t.value!r} en línea {t.line}", t.line, t.col)
+                tr(f"expected a pattern (a variant, like Rect(w, h) or Empty, or '_') "
+                f"and found {t.kind}:{t.value!r} on line {t.line}",
+                    f"se esperaba un patrón (una variante, como Rect(w, h) o Nada, o '_') "
+                f"y se encontró {t.kind}:{t.value!r} en línea {t.line}"), t.line, t.col)
         binds = None
         if self.match("sym", "("):
             binds = []
@@ -595,7 +736,7 @@ class Parser:
                 if not self.match("sym", ","):
                     break
             self.expect("sym", ")")
-        return Patron(nombre, binds).at(t)
+        return Pattern(name, binds).at(t)
 
     def _parse_type_param(self, type_params, type_bounds):
         """Un parámetro de tipo dentro de '<...>',
@@ -697,17 +838,22 @@ class Parser:
         return ExternFnDecl(name, params, return_type, abi=abi, library=library).at(start_tok)
 
     def parse_extern_lib(self):
-        # extern lib "nombre" en_proceso -- ver ExternLibDecl.
+        # extern lib "nombre" in_process -- ver ExternLibDecl.
         start_tok = self.peek()
         self.expect("kw", "extern")
         self.expect("id", "lib")
         library = self.expect("str").value
-        modo_tok = self.peek()
-        if not (modo_tok.kind == "id" and modo_tok.value == "en_proceso"):
+        mode_tok = self.peek()
+        if not (mode_tok.kind == "id" and mode_tok.value == "in_process"):
+            import old_names
+            old = mode_tok.value if mode_tok.value in old_names.KEYWORD_NAMES else None
             raise ParseError(
-                f"después de 'extern lib \"{library}\"' se esperaba 'en_proceso', "
-                f"se encontró {modo_tok.kind}:{modo_tok.value!r} en línea {modo_tok.line}",
-                modo_tok.line, modo_tok.col,
+                tr(f"after 'extern lib \"{library}\"' expected 'in_process', "
+                f"found {mode_tok.kind}:{mode_tok.value!r} on line {mode_tok.line}",
+                    f"después de 'extern lib \"{library}\"' se esperaba 'in_process', "
+                f"se encontró {mode_tok.kind}:{mode_tok.value!r} en línea {mode_tok.line}")
+                + (old_names.say(old, old_names.KEYWORD_NAMES[old]) if old else ""),
+                mode_tok.line, mode_tok.col,
             )
         self.advance()
         return ExternLibDecl(library).at(start_tok)
@@ -747,7 +893,7 @@ class Parser:
         tok = self.advance()
         name = tok.value
         if tok.kind == "id":
-            name = self._nombre_de_modulo(name, tok) or name  # módulos: gui.Ventana
+            name = self._module_name(name, tok) or name  # módulos: gui.Ventana
         args = []
         if self.match("sym", "<"):
             args.append(self.parse_type())
@@ -794,7 +940,7 @@ class Parser:
             # (sus brazos pueden ser bloques), y termina en su '}': lo que sigue
             # en la línea de abajo no se pega como `match {...} - 1`.
             start_tok = self.peek()
-            return ExprStmt(self.parse_match(es_sentencia=True)).at(start_tok)
+            return ExprStmt(self.parse_match(is_statement=True)).at(start_tok)
         # asignación o expr-statement
         start_tok = self.peek()
         expr = self.parse_expr()
@@ -805,15 +951,18 @@ class Parser:
                 # lo que había). La marca deja al checker decir el error con la
                 # forma que escribió el programa (sobre un str, por ejemplo).
                 value = self.parse_expr()
-                llamada = MethodCall(expr.obj, "set", [expr.index, value]).at(start_tok)
-                llamada.desde_indice = True
-                return ExprStmt(llamada).at(start_tok)
+                call = MethodCall(expr.obj, "set", [expr.index, value]).at(start_tok)
+                call.from_index = True
+                return ExprStmt(call).at(start_tok)
             if not self._is_place(expr):
                 t = self.peek(-1)
                 raise ParseError(
-                    "el lado izquierdo de '=' debe ser una variable, un "
+                    tr("the left side of '=' must be a variable, a "
+                    f"field access or an element of a Vec (e.g. 'x', 'x.field' or "
+                    f"'v[i]'), not a call or another expression, on line {t.line}",
+                        "el lado izquierdo de '=' debe ser una variable, un "
                     f"acceso a campo o un elemento de un Vec (ej. 'x', 'x.campo' o "
-                    f"'v[i]'), no una llamada u otra expresión, en línea {t.line}",
+                    f"'v[i]'), no una llamada u otra expresión, en línea {t.line}"),
                     t.line, t.col,
                 )
             value = self.parse_expr()
@@ -879,13 +1028,15 @@ class Parser:
             if not self.check("kw", "else"):
                 t = self.peek()
                 raise ParseError(
-                    f"un if que da un valor necesita su 'else' (si no, ¿qué vale cuando "
-                    f"la condición es falsa?), en línea {t.line}", t.line, t.col)
+                    tr(f"an if that gives a value needs its 'else' (otherwise, what is it worth when "
+                    f"the condition is false?), on line {t.line}",
+                        f"un if que da un valor necesita su 'else' (si no, ¿qué vale cuando "
+                    f"la condición es falsa?), en línea {t.line}"), t.line, t.col)
             self.advance()
             if self.check("kw", "if"):
                 else_tok = self.peek()
-                interno = self.parse_if_expr()
-                else_block = Block([ExprStmt(interno).at(else_tok)]).at(else_tok)
+                internal = self.parse_if_expr()
+                else_block = Block([ExprStmt(internal).at(else_tok)]).at(else_tok)
             else:
                 else_block = self.parse_block()
         finally:
@@ -894,14 +1045,18 @@ class Parser:
             # `if c { if d { 1 } else { 2 } } else { 3 }`: el if del final de una
             # rama empieza una línea, así que salió como sentencia; es el valor.
             if blk.stmts and isinstance(blk.stmts[-1], IfStmt) and blk.stmts[-1].else_block is not None:
-                blk.stmts[-1] = ExprStmt(_if_como_expr(blk.stmts[-1])).at(blk.stmts[-1])
+                blk.stmts[-1] = ExprStmt(_if_as_expr(blk.stmts[-1])).at(blk.stmts[-1])
         return IfExpr(cond, then_block, else_block).at(start_tok)
 
     def parse_while(self):
         start_tok = self.peek()
         self.expect("kw", "while")
         if self.match("kw", "let"):
-            self.expect("kw", "Some")
+            some = self.expect("id")
+            if some.value != "Some":
+                raise ParseError(tr(f"'while let' takes Some(name) and found {some.value!r} on line {some.line}",
+                                    f"'while let' lleva Some(nombre) y se encontró {some.value!r} en línea {some.line}"),
+                                 some.line, some.col)
             self.expect("sym", "(")
             pattern = self.expect("id").value
             self.expect("sym", ")")
@@ -920,13 +1075,13 @@ class Parser:
         self.expect("kw", "in")
         start = self.parse_cond_expr()
         if self.check("sym", "{"):
-            return self._for_en_vec(start_tok, var, start, self.parse_block())
+            return self._for_in_vec(start_tok, var, start, self.parse_block())
         self.expect("sym", "..")
         end = self.parse_cond_expr()
         body = self.parse_block()
         return ForStmt(var, start, end, body).at(start_tok)
 
-    def _for_en_vec(self, tok, var, fuente, body):
+    def _for_in_vec(self, tok, var, main_source, body):
         """`for x in v { ... }`: `x` es
         `v[i]`. Se baja a lo que el lenguaje ya tiene, con sus reglas:
 
@@ -936,7 +1091,7 @@ class Parser:
             }
 
         Mientras el pedazo se usa (el for entero), v no cambia de largo ni se va
-        (pedazos.py); `x` es un lugar para un elemento con dueño, como `v[i]`.
+        (slices.py); `x` es un lugar para un elemento con dueño, como `v[i]`.
         Para números y bool, el checker cambia cada `x` por una copia tomada al
         comenzar la vuelta (TypeChecker, ForStmt con `x_for`). Si `v` no es un
         lugar (`for x in leer()`), primero se guarda en una variable; un índice
@@ -944,51 +1099,51 @@ class Parser:
         self._n_for = getattr(self, "_n_for", 0) + 1
         k = self._n_for
         nv, ni = f"_for{k}_v", f"_for{k}_i"
-        texto = _texto_fuente(fuente)
-        previas = []
+        text = _source_text(main_source)
+        previous = []
 
-        def guardar(expr, sufijo):
-            nombre = f"_for{k}_{sufijo}"
-            let = LetStmt(nombre, expr).at(tok)
-            let.de_for = (var, texto)
-            let.oculta = True  # no la escribió el usuario (scope_resolver no la ofrece)
-            previas.append(let)
-            return Ident(nombre).at(tok)
+        def save(expr, suffix):
+            name = f"_for{k}_{suffix}"
+            let = LetStmt(name, expr).at(tok)
+            let.from_for = (var, text)
+            let.hidden = True  # no la escribió el usuario (scope_resolver no la ofrece)
+            previous.append(let)
+            return Ident(name).at(tok)
 
-        if isinstance(fuente, SliceExpr):
-            pedazo = fuente
+        if isinstance(main_source, SliceExpr):
+            piece = main_source
         else:
-            if self._is_place(fuente):
+            if self._is_place(main_source):
                 # un índice con cuentas o llamadas se calcula una vez, antes
                 n = 0
-                nodo = fuente
-                while not isinstance(nodo, Ident):
-                    if isinstance(nodo, IndexExpr) and not isinstance(nodo.index, (Ident, NumLit)):
+                node = main_source
+                while not isinstance(node, Ident):
+                    if isinstance(node, IndexExpr) and not isinstance(node.index, (Ident, NumLit)):
                         n += 1
-                        nodo.index = guardar(nodo.index, f"n{n}")
-                    nodo = nodo.obj
+                        node.index = save(node.index, f"n{n}")
+                    node = node.obj
             else:
-                fuente = guardar(fuente, "d")  # el for se queda con el Vec temporal
-            largo = MethodCall(copy.deepcopy(fuente), "len", []).at(tok)
-            pedazo = SliceExpr(fuente, NumLit(0).at(tok), largo).at(tok)
-        pedazo._de_for = (var, texto)
-        let = LetStmt(nv, pedazo).at(tok)
-        let.de_for = (var, texto)
-        let.oculta = True
+                main_source = save(main_source, "d")  # el for se queda con el Vec temporal
+            long = MethodCall(copy.deepcopy(main_source), "len", []).at(tok)
+            piece = SliceExpr(main_source, NumLit(0).at(tok), long).at(tok)
+        piece._from_for = (var, text)
+        let = LetStmt(nv, piece).at(tok)
+        let.from_for = (var, text)
+        let.hidden = True
 
-        def elemento(ident):
+        def element(ident):
             e = IndexExpr(Ident(nv).at(ident), Ident(ni).at(ident)).at(ident)
-            e._x_for = var
-            e._texto_for = texto
+            e._for_x = var
+            e._for_text = text
             return e
 
-        _sustituir(body, var, elemento)
-        bucle = ForStmt(ni, NumLit(0).at(tok), MethodCall(Ident(nv).at(tok), "len", []).at(tok), body).at(tok)
-        bucle.x_for = var
-        bucle.v_for = nv
-        bucle.texto_for = texto
-        bucle.pedazo_for = pedazo  # (no es un hijo: ya cuelga del let)
-        return previas + [let, bucle]
+        _substitute(body, var, element)
+        loop = ForStmt(ni, NumLit(0).at(tok), MethodCall(Ident(nv).at(tok), "len", []).at(tok), body).at(tok)
+        loop.for_x = var
+        loop.for_v = nv
+        loop.for_text = text
+        loop.for_slice = piece  # (no es un hijo: ya cuelga del let)
+        return previous + [let, loop]
 
     # ---- Expressions (precedencia ascendente) ----
     def parse_expr(self):
@@ -1041,25 +1196,25 @@ class Parser:
     # Precedencia de Rust, no la de C: los de bits ligan más fuerte que las
     # comparaciones, así `a & b == c` es `(a & b) == c` (en C sería
     # `a & (b == c)`, una trampa clásica). De menor a mayor: | ^ & << >>.
-    def _parse_binario_izq(self, ops, siguiente):
+    def _parse_left_binary(self, ops, next_item):
         start_tok = self.peek()
-        left = siguiente()
+        left = next_item()
         while self.peek().kind == "sym" and self.peek().value in ops:
             op = self.advance().value
-            right = siguiente()
+            right = next_item()
             left = BinOp(op, left, right).at(start_tok)
         return left
 
     def parse_bitor(self):
-        return self._parse_binario_izq(("|",), self.parse_bitxor)
+        return self._parse_left_binary(("|",), self.parse_bitxor)
 
     def parse_bitxor(self):
-        return self._parse_binario_izq(("^",), self.parse_bitand)
+        return self._parse_left_binary(("^",), self.parse_bitand)
 
     def parse_bitand(self):
-        return self._parse_binario_izq(("&",), self.parse_shift)
+        return self._parse_left_binary(("&",), self.parse_shift)
 
-    def _corrimiento_adelante(self):
+    def _lookahead_shift(self):
         """'<<' o '>>' si los dos tokens siguientes son ese par de símbolos
         PEGADOS (misma línea, columnas consecutivas); None si no. Separados
         (`a > > b`) no son un corrimiento."""
@@ -1073,7 +1228,7 @@ class Parser:
         start_tok = self.peek()
         left = self.parse_additive()
         while True:
-            op = self._corrimiento_adelante()
+            op = self._lookahead_shift()
             if op is None:
                 return left
             self.advance()
@@ -1133,16 +1288,16 @@ class Parser:
                 self.no_struct_literal = False
                 try:
                     idx = self.parse_expr()
-                    hasta = None
+                    until = None
                     if self.check("sym", ".."):
                         # v[a..b]: un pedazo
                         self.advance()
-                        hasta = self.parse_expr()
+                        until = self.parse_expr()
                 finally:
                     self.no_struct_literal = prev
                 self.expect("sym", "]")
-                if hasta is not None:
-                    expr = SliceExpr(expr, idx, hasta).at(start_tok)
+                if until is not None:
+                    expr = SliceExpr(expr, idx, until).at(start_tok)
                 else:
                     expr = IndexExpr(expr, idx).at(start_tok)
             else:
@@ -1187,7 +1342,7 @@ class Parser:
         if t.kind == "num":
             self.advance()
             lit = NumLit(t.value).at(t)
-            lit.escrito = t.escrito   # 0xFF: los mensajes lo citan como se escribió
+            lit.written = t.written   # 0xFF: los mensajes lo citan como se escribió
             return lit
         if t.kind == "str":
             self.advance()
@@ -1202,24 +1357,14 @@ class Parser:
             self.advance()
             call = self.parse_postfix()
             return SpawnExpr(call).at(t)
-        if self.check("kw", "Ok"):
-            self.advance()
-            return OkExpr(self.parse_parenthesized_expr()).at(t)
-        if self.check("kw", "Err"):
-            self.advance()
-            return ErrExpr(self.parse_parenthesized_expr()).at(t)
-        if self.check("kw", "Some"):
-            self.advance()
-            return SomeExpr(self.parse_parenthesized_expr()).at(t)
-        if self.check("kw", "None"):
-            self.advance()
-            return NoneExpr().at(t)
-        if self.check("kw", "print"):
-            self.advance()
+        # Some(x), None, Ok(x) y Err(e) se leen como cualquier variante (una
+        # llamada o un nombre); la bajada arma el EnumNew (Paso 7b)
+        if self.check("kw", "print") or self.check("kw", "eprint"):
+            to_stderr = self.advance().value == "eprint"
             args = self.parse_args()
-            return PrintExpr(args).at(t)
+            return PrintExpr(args, to_stderr).at(t)
         if self.check("kw", "match"):
-            return self.parse_match(es_sentencia=False)
+            return self.parse_match(is_statement=False)
         if self.check("sym", "("):
             return self.parse_parenthesized_expr()
         if self.check("kw", "if"):
@@ -1243,17 +1388,19 @@ class Parser:
         if t.kind == "id":
             # posible struct literal: Ident { campo: expr, ... }
             name = self.advance().value
-            calificado = self._nombre_de_modulo(name, t)  # módulos: gui.boton, gui.Ventana { .. }
-            if calificado is None and name in self.modulos:
+            qualified = self._module_name(name, t)  # módulos: gui.button, gui.Ventana { .. }
+            if qualified is None and name in self.modules_list:
                 raise ParseError(
-                    f"'{name}' es un módulo: lo que trae se usa con su nombre adelante "
-                    f"({name}.algo), en línea {t.line}", t.line, t.col)
-            corto = name
-            if calificado is not None:
-                name, corto = calificado, calificado.split(".", 1)[1]
+                    tr(f"'{name}' is a module: what it brings is used with its name in front "
+                    f"({name}.something), on line {t.line}",
+                        f"'{name}' es un módulo: lo que trae se usa con su nombre adelante "
+                    f"({name}.algo), en línea {t.line}"), t.line, t.col)
+            short = name
+            if qualified is not None:
+                name, short = qualified, qualified.split(".", 1)[1]
             # Un nombre privado de módulo (`_Monticulo`) también es un tipo: cuenta la primera
             # letra después de los `_` (antes `struct _X` se podía declarar pero no construir)
-            if self.check("sym", "{") and corto.lstrip("_")[:1].isupper() and not self.no_struct_literal:
+            if self.check("sym", "{") and short.lstrip("_")[:1].isupper() and not self.no_struct_literal:
                 self.advance()
                 fields = {}
                 while not self.check("sym", "}"):
@@ -1267,22 +1414,23 @@ class Parser:
             return Ident(name).at(t)
 
         if t.kind == "eof":
-            raise ParseError(_FIN_ANTES_DE_TIEMPO.format(line=t.line), t.line, t.col)
+            raise ParseError(_early_eof(t.line), t.line, t.col)
         raise ParseError(
-            f"expresión inesperada {t.kind}:{t.value!r} en línea {t.line}", t.line, t.col
+            tr(f"unexpected expression {t.kind}:{t.value!r} on line {t.line}",
+                f"expresión inesperada {t.kind}:{t.value!r} en línea {t.line}"), t.line, t.col
         )
 
 
-def _if_como_expr(st):
+def _if_as_expr(st):
     """Un IfStmt con else (y su cadena de else if) como IfExpr."""
     else_b = st.else_block
     if (len(else_b.stmts) == 1 and isinstance(else_b.stmts[0], IfStmt)
             and else_b.stmts[0].else_block is not None):
-        interno = else_b.stmts[0]
-        else_b = Block([ExprStmt(_if_como_expr(interno)).at(interno)]).at(else_b)
+        internal = else_b.stmts[0]
+        else_b = Block([ExprStmt(_if_as_expr(internal)).at(internal)]).at(else_b)
     for blk in (st.then_block, else_b):
         if blk.stmts and isinstance(blk.stmts[-1], IfStmt) and blk.stmts[-1].else_block is not None:
-            blk.stmts[-1] = ExprStmt(_if_como_expr(blk.stmts[-1])).at(blk.stmts[-1])
+            blk.stmts[-1] = ExprStmt(_if_as_expr(blk.stmts[-1])).at(blk.stmts[-1])
     return IfExpr(st.cond, st.then_block, else_b).at(st)
 
 
@@ -1293,13 +1441,13 @@ def _if_como_expr(st):
 # struct literal (`D { a: d.a + 5 }`, `A { o: arg(0) }`) se veía. Todo
 # recorrido genérico usa esta función; si un nodo nuevo guarda sus hijos de
 # otra forma, se agrega acá y lo ven todos.
-_ATRIBUTOS_NO_HIJOS = ("line", "col", "promover_f64", "promover_i64", "promover_a", "tipo_int",
-                       "literal_plegado", "tipo_origen", "tipo_var", "archivo", "tipo_lugar",
-                       "devuelve_str", "tipo_elem", "tipo_if", "tipo_visto", "tipo_replace",
-                       "lit_f32", "escrito", "_ev", "_x_for", "_texto_for", "_de_for", "x_for", "v_for", "texto_for", "de_for", "pedazo_for")
+_NON_CHILD_ATTRS = ("line", "col", "promote_f64", "promote_i64", "promote_to", "int_type",
+                       "folded_literal", "origin_type", "var_type", "source_file", "place_type",
+                       "returns_str", "elem_type", "if_type", "seen_type", "replace_type",
+                       "lit_f32", "written", "_ev", "_for_x", "_for_text", "_from_for", "for_x", "for_v", "for_text", "from_for", "for_slice")
 
 
-def hijos(node):
+def child_nodes(node):
     """Los valores que cuelgan de `node`: los elementos de una lista o tupla,
     los valores de un dict (los campos de un struct literal) o los atributos
     de un nodo (salvo su posición en el fuente). [] para una hoja (str,
@@ -1311,10 +1459,10 @@ def hijos(node):
     attrs = getattr(node, "__dict__", None)
     if attrs is None:
         return []
-    return [v for k, v in attrs.items() if k not in _ATRIBUTOS_NO_HIJOS]
+    return [v for k, v in attrs.items() if k not in _NON_CHILD_ATTRS]
 
 
-def _texto_fuente(expr):
+def _source_text(expr):
     """Cómo se escribió lo que recorre un `for x in ...`, para los mensajes:
     `v`, `c.pesos`, `m[i]`, `v[a..b]`, `leer()`."""
     if isinstance(expr, Ident):
@@ -1322,82 +1470,84 @@ def _texto_fuente(expr):
     if isinstance(expr, NumLit):
         return str(expr.value)
     if isinstance(expr, FieldAccess):
-        return f"{_texto_fuente(expr.obj)}.{expr.field}"
+        return f"{_source_text(expr.obj)}.{expr.field}"
     if isinstance(expr, IndexExpr):
-        return f"{_texto_fuente(expr.obj)}[{_texto_indice(expr.index)}]"
+        return f"{_source_text(expr.obj)}[{_index_text(expr.index)}]"
     if isinstance(expr, SliceExpr):
-        return f"{_texto_fuente(expr.obj)}[{_texto_indice(expr.desde)}..{_texto_indice(expr.hasta)}]"
+        return f"{_source_text(expr.obj)}[{_index_text(expr.from_pos)}..{_index_text(expr.to_pos)}]"
     if isinstance(expr, Call) and isinstance(expr.callee, Ident):
         return f"{expr.callee.name}(...)" if expr.args else f"{expr.callee.name}()"
     if isinstance(expr, MethodCall):
-        return f"{_texto_fuente(expr.obj)}.{expr.method}(...)" if expr.args else f"{_texto_fuente(expr.obj)}.{expr.method}()"
+        return f"{_source_text(expr.obj)}.{expr.method}(...)" if expr.args else f"{_source_text(expr.obj)}.{expr.method}()"
     return "..."
 
 
-def _texto_indice(expr):
-    return _texto_fuente(expr) if isinstance(expr, (Ident, NumLit, FieldAccess)) else "..."
+def _index_text(expr):
+    return _source_text(expr) if isinstance(expr, (Ident, NumLit, FieldAccess)) else "..."
 
 
-def _sustituir(node, var, hacer):
+def _substitute(node, var, make):
     """Cambia cada `var` del cuerpo de un `for var in v` por `hacer(ident)`,
     respetando lo que la tapa: un `let var` (desde ahí, en su bloque), un
     `for var in ...`, un `while let Some(var)` o un brazo de match que liga
     `var`. Asignarle a `var` es un error: es cada elemento, no una variable."""
-    def bloque(stmts):
+    def block(stmts):
         for i, st in enumerate(stmts):
-            stmts[i] = uno(st)
+            stmts[i] = one(st)
             if isinstance(st, LetStmt) and st.name == var:
                 return
 
-    def uno(n):
+    def one(n):
         if isinstance(n, Ident):
-            return hacer(n) if n.name == var else n
+            return make(n) if n.name == var else n
         if isinstance(n, list):
             for i, h in enumerate(n):
-                n[i] = uno(h)
+                n[i] = one(h)
             return n
         if isinstance(n, tuple):
-            return tuple(uno(h) for h in n)
+            return tuple(one(h) for h in n)
         if isinstance(n, dict):
             for k in list(n):
-                n[k] = uno(n[k])
+                n[k] = one(n[k])
             return n
-        if not isinstance(n, Node) or isinstance(n, Patron):
+        if not isinstance(n, Node) or isinstance(n, Pattern):
             return n
         if isinstance(n, Block):
-            bloque(n.stmts)
+            block(n.stmts)
             return n
         if isinstance(n, AssignStmt) and isinstance(n.target, Ident) and n.target.name == var:
             raise ParseError(
-                f"'{var}' es cada elemento que recorre el 'for' y no se reasigna (línea {n.line}). "
-                f"Para cambiar los elementos, recorre los índices: 'for i in 0..v.len() {{ v[i] = ... }}'",
+                tr(f"'{var}' is each element the 'for' walks over and it is not reassigned (line {n.line}). "
+                f"To change the elements, walk the indices: 'for i in 0..v.len() {{ v[i] = ... }}'",
+                    f"'{var}' es cada elemento que recorre el 'for' y no se reasigna (línea {n.line}). "
+                f"Para cambiar los elementos, recorre los índices: 'for i in 0..v.len() {{ v[i] = ... }}'"),
                 n.line, n.col)
         if isinstance(n, ForStmt):
-            n.start = uno(n.start)
-            n.end = uno(n.end)
+            n.start = one(n.start)
+            n.end = one(n.end)
             if n.var != var:
-                uno(n.body)
+                one(n.body)
             return n
         if isinstance(n, WhileLetStmt):
-            n.expr = uno(n.expr)
+            n.expr = one(n.expr)
             if n.pattern != var:
-                uno(n.body)
+                one(n.body)
             return n
         if isinstance(n, MatchArm):
-            liga = n.pattern.binds and any(isinstance(b, Ident) and b.name == var for b in n.pattern.binds)
-            if not liga:
-                n.body = uno(n.body)
+            binds = n.pattern.binds and any(isinstance(b, Ident) and b.name == var for b in n.pattern.binds)
+            if not binds:
+                n.body = one(n.body)
             return n
         for k, v in list(n.__dict__.items()):
-            if k in _ATRIBUTOS_NO_HIJOS:
+            if k in _NON_CHILD_ATTRS:
                 continue
-            setattr(n, k, uno(v))
+            setattr(n, k, one(v))
         return n
 
-    uno(node)
+    one(node)
 
 
-def es_panic(stmt):
+def is_panic_stmt(stmt):
     """`panic("...")` como statement."""
     return (isinstance(stmt, ExprStmt) and isinstance(stmt.expr, Call)
             and isinstance(stmt.expr.callee, Ident) and stmt.expr.callee.name == "panic")
@@ -1418,7 +1568,7 @@ def block_always_returns(block):
     `else`, un `while` con otra condición, un `while let` o un `for` pueden
     terminar sin haber retornado. Única definición: la usan el checker (una
     fn con retorno que puede llegar al final es un error) y el codegen."""
-    return _bloque_sale(block, cuenta_break=False)
+    return _block_exits(block, count_break=False)
 
 
 def block_never_falls_through(block):
@@ -1428,25 +1578,25 @@ def block_never_falls_through(block):
     sigue dentro del mismo loop: una rama que sale con `break` no llega ni al
     resto del cuerpo ni a la vuelta siguiente (pero sí a lo que sigue al
     loop, ver el checker)."""
-    return _bloque_sale(block, cuenta_break=True)
+    return _block_exits(block, count_break=True)
 
 
-def _bloque_sale(block, cuenta_break):
+def _block_exits(block, count_break):
     for stmt in block.stmts:
-        if isinstance(stmt, ReturnStmt) or es_panic(stmt):
+        if isinstance(stmt, ReturnStmt) or is_panic_stmt(stmt):
             return True
         if isinstance(stmt, BreakStmt):
-            return cuenta_break
+            return count_break
         if isinstance(stmt, IfStmt) and stmt.else_block is not None:
-            if _bloque_sale(stmt.then_block, cuenta_break) and _bloque_sale(stmt.else_block, cuenta_break):
+            if _block_exits(stmt.then_block, count_break) and _block_exits(stmt.else_block, count_break):
                 return True
         if (isinstance(stmt, WhileStmt) and isinstance(stmt.cond, BoolLit)
-                and stmt.cond.value is True and not tiene_break_propio(stmt.body)):
+                and stmt.cond.value is True and not has_own_break(stmt.body)):
             return True
     return False
 
 
-def tiene_break_propio(block):
+def has_own_break(block):
     """True si `block` (el cuerpo de un loop) tiene un `break` que
     sale de ESE loop: directo o dentro de un if, no dentro de otro loop
     anidado (ese break es del loop de adentro)."""
@@ -1454,11 +1604,15 @@ def tiene_break_propio(block):
         if isinstance(stmt, BreakStmt):
             return True
         if isinstance(stmt, IfStmt):
-            if tiene_break_propio(stmt.then_block):
+            if has_own_break(stmt.then_block):
                 return True
-            if stmt.else_block is not None and tiene_break_propio(stmt.else_block):
+            if stmt.else_block is not None and has_own_break(stmt.else_block):
                 return True
     return False
+
+
+# The keywords of the language that the prelude uses as names (prelude.py).
+PRELUDE_WORDS = ("Option", "Result", "Some", "None", "Ok", "Err")
 
 
 def parse(src: str) -> Program:
@@ -1468,7 +1622,7 @@ def parse(src: str) -> Program:
     return Parser(tokens).parse_program()
 
 
-def marca_new_generico(expr):
+def mark_generic_new(expr):
     """Si `expr` es chan_new() o vec_new() (sin argumentos o con la capacidad) o
     map_new() sin argumentos, su marca (CHAN_MARK, VEC_MARK, MAP_MARK): su T no
     sale de los argumentos sino de la anotación del `let`. Si no, None. map_new()
@@ -1486,7 +1640,7 @@ def marca_new_generico(expr):
     return None
 
 
-def elemento_de_pop(expr, infer):
+def pop_element(expr, infer):
     """Si `expr` es `v.pop()` sobre un Vec, el tipo de su elemento (i32 si el Vec
     no lo dice); si no, None. `infer` da el tipo de una expresión (cada lado pasa
     el suyo). pop() baja el largo antes de envolver el valor, así que el Vec deja

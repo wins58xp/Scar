@@ -1,0 +1,60 @@
+# lib/algebra: un sistema de ecuaciones (cuánto cuesta cada fruta), la recta y la parábola que mejor
+# pasan por unos datos (mínimos cuadrados), una inversa, y los ejes principales de una figura (valores y
+# vectores propios).
+
+use "algebra"
+
+fn correr() -> Result<i32> {
+    # 2 manzanas + 3 peras = 1300; 4 manzanas + 1 pera = 1100; ¿cuánto cuesta cada una?
+    let a = algebra.from_str("2 3; 4 1")?
+    let b = algebra.from_str("1300; 1100")?
+    let x = algebra.solve(a, b)?
+    print("precios: " + algebra.format_matrix(algebra.transpose(x), 0) + "  (manzana pera)")
+    print("determinante: " + to_str(algebra.det(a)))
+    let inv = algebra.inv(a)?
+    print("inversa: " + algebra.format_matrix(inv, 3))
+    print("a por su inversa: " + algebra.format_matrix(algebra.mul(a, inv), 3))
+    # una matriz singular no se resuelve: la segunda ecuación es el doble de la primera
+    let s = algebra.from_str("1 2; 2 4")?
+    let r = algebra.solve(s, algebra.from_str("3; 6")?)
+    if r.is_err() {
+        print("sistema sin solución única: " + r.err() + " (rango " + to_str(algebra.rank(s)) + ")")
+    }
+    # mínimos cuadrados: temperatura (y) a distintas horas (t); recta y = c0 + c1 t
+    let horas = "6 8 10 12 14 16 18"
+    let temps = "9.8; 12.1; 16.3; 19.0; 20.4; 19.1; 15.2"
+    let recta = algebra.from_str("1 6; 1 8; 1 10; 1 12; 1 14; 1 16; 1 18")?
+    let y = algebra.from_str(temps)?
+    let c = algebra.lstsq(recta, y)?
+    print("recta que mejor pasa (horas " + horas + "): y = " + algebra.format_matrix(algebra.transpose(c), 3) + "  (c0 c1)")
+    # parábola y = c0 + c1 t + c2 t^2: mejor para una temperatura que sube y baja
+    let par = algebra.matrix(7, 3)
+    for i in 0..7 {
+        let t = to_f64(6 + 2 * i)
+        algebra.set(par, i, 0, 1.0)
+        algebra.set(par, i, 1, t)
+        algebra.set(par, i, 2, t * t)
+    }
+    let p = algebra.lstsq(par, algebra.from_str(temps)?)?
+    print("parábola: y = " + algebra.format_matrix(algebra.transpose(p), 4) + "  (c0 c1 c2)")
+    let error_recta = algebra.norm(algebra.sub(algebra.mul(recta, c), algebra.from_str(temps)?))
+    let error_par = algebra.norm(algebra.sub(algebra.mul(par, p), algebra.from_str(temps)?))
+    print("error de la recta: " + algebra.to_fixed(error_recta, 3) + ", de la parábola: " + algebra.to_fixed(error_par, 3))
+    let hora_max = 0.0 - algebra.get(p, 1, 0) / (2.0 * algebra.get(p, 2, 0))
+    print("según la parábola, la hora más calurosa es a las " + algebra.to_fixed(hora_max, 1))
+    # ejes principales de una nube de puntos estirada en diagonal (su matriz de covarianza)
+    let cov = algebra.from_str("5 4; 4 5")?
+    let ej = algebra.eig(cov)?
+    print("valores propios: " + algebra.format_matrix(algebra.transpose(ej.values), 3))
+    print("ejes (columnas): " + algebra.format_matrix(ej.vectors, 3))
+    return Ok(0)
+}
+
+fn main() -> i32 {
+    let r = correr()
+    if r.is_err() {
+        print("error: " + r.err())
+        return 1
+    }
+    return 0
+}

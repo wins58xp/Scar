@@ -6,9 +6,9 @@
 con el estilo de todos los ejemplos de este libro.
 
 ```
-scar fmt programa.scar            # muestra el resultado, sin tocar el archivo
-scar fmt programa.scar --write    # lo guarda en el archivo (o -w)
-scar fmt programa.scar --check    # no muestra nada; sale con 1 si falta formatear
+scar fmt program.scar            # muestra el resultado, sin tocar el archivo
+scar fmt program.scar --write    # lo guarda en el archivo (o -w)
+scar fmt program.scar --check    # no muestra nada; sale con 1 si falta formatear
 ```
 
 `fmt` solo cambia la sangría: no toca los espacios dentro de una línea, no
@@ -93,13 +93,13 @@ ejemplo, una de las que se buscan como "generic LSP client"), con el comando
 
 ## 16.4 Probar tu código
 
-La librería `prueba` (capítulo 10) sirve para que un programa se pruebe a sí
-mismo: cada afirmación cuenta, y `prueba.terminar` da el código de salida (0
+La librería `testing` (capítulo 10) sirve para que un programa se pruebe a sí
+mismo: cada afirmación cuenta, y `testing.finish` da el código de salida (0
 si todo pasó). Así un script puede correr todas tus pruebas y saber si algo
 falló:
 
 ```
-for f in pruebas/*.scar; do scar run "$f" || echo "FALLÓ: $f"; done
+for f in tests/*.scar; do scar run "$f" || echo "FALLÓ: $f"; done
 ```
 
 Una buena costumbre en SCAR es probar las dos formas de correr: si un
@@ -111,7 +111,7 @@ lenguaje, y vale la pena reportarlo.
 1. Desordena la sangría de un ejemplo del libro y arréglala con `scar fmt -w`.
 2. Configura tu editor con `scar lsp` y escribe un error a propósito: mira
    cómo aparece mientras escribes.
-3. Escribe un archivo de pruebas con `prueba` para el ejemplo del capítulo 6 y
+3. Escribe un archivo de pruebas con `testing` para el ejemplo del capítulo 6 y
    haz que una prueba falle a propósito. ¿Qué código de salida da?
 
-El programa de este capítulo está en `ejemplos/16_herramientas.scar`.
+El programa de este capítulo está en `tutorial/16_tools.scar`.

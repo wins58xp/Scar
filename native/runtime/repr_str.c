@@ -1,8 +1,8 @@
 static char* scar_repr_str(const char* s) {
-    /* Un str adentro de otro valor (Vec, Map, Some/Ok/Err, struct), como se
-       escribe en SCAR: siempre entre comillas dobles, con las cinco secuencias
-       de escape del lexer (\\, \", \n, \t, \r). Igual que scar_repr_str del
-       intérprete. */
+    /* A str inside another value (Vec, Map, Some/Ok/Err, struct), as it is
+       written in SCAR: always in double quotes, with the lexer's five escape
+       sequences (\\, \", \n, \t, \r). Same as the interpreter's
+       scar_repr_str. */
     size_t len = strlen(s);
     char* buf = scar_malloc(len * 2 + 3);
     size_t j = 0;

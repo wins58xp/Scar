@@ -14,7 +14,7 @@ Los números y los `bool` son chicos: se **copian** siempre. Darle un número a
 otra variable deja dos números independientes.
 
 Un struct, un `Vec`, un `Map` o un texto armado al correr (con `+`, con
-`a_texto`, leído de un archivo) pueden ser grandes y tienen un dueño. Darlo a
+`to_str`, leído de un archivo) pueden ser grandes y tienen un dueño. Darlo a
 otra variable lo **mueve**: el dueño pasa a ser la variable nueva, y la vieja
 deja de servir.
 
@@ -71,9 +71,9 @@ fn main() {
 ```
 
 La excepción es una función que **se queda** con lo que recibe: lo guarda en
-una lista, lo mete en otro struct o lo manda a otra tarea. Entonces ya no es un
-préstamo, y el compilador lo trata como un movimiento en quien la llama. El
-error dice por qué:
+una lista, lo mete en otro struct, lo manda a otra tarea o lo devuelve (8.4).
+Entonces ya no es un préstamo, y el compilador lo trata como un movimiento en
+quien la llama. El error dice por qué:
 
 ```scar-error
 struct Pedido {
@@ -151,7 +151,7 @@ struct Capa {
 
 fn rehacer(c: Capa, p: Vec<f64>) -> f64 {
     c.pesos = [0.0, 0.0]
-    return p.suma()
+    return p.sum()
 }
 
 fn main() {
@@ -222,6 +222,43 @@ fn main() {
 
 `v` nació adentro de `lista_de`, pero no se libera al terminar la función: se
 entregó con `return`, y su dueño ahora es `cuadrados`.
+
+Lo mismo pasa si lo que devuelve es uno de sus parámetros: devolverlo es
+quedárselo y entregarlo. Una función que a veces devuelve su parámetro y a
+veces uno nuevo es dueña de lo que recibe: en el camino que devuelve el nuevo,
+suelta el que recibió. Quien la llama le entrega su valor y recibe siempre uno
+propio:
+
+```scar
+struct Modelo {
+    w: f64
+    pasos: i32
+}
+
+fn entrenar(m: Modelo, x: f64) -> Modelo {
+    if x == 0.0 {
+        return m
+    }
+    return Modelo { w: m.w + x, pasos: m.pasos + 1 }
+}
+
+fn main() {
+    let mut m = Modelo { w: 0.0, pasos: 0 }
+    for i in 0..3 {
+        m = entrenar(m, 0.5 * i)
+    }
+    print(m.w, m.pasos)
+}
+```
+
+```
+1.5 2
+```
+
+Después de `entrenar(m, ...)`, el `m` de antes ya no es tuyo: si lo vuelves a
+usar sin reasignarlo, el error dice que `entrenar() se queda con su parámetro
+'m' porque devuelve 'm'`. Así nunca hay dos nombres para el mismo valor, y el
+compilador sabe sin correr el programa quién suelta cada cosa.
 
 ## 8.5 Las colecciones son dueñas de lo que guardan
 
@@ -336,4 +373,4 @@ compila con ellas y tiene que dar cero pérdidas.
 4. En el ejemplo de 8.6, agrega `break` después del `push` en el loop con `d`
    de afuera. ¿Lo acepta el compilador? ¿Por qué?
 
-El programa de este capítulo está en `ejemplos/08_propiedad.scar`.
+El programa de este capítulo está en `tutorial/08_ownership.scar`.

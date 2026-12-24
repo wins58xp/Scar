@@ -30,15 +30,17 @@ Uso: un editor lo invoca como proceso hijo y le habla por stdin/stdout
 (`python3 lsp_server.py`). No usar la terminal interactivamente -- espera
 el framing exacto de LSP, no líneas sueltas.
 """
+from i18n import tr
 import json
 import sys
 import urllib.parse
 
 from lexer import LexError, KEYWORDS
 from parser import parse, ParseError, StructDecl, FnDecl, EnumDecl
-from modulos import cargar, ErrorDeModulo
+from modules import load_program, ModuleError
 from version import VERSION
 from type_checker import check
+from prelude import PRELUDE_ENUMS
 from scope_resolver import resolve_scope
 from dot_completion import extract_dot_chain, resolve_dot_completions
 
@@ -63,7 +65,7 @@ _SEVERITY_ERROR = 1
 
 
 
-def _ruta_de_uri(uri):
+def _path_from_uri(uri):
     """`file:///proyecto/a.scar` -> `/proyecto/a.scar` (módulos: los `use` se
     buscan desde la carpeta del archivo abierto)."""
     if uri.startswith("file://"):
@@ -124,30 +126,38 @@ class LSPServer:
             try:
                 line = line.decode("ascii").rstrip("\r\n")
             except UnicodeDecodeError:
-                raise LSPServer._ReadError("header con bytes no-ASCII")
+                raise LSPServer._ReadError(tr("header with non-ASCII bytes",
+                    "header con bytes no-ASCII"))
             if line == "":
                 break
             key, sep, value = line.partition(":")
             if not sep:
-                raise LSPServer._ReadError(f"header sin ':': {line!r}")
+                raise LSPServer._ReadError(tr(f"header without ':': {line!r}",
+                    f"header sin ':': {line!r}"))
             headers[key.strip().lower()] = value.strip()
         raw_length = headers.get("content-length")
         if raw_length is None:
-            raise LSPServer._ReadError("falta el header Content-Length")
+            raise LSPServer._ReadError(tr("missing Content-Length header",
+                "falta el header Content-Length"))
         try:
             length = int(raw_length)
         except ValueError:
-            raise LSPServer._ReadError(f"Content-Length no numerico: {raw_length!r}")
+            raise LSPServer._ReadError(tr(f"non-numeric Content-Length: {raw_length!r}",
+                f"Content-Length no numerico: {raw_length!r}"))
         if length <= 0 or length > LSPServer._MAX_MESSAGE_BYTES:
             raise LSPServer._ReadError(
-                f"Content-Length fuera de rango (0 < N <= "
-                f"{LSPServer._MAX_MESSAGE_BYTES}): {length}"
+                tr(f"Content-Length out of range (0 < N <= "
+                f"{LSPServer._MAX_MESSAGE_BYTES}): {length}",
+                    f"Content-Length fuera de rango (0 < N <= "
+                f"{LSPServer._MAX_MESSAGE_BYTES}): {length}")
             )
         body = self.infile.read(length)
         if len(body) != length:
             raise LSPServer._ReadError(
-                f"body truncado: se esperaban {length} bytes, llegaron {len(body)} "
-                "(stdin cerrado a mitad de mensaje)"
+                tr(f"truncated body: expected {length} bytes, got {len(body)} "
+                "(stdin closed in the middle of a message)",
+                    f"body truncado: se esperaban {length} bytes, llegaron {len(body)} "
+                "(stdin cerrado a mitad de mensaje)")
             )
         return json.loads(body.decode("utf-8"))
 
@@ -232,12 +242,13 @@ class LSPServer:
         pagando en cada didOpen/didChange de todos modos."""
         try:
             # módulos: los `use` se resuelven desde la carpeta del archivo
-            program = cargar(_ruta_de_uri(uri), text)
-        except (LexError, ParseError, ErrorDeModulo) as e:
-            if getattr(e, "archivo", None):
+            program = load_program(_path_from_uri(uri), text)
+        except (LexError, ParseError, ModuleError) as e:
+            if getattr(e, "source_file", None):
                 # el error está en un módulo: se marca al principio del
                 # archivo abierto, con el archivo y la línea en el mensaje
-                return [self._make_diagnostic(None, None, f"{e} (en {e.archivo})")]
+                return [self._make_diagnostic(None, None, tr(f"{e} (in {e.source_file})",
+                    f"{e} (en {e.source_file})"))]
             return [self._make_diagnostic(
                 getattr(e, "line", None), getattr(e, "col", None), str(e)
             )]
@@ -252,7 +263,7 @@ class LSPServer:
         return [
             # un error de un módulo va al principio del archivo abierto, con
             # el archivo y la línea en el mensaje (str(e) los trae)
-            self._make_diagnostic(None, None, str(e)) if getattr(e, "archivo", None)
+            self._make_diagnostic(None, None, str(e)) if getattr(e, "source_file", None)
             else self._make_diagnostic(getattr(e, "line", None), None, e.msg)
             for e in errors
         ]
@@ -297,17 +308,19 @@ class LSPServer:
         prefix = line_text[: pos["character"]]
         chain = extract_dot_chain(prefix)
 
+        own_items = [it for it in program.items if not getattr(it, "from_prelude", False)] \
+            if program is not None else []
         if chain is not None and program is not None and len(chain) == 1 \
-                and any(getattr(it, "name", "").startswith(chain[0] + ".") for it in program.items):
+                and any(getattr(it, "name", "").startswith(chain[0] + ".") for it in own_items):
             # módulos: `gui.` -> lo público del módulo (sin lo que empieza con _)
             pre = chain[0] + "."
             res = []
-            for it in program.items:
-                nombre = getattr(it, "name", "")
-                if not nombre.startswith(pre) or nombre[len(pre):].startswith("_"):
+            for it in own_items:
+                item_name = getattr(it, "name", "")
+                if not item_name.startswith(pre) or item_name[len(pre):].startswith("_"):
                     continue
                 kind = _KIND_STRUCT if isinstance(it, (StructDecl, EnumDecl)) else _KIND_FUNCTION
-                res.append({"label": nombre[len(pre):], "kind": kind})
+                res.append({"label": item_name[len(pre):], "kind": kind})
                 if isinstance(it, EnumDecl):
                     res.extend({"label": v.name[len(pre):], "kind": _KIND_FUNCTION} for v in it.variants)
             self._respond(msg_id, res)
@@ -327,14 +340,29 @@ class LSPServer:
             {"label": kw, "kind": _KIND_KEYWORD}
             for kw in sorted(KEYWORDS)
         ]
+        # los enums del lenguaje (Option, Result) y sus variantes (Some, None,
+        # Ok, Err), que desde el Paso 7b no son palabras reservadas: la misma
+        # regla que un enum del programa (abajo)
+        for decl in PRELUDE_ENUMS.values():
+            items.append({"label": decl.name, "kind": _KIND_STRUCT})
+            items.extend({"label": v.name, "kind": _KIND_FUNCTION} for v in decl.variants)
         if program is not None:
-            for item in program.items:
+            for item in own_items:
+                if getattr(item, "method_of", None) is not None:
+                    continue  # a method is written after a '.', not on its own
                 if isinstance(item, FnDecl):
                     items.append({"label": item.name, "kind": _KIND_FUNCTION})
                 elif isinstance(item, StructDecl):
                     items.append({"label": item.name, "kind": _KIND_STRUCT})
+                elif isinstance(item, EnumDecl):
+                    items.append({"label": item.name, "kind": _KIND_STRUCT})
+                    items.extend({"label": v.name, "kind": _KIND_FUNCTION} for v in item.variants)
             for sym in resolve_scope(program, line, col):
                 items.append({"label": sym.name, "kind": _KIND_VARIABLE})
+        # un nombre una vez (Result es palabra reservada y enum; una variante con
+        # datos también es la fn constructora que arma la bajada): el primero
+        seen = set()
+        items = [it for it in items if not (it["label"] in seen or seen.add(it["label"]))]
         self._respond(msg_id, items)
 
     def _handle_did_open(self, params):
@@ -366,7 +394,8 @@ class LSPServer:
         # desconocidas (sin "id") simplemente se ignoran, ver run().
         self._respond(msg_id, error={
             "code": -32601,
-            "message": f"método no soportado todavía: {method}",
+            "message": tr(f"method not supported yet: {method}",
+                f"método no soportado todavía: {method}"),
         })
 
     # ---- loop principal ----
@@ -377,7 +406,8 @@ class LSPServer:
             if msg is None:
                 return 0 if self.shutdown_received else 1
             if not isinstance(msg, dict):
-                print("[lsp] el mensaje no es un objeto JSON, se descarta", file=sys.stderr)
+                print(tr("[lsp] the message is not a JSON object, it is discarded",
+                    "[lsp] el mensaje no es un objeto JSON, se descarta"), file=sys.stderr)
                 continue
             method = msg.get("method")
             msg_id = msg.get("id")  # ausente en notifications
@@ -387,19 +417,21 @@ class LSPServer:
             if not isinstance(params, dict):
                 # Params de otro tipo (un string,
                 # una lista) hacían reventar al handler con un traceback.
-                print(f"[lsp] params inválidos en {method!r}: se esperaba un objeto", file=sys.stderr)
+                print(tr(f"[lsp] invalid params in {method!r}: expected an object",
+                    f"[lsp] params inválidos en {method!r}: se esperaba un objeto"), file=sys.stderr)
                 if msg_id is not None:
                     self._respond(msg_id, error={"code": -32602, "message": "params debe ser un objeto"})
                 continue
             try:
-                if self._despachar(method, msg_id, params) == "salir":
+                if self._dispatch(method, msg_id, params) == "salir":
                     return 0 if self.shutdown_received else 1
             except Exception as e:  # un handler que falla no tumba el servidor
-                print(f"[lsp] error interno en {method!r}: {type(e).__name__}: {e}", file=sys.stderr)
+                print(tr(f"[lsp] internal error in {method!r}: {type(e).__name__}: {e}",
+                    f"[lsp] error interno en {method!r}: {type(e).__name__}: {e}"), file=sys.stderr)
                 if msg_id is not None:
                     self._respond(msg_id, error={"code": -32603, "message": f"error interno: {type(e).__name__}"})
 
-    def _despachar(self, method, msg_id, params):
+    def _dispatch(self, method, msg_id, params):
         if method == "exit":
             return "salir"
         if method == "initialize":

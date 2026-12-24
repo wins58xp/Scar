@@ -1,0 +1,116 @@
+# lib/engine3d, probada con
+# lib/testing.
+#
+# Mallas (cubo, esfera, .obj con y sin normales, errores del .obj), y un
+# dibujo chico de cada modo: que el cubo se vea donde tiene que verse, que la
+# cara de arriba quede más clara que las de los costados con una luz desde
+# arriba, que el z-buffer deje adelante lo cercano aunque se dibuje después, y
+# que el plano cercano corte sin romper nada. La comparación píxel por píxel
+# con una implementación aparte en Python está en tests/test_engine3d_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "math"
+use "canvas"
+use "text"
+use "engine3d"
+
+fn pintados(l: canvas.Canvas, fondo: i32) -> i32 {
+    let mut n = 0
+    for y in 0..canvas.height(l) {
+        for x in 0..canvas.width(l) {
+            if canvas.get(l, x, y) != fondo {
+                n = n + 1
+            }
+        }
+    }
+    return n
+}
+
+fn main() -> i32 {
+    let t = testing.new("motor3d")
+    let fondo = canvas.black()
+
+    testing.section(t, "mallas")
+    let c = engine3d.cube(2.0)
+    testing.check_eq_i32(t, engine3d.vertices(c), 24, "cubo: 24 vértices")
+    testing.check_eq_i32(t, engine3d.triangles(c), 12, "cubo: 12 triángulos")
+    let e = engine3d.sphere(1.0, 8, 4)
+    testing.check_eq_i32(t, engine3d.triangles(e), 8 * 2 * 4 - 2 * 8, "esfera: 2·seg·anillos - 2·seg")
+    let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1\n"
+    match engine3d.from_obj(obj) {
+        Ok(m) => {
+            testing.check_eq_i32(t, engine3d.triangles(m), 2, ".obj: un cuadrado son dos triángulos")
+            testing.check_eq_f64(t, m.nz.get(0).unwrap_or(0.0), 1.0, ".obj: la normal que trae")
+        }
+        Err(err) => { testing.check(t, false, ".obj: " + err) }
+    }
+    match engine3d.from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n") {
+        Ok(m) => { testing.check_near(t, m.nz.get(0).unwrap_or(0.0), 1.0, 1e-12, ".obj sin normales: se calculan") }
+        Err(err) => { testing.check(t, false, ".obj negativo: " + err) }
+    }
+    testing.check(t, engine3d.from_obj("v 1 2\n").is_err(), ".obj: faltan coordenadas")
+    testing.check(t, engine3d.from_obj("v 0 0 0\nf 1 2 3\n").is_err(), ".obj: índice inválido")
+    testing.check(t, engine3d.from_obj("# nada\n").is_err(), ".obj sin caras")
+
+    testing.section(t, "dibujar")
+    let r = engine3d.new(32, 24, fondo)
+    let cam = engine3d.camera(math.v3(3.0, 2.5, 3.5), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), 0.9, 0.1, 20.0)
+    let luz = engine3d.light(math.v3(0.0, 0.0 - 1.0, 0.0), 0.2, 0.8)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, luz, canvas.color(200, 200, 200), engine3d.flat())
+    let n = pintados(r.surface, fondo)
+    testing.check(t, n > 100 and n < 32 * 24, "el cubo se ve (" + to_str(n) + " píxeles)")
+    testing.check(t, canvas.get(r.surface, 16, 12) != fondo, "en el centro")
+    testing.check_eq_i32(t, canvas.get(r.surface, 0, 0), fondo, "y no en la esquina")
+    # la cara de arriba (luz de frente) más clara que las de los costados (solo ambiente)
+    let mut mas_claro = 0
+    let mut mas_oscuro = 255
+    for y in 0..24 {
+        for x in 0..32 {
+            let p = canvas.get(r.surface, x, y)
+            if p != fondo {
+                mas_claro = max(mas_claro, canvas.channel_r(p))
+                mas_oscuro = min(mas_oscuro, canvas.channel_r(p))
+            }
+        }
+    }
+    testing.check_eq_i32(t, mas_claro, 200, "arriba: luz entera (200)")
+    testing.check_eq_i32(t, mas_oscuro, 40, "los costados: solo el ambiente (200 · 0,2)")
+
+    testing.section(t, "z-buffer")
+    engine3d.clear(r, fondo)
+    let cerca = math.m4_translation(0.0, 0.0, 1.5)
+    let lejos = math.m4_translation(0.0, 0.0, 0.0 - 1.5)
+    engine3d.draw(r, engine3d.sphere(0.8, 10, 6), cerca, cam, luz, canvas.red(), engine3d.gouraud())
+    engine3d.draw(r, engine3d.cube(1.6), lejos, cam, luz, canvas.blue(), engine3d.flat())
+    let mut rojos = 0
+    let mut azules = 0
+    for y in 0..24 {
+        for x in 0..32 {
+            let p = canvas.get(r.surface, x, y)
+            if canvas.channel_r(p) > 0 and canvas.channel_b(p) == 0 {
+                rojos = rojos + 1
+            }
+            if canvas.channel_b(p) > 0 and canvas.channel_r(p) == 0 {
+                azules = azules + 1
+            }
+        }
+    }
+    testing.check(t, rojos > 0 and azules > 0, "se ven los dos")
+    let centro_cerca = canvas.get(r.surface, 16, 13)
+    testing.check(t, canvas.channel_r(centro_cerca) > 0 or rojos > azules / 4,
+                   "lo cercano queda adelante aunque se dibuje antes")
+
+    testing.section(t, "alambre y recorte")
+    engine3d.clear(r, fondo)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, luz, canvas.green(), engine3d.wireframe())
+    let solo_bordes = pintados(r.surface, fondo)
+    testing.check(t, solo_bordes > 20 and solo_bordes < n, "alambre: solo los bordes")
+    engine3d.clear(r, fondo)
+    let cam_cerca = engine3d.camera(math.v3(3.0, 2.5, 3.5), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), 0.9, 4.6, 20.0)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam_cerca, luz, canvas.white(), engine3d.flat())
+    let cortado = pintados(r.surface, fondo)
+    testing.check(t, cortado > 0 and cortado < n, "el plano cercano corta el cubo (" + to_str(cortado) + " píxeles)")
+
+    return testing.finish(t)
+}

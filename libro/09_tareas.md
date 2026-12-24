@@ -290,37 +290,37 @@ esperar o cancelar a sus hijas cuando termine.
 ## 9.8 Una tabla compartida
 
 Las tareas no comparten memoria: se pasan valores por canales. Hay una sola
-excepción, hecha a propósito: la **`Compartida`**, un arreglo de `u64` de largo
+excepción, hecha a propósito: la **`Shared`**, un arreglo de `u64` de largo
 fijo que ven todas las tareas que lo tienen. Sirve para lo que un canal no
 resuelve bien: muchas tareas que trabajan en lo mismo y se ayudan escribiendo
 en una tabla común. Por ejemplo, la tabla de transposición de un motor de
 ajedrez que busca en paralelo.
 
 ```scar
-task ayudante(t: Compartida, desde: i32) -> i32 {
-    t.poner(desde, 42)        # la ve también quien la creó
+task ayudante(t: Shared, desde: i32) -> i32 {
+    t.set(desde, 42)        # la ve también quien la creó
     return desde
 }
 
 fn main() {
-    let t = compartida_nueva(1 << 20)      # un millón de u64, en cero
-    let h = spawn ayudante(t.clonar(), 7)  # la MISMA tabla, no una copia
-    print(h.join(), t.leer(7))             # 7 42
+    let t = shared_new(1 << 20)      # un millón de u64, en cero
+    let h = spawn ayudante(t.clone(), 7)  # la MISMA tabla, no una copia
+    print(h.join(), t.get(7))             # 7 42
 }
 ```
 
-- `compartida_nueva(n)` la crea con `n` números en cero.
-- `t.leer(i)` y `t.poner(i, x)` leen y escriben el número `i`. Fuera de rango
-  es un panic, como `v[i]`. Con `scar build --rapido` no se revisa.
-- `t.precargar(i)` le pide al procesador que vaya trayendo el número `i` a la
+- `shared_new(n)` la crea con `n` números en cero.
+- `t.get(i)` y `t.set(i, x)` leen y escriben el número `i`. Fuera de rango
+  es un panic, como `v[i]`. Con `scar build --fast` no se revisa.
+- `t.prefetch(i)` le pide al procesador que vaya trayendo el número `i` a la
   caché, sin leerlo ni cambiarlo: un motor de ajedrez lo pide al hacer la
   jugada, y cuando lo lee en el nodo siguiente ya está cerca. No cambia lo que
   hace el programa, solo puede hacerlo un poco más rápido (en `scar run` no
-  hace nada). Fuera de rango es un panic, como `t.leer(i)`.
-- `t.largo()` da `n`.
-- `t.clonar()` da otra referencia a la **misma** tabla. Pasar `t` sin más a
+  hace nada). Fuera de rango es un panic, como `t.get(i)`.
+- `t.len()` da `n`.
+- `t.clone()` da otra referencia a la **misma** tabla. Pasar `t` sin más a
   `spawn`, o guardarla en un campo de struct, también la comparte: una
-  `Compartida` nunca se copia ni se mueve, como un canal. La tabla se libera
+  `Shared` nunca se copia ni se mueve, como un canal. La tabla se libera
   cuando la suelta la última tarea que la tenía.
 
 Cada lectura y cada escritura de un número es atómica: nunca se lee un número
@@ -328,27 +328,27 @@ a medias. Pero entre dos números no hay orden. Si una entrada son dos números
 que van juntos, otra tarea puede estar escribiendo justo entre uno y otro, y
 quedar mezclados. La forma de siempre es guardar `[clave ^ dato, dato]` y, al
 leer, aceptar la entrada solo si `e0 ^ e1` da la clave que se buscaba: una
-mezclada no pasa y se descarta sola. El ejemplo `381_compartida_varias_regiones`
+mezclada no pasa y se descarta sola. El ejemplo `381_shared_several_regions`
 lo hace con siete tareas a la vez.
 
 Para ese caso hay dos más, que leen y escriben los dos números de una vez (el
 índice `i` tiene que ser par, con `i + 1` dentro de la tabla):
 
-- `t.poner_par(i, a, b)` deja `a` en `i` y `b` en `i + 1`.
-- `t.buscar_par(i, a)` lee los dos juntos: si en `i` está `a`, da `Some` con el
+- `t.set_pair(i, a, b)` deja `a` en `i` y `b` en `i + 1`.
+- `t.find_pair(i, a)` lee los dos juntos: si en `i` está `a`, da `Some` con el
   de `i + 1`; si no, `None`.
 
-Quien lee con `buscar_par` ve los dos de antes o los dos nuevos, nunca uno de
+Quien lee con `find_pair` ve los dos de antes o los dos nuevos, nunca uno de
 cada escritura: la clave se guarda tal cual, sin la cuenta `clave ^ dato`. (Si
-alguien escribe esos lugares de a uno con `poner`, eso sigue pudiendo mezclarse.)
+alguien escribe esos lugares de a uno con `set`, eso sigue pudiendo mezclarse.)
 En el binario, en un procesador x86 con AVX, cada par es una sola instrucción
 de 16 bytes; si no, un candado muy corto.
 
 ```scar
 fn main() {
-    let t = compartida_nueva(8)
-    t.poner_par(2, 77, 1234)
-    print(t.buscar_par(2, 77), t.buscar_par(2, 78), t.leer(3))
+    let t = shared_new(8)
+    t.set_pair(2, 77, 1234)
+    print(t.find_pair(2, 77), t.find_pair(2, 78), t.get(3))
 }
 ```
 
@@ -356,11 +356,11 @@ fn main() {
 Some(1234) None 1234
 ```
 
-El ejemplo `388_compartida_pares` lo hace con siete tareas a la vez.
+El ejemplo `388_shared_pairs` lo hace con siete tareas a la vez.
 
 ### Cada tarea en su núcleo
 
-`fijar_nucleo(k)` le pide al sistema que la tarea que la llama corra siempre en
+`pin_core(k)` le pide al sistema que la tarea que la llama corra siempre en
 el núcleo `k` del procesador (el `k`-ésimo de los que el programa puede usar; si
 `k` es más grande, da la vuelta). Para una búsqueda en paralelo, donde cada tarea
 trabaja mucho rato con sus datos, evita que salte de un núcleo a otro y pierda lo
@@ -370,12 +370,12 @@ suelta. Main puede llamarla también.
 
 ```scar
 task ayudante(k: i32) -> i32 {
-    fijar_nucleo(k)
+    pin_core(k)
     return k * 10
 }
 
 fn main() {
-    fijar_nucleo(0)
+    pin_core(0)
     let a = spawn ayudante(1)
     let b = spawn ayudante(2)
     print(a.join() + b.join())
@@ -386,9 +386,9 @@ fn main() {
 30
 ```
 
-`fijar_nucleo(k)` usa el número que le dan. Si corren varios programas a la vez
+`pin_core(k)` usa el número que le dan. Si corren varios programas a la vez
 (un torneo con varios motores, cada uno en su proceso), todos pedirían los
-mismos núcleos y se amontonarían. Para eso está `fijar_nucleo_libre()`: elige un
+mismos núcleos y se amontonarían. Para eso está `pin_free_core()`: elige un
 núcleo que ninguna otra tarea ni otro programa tenga tomado, y dice cuál (de 0
 en adelante), o -1 si no queda ninguno. Cuando la tarea termina, su núcleo queda
 libre para otra; si el programa se cierra (o se cae), el sistema los suelta
@@ -396,13 +396,13 @@ todos. En `scar run` da siempre -1.
 
 ```scar
 task region() -> i32 {
-    let q = fijar_nucleo_libre()
+    let q = pin_free_core()
     # ... buscar ...
     return q
 }
 ```
 
-Una `Compartida` va sola: en una variable, un parámetro, un campo de struct o
+Una `Shared` va sola: en una variable, un parámetro, un campo de struct o
 lo que devuelve una fn. Todavía no puede ir adentro de un `Vec`, un `Map`, un
 `Option` o un canal (un struct que la tiene en un campo, sí). Y una `task` no
 la devuelve: quien la lanzó ya la tiene.
@@ -419,4 +419,4 @@ la devuelve: quien la lanzó ya la tiene.
 4. Escribe un programa con un deadlock a propósito: dos tareas que esperan
    cada una el canal de la otra.
 
-El programa de este capítulo está en `ejemplos/09_tareas.scar`.
+El programa de este capítulo está en `tutorial/09_tasks.scar`.

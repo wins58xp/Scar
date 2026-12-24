@@ -1,0 +1,107 @@
+# lib/graph para tests/test_graph_python.py: arma grafos y grillas al azar y escribe las aristas, las
+# preguntas y las respuestas, una por línea.
+use "math"
+use "graph"
+
+fn lista(v: Vec<i32>) -> str {
+    let mut s = ""
+    for i in 0..v.len() {
+        s = s + " " + to_str(v.get(i).unwrap_or(0))
+    }
+    return s
+}
+
+fn topo(g: graph.Graph) -> Result<i32> {
+    let o = graph.topo_sort(g)?
+    print("TOPO" + lista(o))
+    return Ok(0)
+}
+
+fn main() {
+    let g0 = math.rng(58)
+    for k in 0..32 {
+        let dirigido = k % 2 == 1
+        let dag = k % 4 == 1
+        let mut n = math.rng_int(g0, 1, 14)
+        if k >= 24 {
+            n = math.rng_int(g0, 60, 160)
+        }
+        let m = math.rng_int(g0, 0, n * 2)
+        let g = graph.graph(n, dirigido)
+        print("GRAFO", k, n, dirigido)
+        for e in 0..m {
+            let mut a = math.rng_int(g0, 0, n - 1)
+            let mut b = math.rng_int(g0, 0, n - 1)
+            if dag {
+                if a > b {
+                    let t = a
+                    a = b
+                    b = t
+                }
+                if a == b {
+                    b = n
+                }
+            }
+            if b < n {
+                # pesos enteros chicos (para que haya empates) o con decimales
+                let mut w = to_f64(math.rng_int(g0, 0, 6))
+                if math.rng_int(g0, 0, 1) == 0 {
+                    w = math.rng_range(g0, 0.0, 10.0)
+                }
+                graph.edge(g, a, b, w)
+                print("ARISTA", a, b, w)
+            }
+        }
+        for v in 0..n {
+            print("VECINOS", v, lista(graph.neighbors(g, v)))
+        }
+        let s = math.rng_int(g0, 0, n - 1)
+        print("BFS", s, lista(graph.bfs(g, s)))
+        print("ANCHO", s, lista(graph.bfs_order(g, s)))
+        print("PROFUNDO", s, lista(graph.dfs_order(g, s)))
+        let c = graph.dijkstra(g, s)
+        for v in 0..n {
+            print("DIJKSTRA", s, v, graph.reaches(c, v), graph.distance(c, v), "|", lista(graph.path(c, v)))
+        }
+        print("COMPONENTES", graph.component_count(g), "|", lista(graph.components(g)))
+        let t = topo(g)
+        if t.is_err() {
+            print("TOPO ERR")
+        }
+        # (pasar un Vec a una función lo entrega: se pide dos veces, que da lo mismo)
+        let total = graph.total_weight(g, graph.min_spanning_tree(g))
+        print("ARBOL", total, "|", lista(graph.min_spanning_tree(g)))
+    }
+    for k in 0..40 {
+        let mut w = math.rng_int(g0, 1, 18)
+        let mut h = math.rng_int(g0, 1, 14)
+        let mut dens = math.rng_range(g0, 0.0, 0.45)
+        if k >= 30 {
+            w = math.rng_int(g0, 30, 60)
+            h = math.rng_int(g0, 20, 40)
+            dens = math.rng_range(g0, 0.05, 0.3)
+        }
+        let gr = graph.grid(w, h)
+        let mut muros = ""
+        for y in 0..h {
+            for x in 0..w {
+                if math.rng_uniform(g0) < dens {
+                    graph.wall(gr, x, y)
+                    muros = muros + "#"
+                } else {
+                    muros = muros + "."
+                }
+            }
+        }
+        print("GRILLA", w, h, muros)
+        for q in 0..6 {
+            let x0 = math.rng_int(g0, 0, w - 1)
+            let y0 = math.rng_int(g0, 0, h - 1)
+            let x1 = math.rng_int(g0, 0, w - 1)
+            let y1 = math.rng_int(g0, 0, h - 1)
+            let diag = q % 2 == 1
+            let cst = graph.cost(gr, graph.a_star(gr, x0, y0, x1, y1, diag))
+            print("ASTAR", x0, y0, x1, y1, diag, cst, "|", lista(graph.a_star(gr, x0, y0, x1, y1, diag)))
+        }
+    }
+}

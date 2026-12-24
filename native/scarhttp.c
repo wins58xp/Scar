@@ -1,34 +1,34 @@
-// scarhttp.c — shim mínimo de HTTP(S) sobre libcurl para SCAR. Mismo espíritu que scarsdl.c: C hace solo lo que
-// SCAR no puede hacer solo (TLS y HTTP); todo lo demás -- armar la URL, leer
-// el JSON, interpretar los datos -- se hace en SCAR.
+// scarhttp.c — minimal HTTP(S) shim over libcurl for SCAR. Same spirit as scarsdl.c: C does only what
+// SCAR cannot do by itself (TLS and HTTP); everything else -- building the URL, reading
+// the JSON, interpreting the data -- is done in SCAR.
 //
-// La respuesta se guarda en un archivo y SCAR la lee con File.read_bytes():
-// así el cuerpo puede traer cualquier byte (UTF-8, o un 0) y SCAR lo recorre
-// por índice sin convertirlo a str.
+// The response is saved to a file and SCAR reads it with File.read_bytes():
+// that way the body may carry any byte (UTF-8, or a 0) and SCAR walks it
+// by index without converting it to str.
 //
-//   extern "C" fn scar_http_a_archivo(url: str, cabeceras: str, ruta: str) -> i32 from "scarhttp"
-//       GET de `url`; `cabeceras`: líneas "Nombre: valor" separadas por "\n"
-//       ("" = ninguna). Devuelve el código HTTP (200, 404...) o -1 si no se
-//       pudo hacer el pedido (sin red, DNS, TLS, timeout de 15 s); el
-//       detalle queda en scar_http_error().
+//   extern "C" fn scar_http_to_file(url: str, headers: str, path: str) -> i32 from "scarhttp"
+//       GET of `url`; `headers`: "Name: value" lines separated by "\n"
+//       ("" = none). Returns the HTTP code (200, 404...) or -1 if the request
+//       could not be made (no network, DNS, TLS, 15 s timeout); the
+//       detail is left in scar_http_error().
 //   extern "C" fn scar_http_error() -> str from "scarhttp"
 //   extern "C" fn scar_reloj_utc() -> f64 from "scarhttp"
-//       segundos desde 1970-01-01 UTC (el reloj de pared; now() de SCAR es
-//       monotónico y no sirve para fechas).
+//       seconds since 1970-01-01 UTC (the wall clock; SCAR's now() is
+//       monotonic and is no good for dates).
 //   extern "C" fn scar_desfase_local() -> i32 from "scarhttp"
-//       segundos al este de UTC de la hora local de la máquina (Chile: -10800
-//       o -14400).
+//       seconds east of UTC of the machine's local time (Chile: -10800
+//       or -14400).
 //   extern "C" fn scar_http_cancelar() -> i32 from "scarhttp"
-//       corta los pedidos en curso (en a lo sumo ~1 s) y hace fallar los que
-//       vengan después (-1, "cancelado"): para cerrar el programa sin esperar
-//       el timeout de un servidor que no contesta.
+//       cuts the requests in progress (in at most ~1 s) and makes the ones that
+//       come later fail (-1, "cancelled"): to close the program without waiting for
+//       the timeout of a server that does not answer.
 //
-// Apto para varios hilos a la vez (cada task con su pedido): curl_global_init
-// una sola vez, un handle por pedido, sin señales, el error por hilo. Para
-// eso el programa lo declara `extern lib "scarhttp" en_proceso`: en el worker
-// aislado, todas las llamadas pasarían por un solo proceso, de a una.
+// Fit for several threads at once (each task with its request): curl_global_init
+// only once, one handle per request, no signals, the error per thread. For
+// that the program declares it `extern lib "scarhttp" in_process`: in the isolated
+// worker, all the calls would go through a single process, one at a time.
 //
-// Compilar: gcc -shared -fPIC native/scarhttp.c -o libscarhttp.so -lcurl
+// Compile: gcc -shared -fPIC native/scarhttp.c -o libscarhttp.so -lcurl
 
 #define _DEFAULT_SOURCE
 #include <curl/curl.h>
@@ -39,10 +39,32 @@
 #include <string.h>
 #include <time.h>
 
+/* Language of the messages (SCAR's i18n.py): SCAR_LANG=es or =en when running;
+   if it is not set, SCAR_LANG_DEFAULT_ES, which build_natives.py sets the same as
+   i18n.DEFAULT. It is read once. */
+#ifndef SCAR_LANG_DEFAULT_ES
+#define SCAR_LANG_DEFAULT_ES 0  /* same as i18n.DEFAULT (checked by scripts/test_runtime_c.py) */
+#endif
+static int scarlib_lang_cache = -1;
+static int scarlib_lang_es(void) {
+    int v = __atomic_load_n(&scarlib_lang_cache, __ATOMIC_RELAXED);
+    if (v < 0) {
+        const char *l = getenv("SCAR_LANG");
+        v = SCAR_LANG_DEFAULT_ES;
+        if (l && (l[0] == 'e' || l[0] == 'E')) {
+            if (l[1] == 's' || l[1] == 'S') v = 1;
+            else if (l[1] == 'n' || l[1] == 'N') v = 0;
+        }
+        __atomic_store_n(&scarlib_lang_cache, v, __ATOMIC_RELAXED);
+    }
+    return v;
+}
+#define SCAR_TR(en, es) (scarlib_lang_es() ? (es) : (en))
+
 static pthread_once_t g_curl_once = PTHREAD_ONCE_INIT;
 static void iniciar_curl(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
 
-// un mensaje por hilo: dos tasks pueden pedir a la vez
+// one message per thread: two tasks may make requests at once
 static __thread char g_error[256] = "";
 
 const char *scar_http_error(void) { return g_error; }
@@ -54,8 +76,8 @@ int scar_http_cancelar(void) {
     return 0;
 }
 
-// curl la llama al menos una vez por segundo, también esperando respuesta:
-// distinto de 0 corta el pedido (CURLE_ABORTED_BY_CALLBACK).
+// curl calls it at least once per second, also while waiting for the response:
+// non-zero cuts the request (CURLE_ABORTED_BY_CALLBACK).
 static int progreso(void *p, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
     (void)p; (void)a; (void)b; (void)c; (void)d;
     return atomic_load(&g_cancelado) ? 1 : 0;
@@ -65,7 +87,7 @@ static size_t escribir(void *ptr, size_t tam, size_t n, void *f) {
     return fwrite(ptr, tam, n, (FILE *)f);
 }
 
-int scar_http_a_archivo(const char *url, const char *cabeceras, const char *ruta) {
+int scar_http_to_file(const char *url, const char *cabeceras, const char *ruta) {
     pthread_once(&g_curl_once, iniciar_curl);
     g_error[0] = 0;
     if (atomic_load(&g_cancelado)) {
@@ -74,20 +96,20 @@ int scar_http_a_archivo(const char *url, const char *cabeceras, const char *ruta
     }
     FILE *f = fopen(ruta, "wb");
     if (!f) {
-        snprintf(g_error, sizeof g_error, "no se pudo escribir %s", ruta);
+        snprintf(g_error, sizeof g_error, SCAR_TR("could not write %s", "no se pudo escribir %s"), ruta);
         return -1;
     }
     CURL *c = curl_easy_init();
     if (!c) {
         fclose(f);
-        snprintf(g_error, sizeof g_error, "curl_easy_init falló");
+        snprintf(g_error, sizeof g_error, SCAR_TR("curl_easy_init failed", "curl_easy_init falló"));
         return -1;
     }
     struct curl_slist *lista = NULL;
     if (cabeceras && *cabeceras) {
-        // strtok_r y no strtok: strtok guarda su posición en una variable
-        // global, y dos tasks pidiendo a la vez (usgs_vivo y mar_vivo en
-        // sismografo_vivo) se pisaban el recorrido (data race que vio TSan).
+        // strtok_r and not strtok: strtok keeps its position in a global
+        // variable, and two tasks making requests at once (usgs_vivo and mar_vivo in
+        // sismografo_vivo) stepped on each other's walk (a data race TSan saw).
         char *copia = strdup(cabeceras), *resto = NULL;
         for (char *l = strtok_r(copia, "\n", &resto); l; l = strtok_r(NULL, "\n", &resto))
             if (*l) lista = curl_slist_append(lista, l);
@@ -100,11 +122,11 @@ int scar_http_a_archivo(const char *url, const char *cabeceras, const char *ruta
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);  // hilos: sin señales de timeout
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);  // threads: no timeout signals
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progreso);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "sismografo-scar/1.0");
-    // lo local nunca va por un proxy del entorno (HTTP_PROXY/HTTPS_PROXY)
+    // local addresses never go through a proxy from the environment (HTTP_PROXY/HTTPS_PROXY)
     curl_easy_setopt(c, CURLOPT_NOPROXY, "localhost,127.0.0.1,::1");
     CURLcode r = curl_easy_perform(c);
     long codigo = 0;
@@ -123,22 +145,22 @@ int scar_http_a_archivo(const char *url, const char *cabeceras, const char *ruta
     return (int)codigo;
 }
 
-// ---- pedidos completos para lib/https.scar ----------------------------------------------------
-// Un pedido con método, cabeceras y cuerpo cualquiera (bytes). Todo queda en buffers del hilo
-// (como el error): el código HTTP vuelve como resultado, y la respuesta se retira con
-// scar_http_largo / scar_http_copiar (el Vec lo crea SCAR del largo justo, C lo llena).
+// ---- full requests for lib/https.scar ----------------------------------------------------
+// A request with any method, headers and body (bytes). Everything stays in the thread's buffers
+// (like the error): the HTTP code comes back as the result, and the response is collected with
+// scar_http_length / scar_http_copy (SCAR creates the Vec with the exact length, C fills it).
 //
-//   extern "C" fn scar_https_pedido(cuerpo: Vec<i32>, metodo: str, url: str, cabeceras: str,
-//                                   redirecciones: i32, segundos: i32, ca: str) -> i32 from "scarhttp"
-//       `cuerpo`: los bytes a mandar (vacío = sin cuerpo). `redirecciones`: cuántas seguir (0 =
-//       ninguna; las sigue curl: 301/302/303 pasan a GET, 307/308 conservan método y cuerpo, y en
-//       un cambio de servidor no se manda Authorization). `segundos`: tiempo máximo. `ca`: archivo
-//       con los certificados de confianza ("" = los del sistema). El certificado y el nombre del
-//       servidor SIEMPRE se verifican. Devuelve el código HTTP o -1 (detalle en scar_http_error()).
-//   extern "C" fn scar_http_largo(que: i32) -> i32          // 0 cuerpo, 1 cabeceras de todos los saltos
-//   extern "C" fn scar_http_copiar(destino: Vec<i32>, que: i32) -> i32   // llena `destino` (un byte por entero)
-//   extern "C" fn scar_http_url_final() -> str                // la URL después de las redirecciones
-//   extern "C" fn scar_http_error_conexion() -> i32           // 1 si el fallo fue no poder conectar (se puede repetir)
+//   extern "C" fn scar_https_pedido(body: Vec<i32>, method: str, url: str, headers: str,
+//                                   redirects: i32, seconds: i32, ca: str) -> i32 from "scarhttp"
+//       `body`: the bytes to send (empty = no body). `redirects`: how many to follow (0 =
+//       none; curl follows them: 301/302/303 switch to GET, 307/308 keep method and body, and on
+//       a change of server Authorization is not sent). `seconds`: maximum time. `ca`: file
+//       with the trusted certificates ("" = the system's). The certificate and the server's name
+//       are ALWAYS verified. Returns the HTTP code or -1 (detail in scar_http_error()).
+//   extern "C" fn scar_http_length(what: i32) -> i32          // 0 body, 1 headers of all the hops
+//   extern "C" fn scar_http_copy(dest: Vec<i32>, what: i32) -> i32   // fills `dest` (one byte per integer)
+//   extern "C" fn scar_http_url_final() -> str                // the URL after the redirects
+//   extern "C" fn scar_http_error_conexion() -> i32           // 1 if the failure was not being able to connect (it can be retried)
 
 #define SCAR_HTTP_MAX_RESP (256L * 1024 * 1024)
 
@@ -177,7 +199,7 @@ int scar_https_pedido(const int32_t *cuerpo, int64_t ncuerpo, const char *metodo
     }
     CURL *c = curl_easy_init();
     if (!c) {
-        snprintf(g_error, sizeof g_error, "curl_easy_init falló");
+        snprintf(g_error, sizeof g_error, SCAR_TR("curl_easy_init failed", "curl_easy_init falló"));
         return -1;
     }
     unsigned char *datos = NULL;
@@ -185,7 +207,7 @@ int scar_https_pedido(const int32_t *cuerpo, int64_t ncuerpo, const char *metodo
         datos = malloc((size_t)ncuerpo);
         if (!datos) {
             curl_easy_cleanup(c);
-            snprintf(g_error, sizeof g_error, "sin memoria para el cuerpo");
+            snprintf(g_error, sizeof g_error, SCAR_TR("out of memory for the body", "sin memoria para el cuerpo"));
             return -1;
         }
         for (int64_t i = 0; i < ncuerpo; i++) datos[i] = (unsigned char)(cuerpo[i] & 255);
@@ -217,10 +239,10 @@ int scar_https_pedido(const int32_t *cuerpo, int64_t ncuerpo, const char *metodo
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, redirecciones > 0 ? 1L : 0L);
     curl_easy_setopt(c, CURLOPT_MAXREDIRS, (long)redirecciones);
-    curl_easy_setopt(c, CURLOPT_POSTREDIR, 0L);  // 301/302/303 -> GET; 307/308 conservan el método
+    curl_easy_setopt(c, CURLOPT_POSTREDIR, 0L);  // 301/302/303 -> GET; 307/308 keep the method
     curl_easy_setopt(c, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
     curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // gzip/deflate/br si hay: curl los abre solo
+    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");  // gzip/deflate/br if available: curl decodes them by itself
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progreso);
@@ -243,11 +265,11 @@ int scar_https_pedido(const int32_t *cuerpo, int64_t ncuerpo, const char *metodo
         return -1;
     }
     if (g_cuerpo_r.lleno || g_cab_r.lleno) {
-        snprintf(g_error, sizeof g_error, "la respuesta pasa del máximo (256 MB)");
+        snprintf(g_error, sizeof g_error, SCAR_TR("the response exceeds the maximum (256 MB)", "la respuesta pasa del máximo (256 MB)"));
         return -1;
     }
-    if (r == CURLE_TOO_MANY_REDIRECTS) {  // el texto de curl cambia entre versiones: uno fijo
-        snprintf(g_error, sizeof g_error, "demasiadas redirecciones (más de %d)", redirecciones);
+    if (r == CURLE_TOO_MANY_REDIRECTS) {  // curl's text changes between versions: a fixed one
+        snprintf(g_error, sizeof g_error, SCAR_TR("too many redirects (more than %d)", "demasiadas redirecciones (más de %d)"), redirecciones);
         return -1;
     }
     if (r != CURLE_OK) {
@@ -259,9 +281,9 @@ int scar_https_pedido(const int32_t *cuerpo, int64_t ncuerpo, const char *metodo
 }
 #pragma GCC diagnostic pop
 
-int scar_http_largo(int que) { return (int)(que == 0 ? g_cuerpo_r.n : g_cab_r.n); }
+int scar_http_length(int que) { return (int)(que == 0 ? g_cuerpo_r.n : g_cab_r.n); }
 
-int scar_http_copiar(int32_t *destino, int64_t n, int que) {
+int scar_http_copy(int32_t *destino, int64_t n, int que) {
     Acum *a = que == 0 ? &g_cuerpo_r : &g_cab_r;
     int64_t k = n < (int64_t)a->n ? n : (int64_t)a->n;
     for (int64_t i = 0; i < k; i++) destino[i] = a->p[i];

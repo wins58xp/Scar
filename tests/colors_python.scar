@@ -1,0 +1,208 @@
+# lib/colors contra colorsys, scikit-image y matplotlib: lo corre tests/test_colors_python.py.
+# Lee "casos.json" (en la carpeta donde corre) y escribe cada resultado en una línea
+# "ETIQUETA k valores..." con los f64 en su forma más corta que vuelve idéntica (como repr
+# de Python) y los colores como #rrggbbaa.
+
+use "json"
+use "text"
+use "colors"
+
+fn num(d: json.Doc, ruta: str) -> f64 {
+    match text.parse_f64(json.get_str(d, ruta)) {
+        Ok(x) => {
+            return x
+        }
+        Err(e) => {
+            return 0.0 / 0.0
+        }
+    }
+    return 0.0
+}
+
+fn ent(d: json.Doc, ruta: str) -> i32 {
+    return to_i32(num(d, ruta))
+}
+
+fn col(d: json.Doc, ruta: str) -> i32 {
+    return colors.rgba(ent(d, ruta + ".0"), ent(d, ruta + ".1"), ent(d, ruta + ".2"), ent(d, ruta + ".3"))
+}
+
+fn sal(etiqueta: str, k: i32, valor: str) {
+    print(etiqueta + " " + to_str(k) + " " + valor)
+}
+
+fn h(c: i32) -> str {
+    return colors.to_hex_alpha(c)
+}
+
+fn rc(r: Result<i32>) -> str {
+    match r {
+        Ok(c) => {
+            return h(c)
+        }
+        Err(e) => {
+            return "ERR"
+        }
+    }
+    return "ERR"
+}
+
+fn caso_color(d: json.Doc, k: i32) {
+    let c = col(d, "colores." + to_str(k))
+    sal("HEX", k, h(c))
+    let v = colors.to_hsv(c)
+    sal("HSV", k, to_str(v.h) + " " + to_str(v.s) + " " + to_str(v.v))
+    let l = colors.to_hsl(c)
+    sal("HSL", k, to_str(l.h) + " " + to_str(l.s) + " " + to_str(l.l))
+    let b = colors.to_lab(c)
+    sal("LAB", k, to_str(b.l) + " " + to_str(b.a) + " " + to_str(b.b))
+    let o = colors.to_oklab(c)
+    sal("OKLAB", k, to_str(o.l) + " " + to_str(o.a) + " " + to_str(o.b))
+    sal("VUELTAHSV", k, h(colors.from_hsv_alpha(v.h, v.s, v.v, colors.alpha(c))))
+    sal("VUELTAHSL", k, h(colors.from_hsl_alpha(l.h, l.s, l.l, colors.alpha(c))))
+    sal("VUELTALAB", k, h(colors.from_lab_alpha(b.l, b.a, b.b, colors.alpha(c))))
+    sal("VUELTAOK", k, h(colors.from_oklab_alpha(o.l, o.a, o.b, colors.alpha(c))))
+    sal("LUM", k, to_str(colors.luminance(c)))
+    sal("GRIS", k, h(colors.grayscale(c)))
+    sal("INV", k, h(colors.invert(c)))
+    sal("COMP", k, h(colors.complement(c)))
+    sal("SAT", k, h(colors.saturate(c, 0.5)) + " " + h(colors.saturate(c, 1.7)))
+    sal("GIRO", k, h(colors.rotate_hue(c, 37.0)) + " " + h(colors.rotate_hue(c, 0.0 - 200.0)))
+    sal("TEXTO", k, h(colors.text_on(c)))
+    sal("CERCANO", k, colors.nearest_name(c))
+    sal("GUI", k, to_str(colors.to_gui(c)))
+    for i in 0..3 {
+        let tipo = if i == 0 { "protanopia" } else { if i == 1 { "deuteranopia" } else { "tritanopia" } }
+        sal("DALT" + to_str(i), k, rc(colors.simulate(c, tipo, 1.0)) + " " + rc(colors.simulate(c, tipo, 0.4)) + " " + rc(colors.simulate(c, tipo, 0.0)))
+    }
+    sal("DALTA", k, rc(colors.simulate(c, "acromatopsia", 1.0)))
+    sal("DALTX", k, rc(colors.simulate(c, "otra", 1.0)))
+}
+
+fn caso_par(d: json.Doc, k: i32) {
+    let r = "pares." + to_str(k)
+    let a = col(d, r + ".a")
+    let b = col(d, r + ".b")
+    let t = num(d, r + ".t")
+    sal("MEZ", k, h(colors.mix(a, b, t)))
+    sal("MEZOK", k, h(colors.mix_oklab(a, b, t)))
+    sal("ACL", k, h(colors.lighten(a, t)) + " " + h(colors.darken(a, t)))
+    sal("CONTR", k, to_str(colors.contrast_ratio(a, b)))
+    sal("DE", k, to_str(colors.delta_e(a, b)))
+}
+
+fn tres(d: json.Doc, ruta: str, i: i32) -> f64 {
+    return num(d, ruta + "." + to_str(i))
+}
+
+fn caso_inverso(d: json.Doc, k: i32) {
+    let r = "inversos." + to_str(k)
+    sal("IHSV", k, h(colors.from_hsv(tres(d, r + ".hsv", 0), tres(d, r + ".hsv", 1), tres(d, r + ".hsv", 2))))
+    sal("IHSL", k, h(colors.from_hsl(tres(d, r + ".hsl", 0), tres(d, r + ".hsl", 1), tres(d, r + ".hsl", 2))))
+    sal("ILAB", k, h(colors.from_lab(tres(d, r + ".lab", 0), tres(d, r + ".lab", 1), tres(d, r + ".lab", 2))))
+    sal("IOK", k, h(colors.from_oklab(tres(d, r + ".ok", 0), tres(d, r + ".ok", 1), tres(d, r + ".ok", 2))))
+}
+
+fn caso_hex(d: json.Doc, k: i32) {
+    sal("DHEX", k, rc(colors.from_hex(json.get_str(d, "hex." + to_str(k)))))
+}
+
+fn caso_nombre(d: json.Doc, k: i32) {
+    sal("NOM", k, rc(colors.named(json.get_str(d, "nombres." + to_str(k)))))
+}
+
+fn caso_mapa(d: json.Doc, k: i32) {
+    let r = "mapas." + to_str(k)
+    match colors.colormap(json.get_str(d, r + ".nombre")) {
+        Ok(m) => {
+            let mut s = ""
+            for i in 0..json.length(d, r + ".t") {
+                s = s + " " + h(colors.colormap_at(m, num(d, r + ".t." + to_str(i))))
+            }
+            sal("MAPA", k, "OK" + s)
+        }
+        Err(e) => {
+            sal("MAPA", k, "ERR")
+        }
+    }
+}
+
+fn caso_paleta(d: json.Doc, k: i32) {
+    let r = "paletas." + to_str(k)
+    match colors.palette(json.get_str(d, r + ".nombre")) {
+        Ok(p) => {
+            let mut s = " " + to_str(colors.palette_len(p))
+            for i in 0..json.length(d, r + ".i") {
+                s = s + " " + h(colors.palette_color(p, ent(d, r + ".i." + to_str(i))))
+            }
+            sal("PAL", k, "OK" + s)
+        }
+        Err(e) => {
+            sal("PAL", k, "ERR")
+        }
+    }
+}
+
+fn caso_degradado(d: json.Doc, k: i32) {
+    let r = "degradados." + to_str(k)
+    let l = colors.list()
+    for i in 0..json.length(d, r + ".c") {
+        colors.list_push(l, col(d, r + ".c." + to_str(i)))
+    }
+    let mut s = ""
+    for i in 0..json.length(d, r + ".t") {
+        let t = num(d, r + ".t." + to_str(i))
+        s = s + " " + h(colors.gradient(l, t, false)) + " " + h(colors.gradient(l, t, true))
+    }
+    sal("DEG", k, s)
+}
+
+fn main() {
+    match json.read_file("casos.json") {
+        Err(e) => {
+            print("ERROR no se pudo leer casos.json")
+        }
+        Ok(d) => {
+            for k in 0..json.length(d, "colores") {
+                caso_color(d, k)
+            }
+            for k in 0..json.length(d, "pares") {
+                caso_par(d, k)
+            }
+            for k in 0..json.length(d, "inversos") {
+                caso_inverso(d, k)
+            }
+            for k in 0..json.length(d, "hex") {
+                caso_hex(d, k)
+            }
+            for k in 0..json.length(d, "nombres") {
+                caso_nombre(d, k)
+            }
+            for k in 0..json.length(d, "mapas") {
+                caso_mapa(d, k)
+            }
+            for k in 0..json.length(d, "paletas") {
+                caso_paleta(d, k)
+            }
+            for k in 0..json.length(d, "degradados") {
+                caso_degradado(d, k)
+            }
+            for i in 0..colors.name_count() {
+                sal("TODOS", i, colors.name_at(i) + " " + h(colors.color_at(i)))
+            }
+            for n in 1..13 {
+                let mut s = ""
+                for i in 0..n {
+                    s = s + " " + h(colors.palette_n(n, i))
+                }
+                sal("PALN", n, s)
+            }
+            for i in 0..colors.colormap_count() {
+                sal("NMAPA", i, colors.colormap_name(i))
+            }
+            for i in 0..colors.palette_count() {
+                sal("NPAL", i, colors.palette_name(i))
+            }
+        }
+    }
+}

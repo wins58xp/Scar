@@ -1,0 +1,162 @@
+# lib/signal, probada con lib/testing.
+#
+# FFT y su inversa, FFT real, frecuencias, convolución, ventanas, filtros FIR y
+# Butterworth (con filtrado de ida y vuelta), periodograma y remuestreo, con señales
+# chicas cuyos resultados se saben a mano o salen de numpy y scipy.signal. La
+# comparación con numpy y scipy sobre 263 casos al azar está en
+# tests/test_signal_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "math"
+use "stats"
+use "signal"
+
+fn s_de(a: Vec<f64>) -> stats.Series {
+    return stats.series(a)
+}
+
+fn lista(s: stats.Series) -> str {
+    let mut t = ""
+    for i in 0..stats.count(s) {
+        if i > 0 {
+            t = t + " "
+        }
+        t = t + to_str(stats.get(s, i))
+    }
+    return t
+}
+
+fn seno(n: i32, ciclos: f64) -> stats.Series {
+    let s = stats.new()
+    for i in 0..n {
+        stats.push(s, sin(2.0 * math.pi() * ciclos * to_f64(i) / to_f64(n)))
+    }
+    return s
+}
+
+fn correr(t: testing.Test) -> Result<i32> {
+    testing.section(t, "FFT")
+    let x = s_de([1.0, 2.0, 3.0, 4.0, 0.0, -1.0, -2.0, 0.0])
+    let f = signal.fft(x)
+    testing.check_eq_i32(t, signal.complex_len(f), 8, "8 valores")
+    testing.check_near(t, signal.real(f, 0), 7.0, 1e-13, "bin 0 es la suma")
+    testing.check_near(t, signal.real(f, 1), 0.29289322, 1e-8, "bin 1, parte real")
+    testing.check_near(t, signal.imag(f, 1), -9.94974747, 1e-8, "bin 1, parte imaginaria")
+    testing.check_near(t, signal.imag(f, 2), 3.0, 1e-13, "bin 2")
+    testing.check_near(t, signal.real(f, 4), -3.0, 1e-13, "bin de Nyquist")
+    let vuelta = signal.ifft(f)
+    let mut peor = 0.0
+    for i in 0..8 {
+        let d = signal.real(vuelta, i) - stats.get(x, i)
+        if d * d > peor {
+            peor = d * d
+        }
+    }
+    testing.check(t, peor < 1e-26, "ifft(fft(x)) vuelve a x")
+    testing.check_eq_i32(t, signal.complex_len(signal.fft(s_de([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]))), 7, "largo primo (Bluestein)")
+    testing.check_near(t, signal.real(signal.fft(s_de([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])), 0), 28.0, 1e-12, "suma con largo primo")
+    testing.check_eq_i32(t, signal.complex_len(signal.rfft(x)), 5, "rfft: n/2 + 1 valores")
+    testing.check_eq_i32(t, signal.complex_len(signal.fft(stats.new())), 0, "señal vacía")
+
+    testing.section(t, "frecuencias y espectro de un seno")
+    let s = seno(64, 8.0)
+    let m = signal.magnitude(signal.rfft(s))
+    let mut mejor = 0
+    for i in 0..stats.count(m) {
+        if stats.get(m, i) > stats.get(m, mejor) {
+            mejor = i
+        }
+    }
+    testing.check_eq_i32(t, mejor, 8, "el seno de 8 ciclos cae en el bin 8")
+    testing.check_eq_str(t, lista(signal.fftfreq(4, 1.0)), "0.0 0.25 -0.5 -0.25", "frecuencias como fftfreq")
+    testing.check_eq_str(t, lista(signal.rfftfreq(4, 1.0)), "0.0 0.25 0.5", "frecuencias como rfftfreq")
+    let e = signal.periodogram(s, 64.0, "boxcar")
+    let mut pico = 0
+    for i in 0..stats.count(e.p) {
+        if stats.get(e.p, i) > stats.get(e.p, pico) {
+            pico = i
+        }
+    }
+    testing.check_near(t, stats.get(e.f, pico), 8.0, 1e-12, "el periodograma marca 8 Hz")
+
+    testing.section(t, "convolución")
+    testing.check_eq_str(t, lista(signal.convolve(s_de([1.0, 2.0, 3.0]), s_de([0.0, 1.0, 0.5]))), "0.0 1.0 2.5 4.0 1.5", "convolución")
+    let c = signal.fftconvolve(s_de([1.0, 2.0, 3.0]), s_de([0.0, 1.0, 0.5]))
+    testing.check_near(t, stats.get(c, 2), 2.5, 1e-14, "convolución por FFT")
+    testing.check_eq_i32(t, stats.count(c), 5, "largo n + m - 1")
+    testing.check_eq_str(t, lista(signal.correlate(s_de([1.0, 2.0, 3.0]), s_de([0.0, 1.0, 0.5]))), "0.5 2.0 3.5 3.0 0.0", "correlación cruzada")
+
+    testing.section(t, "ventanas")
+    let hn = signal.window("hann", 5, true)
+    testing.check_near(t, stats.get(hn, 1), 0.5, 1e-15, "hann simétrica de 5, muestra 1")
+    testing.check_near(t, stats.get(hn, 2), 1.0, 1e-15, "hann simétrica de 5, centro")
+    testing.check_near(t, stats.get(hn, 4), 0.0, 1e-15, "hann simétrica de 5, punta")
+    testing.check_eq_i32(t, stats.count(signal.window("hamming", 9, false)), 9, "largo de la ventana periódica")
+    testing.check_eq_str(t, lista(signal.window("boxcar", 3, true)), "1.0 1.0 1.0", "rectangular")
+    testing.check_near(t, stats.get(signal.window("hamming", 5, true), 0), 0.08, 1e-15, "hamming vale 0.08 en la punta")
+    testing.check_near(t, stats.get(signal.kaiser(5, 8.6, true), 2), 1.0, 1e-15, "kaiser vale 1 en el centro")
+
+    testing.section(t, "filtros FIR")
+    let h = signal.fir_lowpass(5, 0.5, 2.0)
+    testing.check_near(t, stats.get(h, 1), 0.203712369, 1e-8, "coeficiente 1 del pasabajo de 5")
+    testing.check_near(t, stats.get(h, 2), 0.592575262, 1e-8, "coeficiente central")
+    testing.check_near(t, stats.sum(h), 1.0, 1e-14, "ganancia 1 en continua")
+    let pa = signal.fir_highpass(11, 0.5, 2.0)
+    testing.check_near(t, stats.sum(pa), 0.0, 0.06, "el pasaalto casi no deja pasar la continua")
+
+    testing.section(t, "filtro Butterworth")
+    let but = signal.butter(2, s_de([0.2]), "pasabajo", 2.0)
+    testing.check_near(t, stats.get(but.b, 0), 0.06745527, 1e-8, "b0")
+    testing.check_near(t, stats.get(but.b, 1), 0.13491055, 1e-8, "b1")
+    testing.check_near(t, stats.get(but.a, 1), -1.1429805, 1e-7, "a1")
+    testing.check_near(t, stats.get(but.a, 2), 0.4128016, 1e-7, "a2")
+    testing.check_near(t, signal.gain(but, 0.0, 2.0), 1.0, 1e-12, "ganancia 1 en continua")
+    testing.check_near(t, signal.gain(but, 0.1, 2.0), 0.9729115, 1e-6, "ganancia en 0.1 Hz")
+    testing.check_near(t, signal.gain(but, 0.2, 2.0), sqrt(0.5), 1e-9, "-3 dB en la frecuencia de corte")
+    testing.check_eq_i32(t, stats.count(signal.butter(2, s_de([0.2, 0.4]), "pasabanda", 2.0).a), 5, "el pasabanda de orden 2 tiene 5 coeficientes")
+    testing.check_eq_i32(t, stats.count(signal.butter(0, s_de([0.2]), "pasabajo", 2.0).a), 0, "orden 0: filtro vacío")
+    let un_paso = signal.lfilter(but, s_de([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
+    testing.check_near(t, stats.get(un_paso, 23), 1.0, 1e-3, "la respuesta al escalón llega a 1")
+    let zi = signal.lfilter_zi(but)
+    let en_regimen = signal.lfilter_with(but, s_de([1.0, 1.0, 1.0]), zi)
+    testing.check_near(t, stats.get(en_regimen, 0), 1.0, 1e-12, "con el estado inicial no hay transitorio")
+    let ruido = stats.new()
+    for i in 0..200 {
+        let lento = sin(2.0 * math.pi() * to_f64(i) / 100.0)
+        let rapido = 0.5 * sin(2.0 * math.pi() * to_f64(i) * 0.45)
+        stats.push(ruido, lento + rapido)
+    }
+    let limpio = signal.filtfilt(but, ruido)
+    testing.check_eq_i32(t, stats.count(limpio), 200, "filtfilt conserva el largo")
+    testing.check_near(t, stats.get(limpio, 50), sin(2.0 * math.pi() * 0.5), 0.08, "filtfilt deja la señal lenta, sin desfase")
+    testing.check_eq_i32(t, stats.count(signal.filtfilt(but, s_de([1.0, 2.0]))), 0, "señal más corta que el relleno")
+
+    testing.section(t, "remuestreo")
+    let r2 = signal.resample_poly(s_de([1.0, 2.0, 3.0, 4.0]), 2, 1)
+    testing.check_eq_i32(t, stats.count(r2), 8, "el doble de muestras")
+    testing.check_near(t, stats.get(r2, 1), 1.73692716, 1e-8, "muestra 1 como scipy.signal.resample_poly")
+    testing.check_near(t, stats.get(r2, 7), 2.08049436, 1e-8, "muestra 7 (el borde se rellena con ceros)")
+    let r3 = signal.resample(seno(32, 2.0), 64)
+    testing.check_eq_i32(t, stats.count(r3), 64, "remuestreo por Fourier a 64")
+    testing.check_near(t, stats.get(r3, 8), 1.0, 1e-12, "el seno de 2 ciclos vale 1 en la muestra 16 de 64")
+    testing.check_eq_i32(t, stats.count(signal.resample_poly(s_de([1.0, 2.0, 3.0]), 1, 1)), 3, "factor 1: la misma señal")
+    testing.check_eq_i32(t, stats.count(signal.resample_poly(s_de([1.0, 2.0, 3.0]), 0, 1)), 0, "factor 0: vacío")
+
+    return Ok(testing.finish(t))
+}
+
+fn main() -> i32 {
+    let t = testing.new("lib/senal")
+    let r = correr(t)
+    match r {
+        Ok(codigo) => {
+            return codigo
+        }
+        Err(e) => {
+            print("ERROR:", e)
+            return 1
+        }
+    }
+    return 1
+}

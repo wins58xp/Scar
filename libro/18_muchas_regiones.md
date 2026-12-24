@@ -34,19 +34,19 @@ struct Respuesta {
 }
 
 task region(id: i32, entrada: Chan<Muestra>, salida: Chan<Respuesta>) -> i32 {
-    let c = autodiff.cinta_v()
-    let w = autodiff.v_parametro(c, 1, 2, [0.0, 0.0])
-    let b = autodiff.v_parametro(c, 1, 1, [0.0])
+    let c = autodiff.tape_v()
+    let w = autodiff.v_param(c, 1, 2, [0.0, 0.0])
+    let b = autodiff.v_param(c, 1, 1, [0.0])
     let mut n = 0
     while let Some(m) = entrada.recv() {
-        autodiff.v_reiniciar(c)
-        let x = autodiff.v_constante(c, m.x)
-        let z = autodiff.v_sigmoide(c, autodiff.v_suma(c, autodiff.v_matvec(c, w, x), b))
-        let objetivo = autodiff.v_constante(c, [m.y])
-        let perdida = autodiff.v_ecm(c, z, objetivo)
-        autodiff.v_derivar(c, perdida)
-        autodiff.v_aprender(c, 2.0)
-        salida.send(Respuesta { region: id, perdida: autodiff.v_valor_en(c, perdida, 0) })
+        autodiff.v_reset(c)
+        let x = autodiff.v_constant(c, m.x)
+        let z = autodiff.v_sigmoid(c, autodiff.v_add(c, autodiff.v_matvec(c, w, x), b))
+        let objetivo = autodiff.v_constant(c, [m.y])
+        let perdida = autodiff.v_mse(c, z, objetivo)
+        autodiff.v_backward(c, perdida)
+        autodiff.v_learn(c, 2.0)
+        salida.send(Respuesta { region: id, perdida: autodiff.v_value_at(c, perdida, 0) })
         n = n + 1
     }
     return n
@@ -92,7 +92,7 @@ fn main() {
             }
         }
         if p == 0 or p == pasos - 1 {
-            print("vuelta", p, "pérdida media:", perdidas.suma() / to_f32(regiones))
+            print("vuelta", p, "pérdida media:", perdidas.sum() / to_f32(regiones))
         }
     }
     for r in 0..regiones {
@@ -172,7 +172,7 @@ que aprende:
 - **Los pesos viven en la cinta como parámetros** (§17.3), en vez de cargarse de nuevo
   en cada paso.
 - **El gradiente de una matriz que se usa una sola vez no se arma entero:**
-  `v_aprender` lo calcula fila por fila al momento de aprender.
+  `v_learn` lo calcula fila por fila al momento de aprender.
 - **Cada región aprende varias muestras seguidas** (un lote), mientras sus pesos
   siguen en la caché de su núcleo, en vez de traerlos de la memoria para cada muestra.
 
@@ -187,7 +187,7 @@ memoria, no como dos por tarea.
 
 Por defecto, las tareas de SCAR son **livianas**: el programa reparte todas las
 que lances entre unos pocos hilos, uno por núcleo (capítulo 9). Con la variable
-de ambiente `SCAR_TAREAS=hilos`, cada tarea es un hilo del sistema operativo. El
+de ambiente `SCAR_TASKS=threads`, cada tarea es un hilo del sistema operativo. El
 programa y la salida son los mismos; el costo no:
 
 | regiones | livianas: por muestra, por región | hilos: por muestra, por región |
@@ -210,9 +210,9 @@ mil a cien mil: por eso son el modo por defecto.
    manda 1.000 pasos sin esperar respuestas?
 2. Agrega un tercer tipo de región que aprenda `a > 0`, y reparte las regiones en
    tres grupos.
-3. Corre `ejemplos/18_muchas_regiones.scar` compilado con 1.000 y con 10.000
+3. Corre `tutorial/18_many_regions.scar` compilado con 1.000 y con 10.000
    regiones (`scar build`, y el número como argumento). ¿Cuánto tarda cada paso?
-   Repite con `SCAR_TAREAS=hilos`.
+   Repite con `SCAR_TASKS=threads`.
 4. Haz que el router no espere a todas en cada paso: que mande el paso siguiente
    a una región apenas contesta. ¿Qué cambia en el tiempo total y qué en la
    pérdida?

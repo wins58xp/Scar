@@ -1,0 +1,246 @@
+# lib/collections, probada con
+# lib/testing.
+#
+# Pila y cola de i32, de str y de un struct; un mapa que cuenta palabras y se
+# recorre en el orden en que entraron (también después de sacar y volver a
+# poner); un mapa con claves i32 que crece de 8 cubetas a más de mil;
+# conjuntos con unión, intersección y diferencia; y ordenar números, textos y
+# structs (estable). La comparación con list, deque, dict y sorted de Python,
+# con miles de operaciones al azar, está en tests/test_collections_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "collections"
+
+struct Tarea {
+    nombre: str
+    prioridad: i32
+}
+
+fn antes(a: Tarea, b: Tarea) -> bool {
+    return a.prioridad < b.prioridad
+}
+
+fn texto_de(o: Option<str>) -> str {
+    let mut r = "(nada)"
+    match o {
+        Some(s) => {
+            r = s + ""
+        }
+        None => {}
+    }
+    return r
+}
+
+fn lista(v: Vec<i32>) -> str {
+    let mut r = ""
+    for i in 0..v.len() {
+        if i > 0 {
+            r = r + " "
+        }
+        r = r + to_str(v.get(i).unwrap_or(0))
+    }
+    return r
+}
+
+fn main() -> i32 {
+    let t = testing.new("colecciones")
+
+    testing.section(t, "pila")
+    let p = collections.stack(0)
+    testing.check(t, collections.stack_empty(p), "empieza vacía")
+    testing.check(t, collections.peek(p).is_none(), "tope de una vacía")
+    for i in 1..6 {
+        collections.push(p, i * 10)
+    }
+    testing.check_eq_i32(t, collections.peek(p).unwrap_or(0), 50, "tope")
+    testing.check_eq_i32(t, collections.pop(p).unwrap_or(0), 50, "sale el último")
+    testing.check_eq_i32(t, collections.pop(p).unwrap_or(0), 40, "y después el anterior")
+    testing.check_eq_i32(t, collections.stack_len(p), 3, "largo")
+    let ps = collections.stack("")
+    collections.push(ps, "uno")
+    collections.push(ps, "dos" + "!")
+    testing.check_eq_str(t, texto_de(collections.pop(ps)), "dos!", "pila de textos")
+    testing.check_eq_str(t, texto_de(collections.peek(ps)), "uno", "tope de textos")
+
+    testing.section(t, "cola")
+    let c = collections.queue(Tarea { nombre: "", prioridad: 0 })
+    collections.enqueue(c, Tarea { nombre: "lavar", prioridad: 2 })
+    collections.enqueue(c, Tarea { nombre: "cocinar", prioridad: 1 })
+    let mut primera = ""
+    match collections.dequeue(c) {
+        Some(x) => {
+            primera = x.nombre + ""
+        }
+        None => {}
+    }
+    testing.check_eq_str(t, primera, "lavar", "sale el primero que entró")
+    collections.enqueue(c, Tarea { nombre: "barrer", prioridad: 3 })
+    let mut orden = ""
+    while let Some(x) = collections.dequeue(c) {
+        orden = orden + x.nombre + ","
+    }
+    testing.check_eq_str(t, orden, "cocinar,barrer,", "y en orden, aunque se mezclen encolar y desencolar")
+    testing.check(t, collections.queue_empty(c), "queda vacía")
+    let ci = collections.queue(0)
+    let mut suma = 0
+    for i in 0..1000 {
+        collections.enqueue(ci, i)
+        if i % 3 == 0 {
+            suma = suma + collections.dequeue(ci).unwrap_or(0)
+        }
+    }
+    testing.check_eq_i32(t, suma, 333 * 334 / 2, "1000 encolados, 334 desencolados: 0+1+...+333")
+    testing.check_eq_i32(t, collections.front(ci).unwrap_or(0), 334, "frente")
+    testing.check_eq_i32(t, collections.queue_len(ci), 666, "largo")
+
+    testing.section(t, "mapa (claves str)")
+    let m = collections.dict(0)
+    let palabras = ["el", "sol", "y", "el", "mar", "y", "el", "año", "Sol"]
+    for i in 0..palabras.len() {
+        match palabras.get(i) {
+            Some(w) => collections.add_to(m, w + "", 1)
+            None => {}
+        }
+    }
+    testing.check_eq_i32(t, collections.size(m), 6, "seis palabras distintas")
+    testing.check_eq_i32(t, collections.get(m, "el").unwrap_or(0), 3, "'el' tres veces")
+    testing.check(t, collections.get(m, "luna").is_none(), "una que no está")
+    testing.check(t, collections.contains(m, "año"), "contiene, con ñ")
+    testing.check(t, not collections.contains(m, "ano"), "sin ñ es otra")
+    let mut recorrido = ""
+    for i in 0..collections.size(m) {
+        recorrido = recorrido + collections.key(m, i) + "=" + to_str(collections.value(m, i).unwrap_or(0)) + " "
+    }
+    testing.check_eq_str(t, recorrido, "el=3 sol=1 y=2 mar=1 año=1 Sol=1 ", "en el orden en que entraron")
+    testing.check(t, collections.remove(m, "sol"), "quitar una que está")
+    testing.check(t, not collections.remove(m, "sol"), "quitarla otra vez")
+    collections.set(m, "el", 0)
+    collections.set(m, "sol", 7)
+    recorrido = ""
+    for i in 0..collections.size(m) {
+        recorrido = recorrido + collections.key(m, i) + "=" + to_str(collections.value(m, i).unwrap_or(0)) + " "
+    }
+    testing.check_eq_str(t, recorrido, "el=0 y=2 mar=1 año=1 Sol=1 sol=7 ",
+                             "poner una que está no la mueve; una que se sacó vuelve al final")
+    let ks = collections.keys(m)
+    testing.check_eq_i32(t, ks.len(), 6, "claves()")
+    testing.check_eq_str(t, texto_de(ks.get(5)), "sol", "claves() en orden")
+    let ms = collections.dict("")
+    collections.set(ms, "es", "hola")
+    collections.set(ms, "en", "hello")
+    collections.set(ms, "es", "buenas")
+    testing.check_eq_str(t, texto_de(collections.get(ms, "es")), "buenas", "valores str, sobrescritos")
+
+    testing.section(t, "mapa (claves i32)")
+    let e = collections.int_dict(0.0)
+    for i in 0..2000 {
+        collections.set_int(e, i * 7 - 3000, to_f64(i) * 0.5)
+    }
+    testing.check_eq_i32(t, collections.size_int(e), 2000, "2000 claves (la tabla crece sola)")
+    testing.check_eq_f64(t, collections.get_int(e, 0 - 3000).unwrap_or(0.0 - 1.0), 0.0, "la primera")
+    testing.check_eq_f64(t, collections.get_int(e, 1999 * 7 - 3000).unwrap_or(0.0 - 1.0), 999.5, "la última")
+    testing.check(t, not collections.contains_int(e, 1), "una que no está")
+    for i in 0..1000 {
+        collections.remove_int(e, i * 14 - 3000)
+    }
+    testing.check_eq_i32(t, collections.size_int(e), 1000, "sacar la mitad")
+    testing.check_eq_i32(t, collections.key_int(e, 0), 0 - 2993, "la primera que queda")
+    testing.check_eq_i32(t, collections.key_int(e, 999), 1999 * 7 - 3000, "la última que queda")
+    collections.add_to_int(e, 0 - 2993, 10.0)
+    testing.check_eq_f64(t, collections.value_int(e, 0).unwrap_or(0.0), 10.5, "sumar_ent")
+
+    testing.section(t, "conjuntos")
+    let a = collections.new_set()
+    let b = collections.new_set()
+    let xs = ["rojo", "verde", "azul", "rojo"]
+    let ys = ["azul", "negro", "verde"]
+    for i in 0..xs.len() {
+        match xs.get(i) {
+            Some(s) => collections.insert(a, s + "")
+            None => {}
+        }
+    }
+    for i in 0..ys.len() {
+        match ys.get(i) {
+            Some(s) => collections.insert(b, s + "")
+            None => {}
+        }
+    }
+    testing.check_eq_i32(t, collections.cardinality(a), 3, "un repetido cuenta una vez")
+    let u = collections.union(a, b)
+    testing.check_eq_i32(t, collections.cardinality(u), 4, "unión")
+    testing.check_eq_str(t, collections.item(u, 3), "negro", "lo nuevo del segundo, al final")
+    let it = collections.intersection(a, b)
+    testing.check_eq_str(t, collections.item(it, 0) + "," + collections.item(it, 1), "verde,azul",
+                             "intersección, en el orden del primero")
+    let d = collections.difference(a, b)
+    testing.check_eq_i32(t, collections.cardinality(d), 1, "diferencia")
+    testing.check(t, collections.has(d, "rojo"), "rojo solo está en el primero")
+    testing.check(t, collections.discard(a, "rojo"), "sacar")
+    testing.check(t, not collections.has(a, "rojo"), "ya no está")
+    let pe = collections.new_int_set()
+    for i in 0..100 {
+        collections.insert_int(pe, (i * i) % 17)
+    }
+    testing.check_eq_i32(t, collections.cardinality_int(pe), 9, "los cuadrados módulo 17 son 9")
+    let otros = collections.new_int_set()
+    collections.insert_int(otros, 0)
+    collections.insert_int(otros, 3)
+    testing.check_eq_i32(t, collections.cardinality_int(collections.intersection_int(pe, otros)), 1, "3 no es un cuadrado módulo 17")
+    testing.check_eq_i32(t, collections.cardinality_int(collections.union_int(pe, otros)), 10, "unión_ent")
+    testing.check_eq_i32(t, collections.cardinality_int(collections.difference_int(pe, otros)), 8, "diferencia_ent")
+
+    testing.section(t, "ordenar")
+    let v = collections.sort([5, 0 - 2, 9, 0, 5, 3, 0 - 2, 8, 1, 7, 6, 4, 2, 9, 0 - 10, 11])
+    testing.check_eq_str(t, lista(v), "-10 -2 -2 0 1 2 3 4 5 5 6 7 8 9 9 11", "i32")
+    let grande: Vec<i32> = vec_new()
+    for i in 0..5000 {
+        grande.push((i * 7919) % 5003)
+    }
+    let g = collections.sort(grande)
+    let mut en_orden = true
+    for i in 1..g.len() {
+        if g.get(i - 1).unwrap_or(0) > g.get(i).unwrap_or(0) {
+            en_orden = false
+        }
+    }
+    testing.check(t, en_orden and g.len() == 5000, "5000 números")
+    let iguales: Vec<i32> = vec_new()
+    for i in 0..3000 {
+        iguales.push(i % 2)
+    }
+    let ig = collections.sort(iguales)
+    testing.check(t, ig.get(1499).unwrap_or(9) == 0 and ig.get(1500).unwrap_or(9) == 1, "3000 de dos valores (partición en tres)")
+    let f = collections.sort_desc([2.5, 0.0 - 1.0, 3.25, 0.0])
+    testing.check_eq_f64(t, f.get(0).unwrap_or(0.0), 3.25, "f64 de mayor a menor")
+    testing.check_eq_f64(t, f.get(3).unwrap_or(0.0), 0.0 - 1.0, "el menor al final")
+    let w = collections.sort_strs(["pera", "Zorro", "ñandú", "abeja", "ab", "manzana", "Árbol", "zorro"])
+    let mut ws = ""
+    for i in 0..w.len() {
+        ws = ws + texto_de(w.get(i)) + " "
+    }
+    testing.check_eq_str(t, ws, "Zorro ab abeja manzana pera zorro Árbol ñandú ", "textos por código, como Python")
+    testing.check_eq_i32(t, collections.compare("ab", "abc"), 0 - 1, "un prefijo va antes")
+    testing.check_eq_i32(t, collections.compare("ñ", "ñ"), 0, "iguales")
+    let tareas: Vec<Tarea> = vec_new()
+    tareas.push(Tarea { nombre: "a", prioridad: 2 })
+    tareas.push(Tarea { nombre: "b", prioridad: 1 })
+    tareas.push(Tarea { nombre: "c", prioridad: 2 })
+    tareas.push(Tarea { nombre: "d", prioridad: 0 })
+    tareas.push(Tarea { nombre: "e", prioridad: 1 })
+    tareas.push(Tarea { nombre: "f", prioridad: 2 })
+    let o = collections.sort_by(tareas, antes)
+    let mut os = ""
+    for i in 0..o.len() {
+        match o.get(i) {
+            Some(x) => {
+                os = os + x.nombre
+            }
+            None => {}
+        }
+    }
+    testing.check_eq_str(t, os, "dbeacf", "ordenar_por es estable: los que empatan quedan en su orden")
+
+    return testing.finish(t)
+}

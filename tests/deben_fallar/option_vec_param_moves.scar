@@ -1,0 +1,10 @@
+# espera: después de haber sido movida
+# A fn always gets an Option<Vec> moved: the caller cannot use it after.
+fn grow(o: Option<Vec<i32>>) -> i32 {
+    return 1
+}
+fn main() {
+    let x: Option<Vec<i32>> = Some([1])
+    print(grow(x))
+    print(x)
+}

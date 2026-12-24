@@ -1,0 +1,111 @@
+# lib/audio, probada con lib/testing.
+#
+# Las formas de onda en puntos conocidos, la envolvente ADSR, la mezcla con
+# recorte, el estéreo intercalado, la conversión a 16 bits, la cabecera de un
+# WAV byte por byte, ida y vuelta, y los errores. La comparación muestra por
+# muestra con Python (wave) está en tests/test_audio_python.py.
+# Termina con el código de salida de testing.finish: 0 si todo pasó.
+
+use "testing"
+use "audio"
+
+fn le32(v: Vec<i32>, i: i32) -> i32 {
+    return v.get(i).unwrap_or(0) | (v.get(i + 1).unwrap_or(0) << 8) | (v.get(i + 2).unwrap_or(0) << 16)
+        | (v.get(i + 3).unwrap_or(0) << 24)
+}
+
+fn main() -> i32 {
+    let t = testing.new("audio")
+
+    testing.section(t, "ondas")
+    # 1000 Hz a 8000 muestras por segundo: 8 muestras por período
+    let s = audio.sine(1000.0, 0.5, 0.01, 8000)
+    testing.check_eq_i32(t, audio.frames(s), 80, "0,01 s a 8 kHz: 80 muestras")
+    testing.check_eq_f64(t, audio.sample(s, 0, 0), 0.0, "seno en 0")
+    testing.check_near(t, audio.sample(s, 2, 0), 0.5, 1e-12, "seno en un cuarto de período")
+    testing.check_near(t, audio.sample(s, 6, 0), 0.0 - 0.5, 1e-12, "seno en tres cuartos")
+    let q = audio.square(1000.0, 0.25, 0.01, 8000)
+    testing.check_eq_f64(t, audio.sample(q, 3, 0), 0.25, "cuadrada, primera mitad")
+    testing.check_eq_f64(t, audio.sample(q, 4, 0), 0.0 - 0.25, "cuadrada, segunda mitad")
+    let w = audio.sawtooth(1000.0, 1.0, 0.01, 8000)
+    testing.check_eq_f64(t, audio.sample(w, 0, 0), 0.0 - 1.0, "sierra empieza abajo")
+    testing.check_eq_f64(t, audio.sample(w, 4, 0), 0.0, "y pasa por 0 en la mitad")
+    let tr = audio.triangle(1000.0, 1.0, 0.01, 8000)
+    testing.check_eq_f64(t, audio.sample(tr, 4, 0), 1.0, "triángulo arriba en la mitad")
+    testing.check_eq_f64(t, audio.sample(tr, 2, 0), 0.0, "y en 0 a un cuarto")
+    let r1 = audio.noise(0.3, 0.01, 8000, 7)
+    let r2 = audio.noise(0.3, 0.01, 8000, 7)
+    let mut igual = true
+    let mut dentro = true
+    for i in 0..audio.frames(r1) {
+        let v = audio.sample(r1, i, 0)
+        if v != audio.sample(r2, i, 0) {
+            igual = false
+        }
+        if v < 0.0 - 0.3 or v > 0.3 {
+            dentro = false
+        }
+    }
+    testing.check(t, igual, "ruido: la misma semilla da lo mismo")
+    testing.check(t, dentro, "ruido: dentro de la amplitud")
+
+    testing.section(t, "envolvente")
+    testing.check_eq_f64(t, audio.envelope(0.0, 1.0, 0.1, 0.2, 0.5, 0.3), 0.0, "empieza en 0")
+    testing.check_near(t, audio.envelope(0.05, 1.0, 0.1, 0.2, 0.5, 0.3), 0.5, 1e-12, "mitad del ataque")
+    testing.check_near(t, audio.envelope(0.2, 1.0, 0.1, 0.2, 0.5, 0.3), 0.75, 1e-12, "mitad del decaimiento")
+    testing.check_eq_f64(t, audio.envelope(0.5, 1.0, 0.1, 0.2, 0.5, 0.3), 0.5, "sostenido")
+    testing.check_near(t, audio.envelope(0.85, 1.0, 0.1, 0.2, 0.5, 0.3), 0.25, 1e-12, "mitad de la liberación")
+    testing.check_near(t, audio.envelope(1.0, 1.0, 0.1, 0.2, 0.5, 0.3), 0.0, 1e-12, "termina en 0")
+
+    testing.section(t, "mezcla y estéreo")
+    let m = audio.mix(audio.square(1000.0, 0.8, 0.01, 8000), audio.square(1000.0, 0.7, 0.005, 8000))
+    testing.check_eq_i32(t, audio.frames(m), 80, "dura lo que el más largo")
+    testing.check_eq_f64(t, audio.sample(m, 0, 0), 1.0, "se recorta a 1")
+    testing.check_near(t, audio.sample(m, 60, 0), 0.0 - 0.8, 1e-12, "después del corto, solo el largo")
+    let st = audio.stereo(audio.square(1000.0, 0.5, 0.01, 8000), audio.sawtooth(1000.0, 1.0, 0.002, 8000))
+    testing.check_eq_i32(t, st.channels, 2, "estéreo")
+    testing.check_eq_f64(t, audio.sample(st, 0, 1), 0.0 - 1.0, "canal derecho")
+    testing.check_eq_f64(t, audio.sample(st, 50, 1), 0.0, "con silencio al final")
+    testing.check_eq_i32(t, audio.to_pcm16(1.0), 32767, "16 bits: 1")
+    testing.check_eq_i32(t, audio.to_pcm16(0.0 - 2.0), 0 - 32767, "16 bits: se recorta")
+    testing.check_eq_i32(t, audio.to_pcm16(0.5), 16384, "16 bits: redondea (16383,5)")
+
+    testing.section(t, "WAV")
+    let b = audio.to_wav(audio.sine(1000.0, 0.5, 0.01, 8000))
+    testing.check_eq_i32(t, b.len(), 44 + 160, "44 de cabecera y 2 bytes por muestra")
+    let b2 = audio.to_wav(audio.sine(1000.0, 0.5, 0.01, 8000))
+    testing.check_eq_i32(t, le32(b2, 24), 8000, "la tasa")
+    let b3 = audio.to_wav(st)
+    testing.check_eq_i32(t, b3.get(22).unwrap_or(0), 2, "los canales")
+    match audio.from_wav(audio.to_wav(audio.triangle(1000.0, 0.9, 0.01, 8000))) {
+        Ok(v) => {
+            let o = audio.triangle(1000.0, 0.9, 0.01, 8000)
+            let mut cerca = true
+            for i in 0..audio.frames(o) {
+                if abs(audio.sample(v, i, 0) - audio.sample(o, i, 0)) > 1.0 / 32767.0 {
+                    cerca = false
+                }
+            }
+            testing.check(t, cerca, "ida y vuelta: a menos de un paso de 16 bits")
+        }
+        Err(e) => { testing.check(t, false, "ida y vuelta: " + e) }
+    }
+    match audio.save_wav(st, "/tmp/scar_279_lib_audio.wav") {
+        Ok(n) => { testing.check_eq_i32(t, n, 44 + 80 * 2 * 2, "guardar_wav") }
+        Err(e) => { testing.check(t, false, "guardar: " + e) }
+    }
+    match audio.load_wav("/tmp/scar_279_lib_audio.wav") {
+        Ok(v) => { testing.check_eq_i32(t, audio.frames(v) * v.channels, 160, "leer_wav") }
+        Err(e) => { testing.check(t, false, "leer: " + e) }
+    }
+    let mut ocho = audio.to_wav(audio.sine(1000.0, 0.5, 0.01, 8000))
+    ocho.set(34, 8)
+    match audio.from_wav(ocho) {
+        Ok(v) => { testing.check(t, false, "8 bits tenía que dar Err") }
+        Err(e) => { testing.check_eq_str(t, e, "audio: WAV de 8 bits por muestra todavía no (solo 16)", "8 bits") }
+    }
+    testing.check(t, audio.from_wav([82, 73, 70, 70]).is_err(), "no es WAV")
+    testing.check(t, audio.load_wav("/no/existe.wav").is_err(), "no existe")
+
+    return testing.finish(t)
+}

@@ -46,6 +46,8 @@ Huecos conocidos, a propósito:
 """
 import re
 
+import prelude
+
 from parser import StructDecl
 
 # Misma tabla de métodos por marca de tipo que type_checker.py usa en el
@@ -58,12 +60,15 @@ BUILTIN_METHODS = {
     "Task": ["join"],
     "Chan": ["send", "recv", "try_recv", "close", "sender", "receiver"],
     "Pipe": ["read_fd", "write_fd"],
-    "Compartida": ["leer", "poner", "precargar", "poner_par", "buscar_par", "largo", "clonar"],
+    "Shared": ["get", "set", "prefetch", "set_pair", "find_pair", "len", "clone"],
+    "Gpu": ["device_name", "on_gpu", "zeros", "upload", "upload_into", "download", "download_into", "wait", "accumulate_product",
+            "accumulate_product_strided"],
+    "GpuVec": ["len"],
     "File": ["read_all", "read_bytes", "read_u8", "read_f32", "write", "write_bytes", "write_f32", "close"],
     "Socket": ["read", "read_bytes", "read_u8", "write", "write_bytes", "close"],
-    "Listener": ["accept", "close", "puerto"],
-    "Vec": ["push", "get", "pop", "set", "replace", "len", "suma", "punto", "acumular", "acumular_producto", "llenar",
-            "copiar", "punto_crelu", "acumular_desde", "punto_crelu2", "precargar"],
+    "Listener": ["accept", "close", "port"],
+    "Vec": ["push", "get", "pop", "set", "replace", "len", "sum", "dot", "accumulate", "accumulate_product", "fill",
+            "copy_from", "dot_crelu", "accumulate_from", "dot_crelu2", "prefetch"],
     "Map": ["set", "get", "remove", "len"],
     "str": ["len", "contains", "starts_with", "ends_with"],
 }
@@ -101,9 +106,9 @@ def _struct_field_map(program):
     return {
         item.name: dict(item.fields)
         for item in program.items
-        # un enum (bajado a struct con tag) no tiene campos para el
-        # usuario; sus datos se leen con match
-        if isinstance(item, StructDecl) and not getattr(item, "enum_variantes", None)
+        # un enum no es un StructDecl (2.7): no tiene campos; sus datos se leen
+        # con match
+        if isinstance(item, StructDecl)
     }
 
 
@@ -131,8 +136,12 @@ def resolve_dot_completions(program, symbols, chain):
             return []
         ty = fields[field_name]
 
+    # the methods of an `impl` (Paso 6c.3): those of the program's types, and
+    # those of Option and Result, which the prelude writes in SCAR (6c.4)
+    impl_methods = [(it.method_name, "method") for it in list(program.items) + prelude.PRELUDE_METHODS
+                    if getattr(it, "method_of", None) == ty.name]
     if ty.name in struct_fields:
-        return [(name, "field") for name in struct_fields[ty.name]]
+        return [(name, "field") for name in struct_fields[ty.name]] + impl_methods
     if ty.name in BUILTIN_METHODS:
         return [(name, "method") for name in BUILTIN_METHODS[ty.name]]
-    return []
+    return impl_methods

@@ -1,0 +1,10 @@
+# espera: la variante 'Err' espera str
+# The data of an Err is that of its variant in the prelude,
+# `enum Result<T> { Err(str)  Ok(T) }`: a str.
+fn f() -> Result<i32> {
+    return Err(5)
+}
+
+fn main() {
+    print(f())
+}

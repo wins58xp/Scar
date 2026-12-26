@@ -55,13 +55,14 @@ fn main() {
 
 | Función | Qué hace |
 |---|---|
-| `sqrt(x: f64) -> f64` | raíz cuadrada; de un negativo da `nan` |
-| `sin`, `cos`, `tan`, `atan` `(x: f64) -> f64` | trigonometría, en radianes |
-| `exp(x: f64) -> f64` | e elevado a x; si no entra, `inf`. Con redondeo correcto (el `f64` más cercano al valor exacto) y sin depender del sistema: da los mismos bits en `scar run`, en el binario y en la GPU, en Linux o en Windows |
-| `ln(x: f64) -> f64` | logaritmo natural; `ln(0.0)` es `-inf`, de un negativo `nan`. Con redondeo correcto, como `exp` |
-| `log10(x: f64) -> f64` | logaritmo en base 10 (mismas reglas que `ln`) |
-| `pow(x: f64, y: f64) -> f64` | x elevado a y |
-| `floor(x: f64) -> f64` | redondea hacia abajo: `floor(-2.5)` es `-3.0` |
+| **las diez que siguen** | de un `f32` dan un `f32`; de cualquier otro número, un `f64`. En `f32`, `sqrt`, `floor`, `exp`, `ln`, `sin`, `cos` y `pow` dan el más cercano al valor exacto y corren en una `gpu fn` |
+| `sqrt(x) -> f64` | raíz cuadrada; de un negativo da `nan` |
+| `sin`, `cos`, `tan`, `atan` `(x) -> f64` | trigonometría, en radianes |
+| `exp(x) -> f64` | e elevado a x; si no entra, `inf`. Con redondeo correcto (el `f64` más cercano al valor exacto) y sin depender del sistema: da los mismos bits en `scar run`, en el binario y en la GPU, en Linux o en Windows |
+| `ln(x) -> f64` | logaritmo natural; `ln(0.0)` es `-inf`, de un negativo `nan`. Con redondeo correcto, como `exp` |
+| `log10(x) -> f64` | logaritmo en base 10 (mismas reglas que `ln`) |
+| `pow(x, y) -> f64` | x elevado a y |
+| `floor(x) -> f64` | redondea hacia abajo: `floor(-2.5)` es `-3.0` |
 | `abs(x) -> el tipo de x` | valor absoluto; de un entero es exacto, y el del entero más chico (que no tiene positivo) es un panic |
 | `min(a, b)`, `max(a, b)` | el menor / mayor; el tipo sigue la regla de una suma (`i32` con `i64` da `i64`); con NaN devuelven el primero |
 | `to_i32(x) -> i32` | de un `f64` o un `f32`, trunca hacia cero (`3.99` → 3, `-3.99` → -3); de un `i64`, un `u32` o un `u64`, lo deja igual si cabe; de un `u8` o un `i16`, siempre cabe; `nan` o un valor que no entra en `i32` es un panic |
@@ -115,7 +116,8 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | `inject_chan(t, c) -> Result<()>` | entrega un canal a una `task` que ya está corriendo (§17.4) |
 | `accept_chan() -> Option<Chan<T>>` | dentro de esa `task`, recoge el canal sin esperar (§17.4) |
 | `shared_new(n) -> Shared` | `n` números `u64` en cero que ven todas las tareas que la tienen: `t.get(i)`, `t.set(i, x)`, `t.len()`, `t.clone()` (§9.8) |
-| `gpu_open() -> Result<Gpu>` | la tarjeta gráfica para calcular (una vez por proceso; sin tarjeta, la CPU con los mismos bits): `g.zeros(n)`, `g.upload(v)`, `g.download(x)`, `g.accumulate_product(...)` (§17.6) |
+| `gpu_open() -> Result<Gpu>` | la tarjeta gráfica para calcular (una dueña a la vez; sin tarjeta, la CPU con los mismos bits): `g.zeros(n)?`, `g.upload(v)?`, `g.download(x)?`, `g.accumulate_product(...)`, `g.close()` (§17.6) |
+| `gpu_open_cpu() -> Result<Gpu>` | la misma `Gpu`, que calcula en la CPU aunque haya tarjeta (§17.6) |
 
 Estas cinco no tienen argumentos de los que se pueda deducir `T`: el tipo sale
 de lo que espera el lugar donde se usan: la anotación del `let`

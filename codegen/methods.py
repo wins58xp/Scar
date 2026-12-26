@@ -3,6 +3,8 @@
 de SCAR a C.
 """
 
+import re
+
 from i18n import tr
 from parser import (mark_generic_new, Parser,
     NumLit, StrLit, BoolLit, Ident, Call, FieldAccess, ArrayLit, MethodCall,
@@ -16,7 +18,7 @@ from .common import (
     CHAN_MARK, CodegenError, FILE_MARK, LISTENER_MARK, MAP_MARK, PIPE_MARK,
     SOCKET_MARK, TASK_MARK, VEC_MARK,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, literal_c
 
 
 # Sufijo de los nombres de C de la lectura y escritura de bytes según el tipo
@@ -37,6 +39,8 @@ class Methods:
         if obj_ty.name == GPU_MARK:
             return self._gen_gpu_method(expr, env, out, pad)
         if obj_ty.name == GPUVEC_MARK:
+            if expr.method == "set":
+                return self._gen_gpuvec_set(expr, obj_ty, env, out, pad)
             return self._gen_gpuvec_len(expr, env, out, pad)
         if obj_ty.name == FILE_MARK:
             return self._gen_file_method(expr, env, out, pad)
@@ -48,7 +52,7 @@ class Methods:
             # un Vec/Map fresco que nadie guarda (`f().len()`, `mk().vals.len()`):
             # el método se llama sobre un temporal que se libera al terminar la
             # sentencia
-            fresh_receiver = isinstance(expr.obj, (Call, ArrayLit)) or (
+            fresh_receiver = isinstance(expr.obj, (Call, ArrayLit, MethodCall)) or (
                 isinstance(expr.obj, FieldAccess) and self._temp_field(expr.obj, env) is not None)
             if (self._can_capture_arg_temps and fresh_receiver
                     and self._let_creates_fresh_owner(expr.obj, mark_generic_new(expr.obj), env)):
@@ -64,6 +68,8 @@ class Methods:
             return self._gen_vec_method(expr, obj_ty, env, out, pad)
         if obj_ty.name == MAP_MARK:
             return self._gen_map_method(expr, obj_ty, env, out, pad)
+        if obj_ty.name in self.arrays:
+            return self._gen_array_method(expr, obj_ty, env, out, pad)
         if obj_ty.name == "str":
             return self._gen_str_method(expr, env, out, pad)
         if obj_ty.name != TASK_MARK:
@@ -82,10 +88,10 @@ class Methods:
         # lo cancelan, sale, y si la tarea joineada hizo panic, lo re-lanza acá
         # (no vuelve)
         if inner_ty.name == "void":
-            out.append(f"{pad}scar_join_wait({obj_code}.ctx);")
+            out.append(f"{pad}scar_join_wait({obj_code});")
             return "((void)0)"
         tmp_void = self._new_tmp()
-        out.append(f"{pad}void* {tmp_void} = scar_join_wait({obj_code}.ctx);")
+        out.append(f"{pad}void* {tmp_void} = scar_join_wait({obj_code});")
         c_inner = self.c_type(inner_ty)
         if self._is_compound(inner_ty.name) and self._compound_is_own_block(inner_ty.name):
             # un struct de usuario ya es un puntero: el void* del join es ese puntero
@@ -118,8 +124,7 @@ class Methods:
             elif inner.name == CHAN_MARK:
                 # Chan<Chan<T>>: el canal de adentro viaja con su propia referencia (como
                 # al guardarlo en un Vec)
-                arg_code = self._chan_for_container(
-                    expr.args[0], inner.args[0] if inner.args else T_I32, arg_code, env, out, pad)
+                arg_code = self._comp_owned(expr.args[0], arg_code, env, out, pad)
             elif inner.name in ("Option", "Result"):
                 # como en Vec<Option<T>>: lo propio se entrega, lo prestado se copia (la
                 # variable de origen sigue siendo de quien era)
@@ -147,20 +152,6 @@ class Methods:
         raise CodegenError(tr(f"Chan has no method '.{expr.method}()' in the C backend",
             f"Chan no tiene método '.{expr.method}()' en el backend de C"))
 
-    def _chan_for_container(self, arg_expr, chan_inner, code, env, out, pad):
-        """Un Chan que se guarda en un Vec o un Map: el contenedor necesita su
-        propia referencia. Si el canal es de alguien (una variable, un campo),
-        incref; si es nuevo (`v.push(chan_new())`), esa única referencia pasa al
-        contenedor. El C de la expresión se evalúa una sola vez."""
-        if self._let_creates_fresh_owner(arg_expr, mark_generic_new(arg_expr), env):
-            return code
-        if not self._RE_C_IDENT.fullmatch(code) and not self._expr_simple(arg_expr):
-            tmp = self._new_tmp()
-            out.append(f"{pad}{self.c_type(TypeAnn(CHAN_MARK, [chan_inner]))} {tmp} = {code};")
-            code = tmp
-        out.append(f"{pad}scar_chan_incref_{self._mangled_name(chan_inner)}({code});")
-        return code
-
     def _gen_shared_method(self, expr: "MethodCall", env, out, pad) -> str:
         """Con un Shared recién hecha (`shared_new(4).get(0)`, el
         resultado de una fn), nadie más la tiene: se usa y se suelta acá (antes
@@ -183,8 +174,9 @@ class Methods:
     def _gen_gpu_method(self, expr: "MethodCall", env, out, pad) -> str:
         """g.metodo(...) de la Gpu (native/runtime/gpu.c). Primero g y después cada argumento a
         un temporal, en orden, como el intérprete (en C el orden de los argumentos no está
-        fijado). Un GpuVec o un Vec recién hecho que se pasa (`g.download(g.zeros(4))`) se
-        suelta al terminar la sentencia."""
+        fijado). Un GpuVec o un Vec recién hecho que se pasa se suelta al terminar la sentencia."""
+        if expr.method == "launch":
+            return self._gen_gpu_launch(expr, env, out, pad)
         from type_checker import Checker
         elem = TypeAnn(getattr(expr, "gpu_elem", "f32"))
         params, ret = Checker.gpu_method_sig(expr.method, elem)
@@ -207,19 +199,177 @@ class Methods:
                 vals += [f"{tmp}.len", f"{tmp}.data"]
             else:
                 vals.append(tmp)
-        if expr.method == "download":
-            # el Vec<T> nuevo del largo del GpuVec, y gpu.c lo llena
-            vec_ty = self.c_type(ret)
-            res = self._new_tmp()
-            out.append(f"{pad}{vec_ty} {res} = scar_vec_new_{self._mangled_name(elem)}({vals[1]}->n);")
-            out.append(f"{pad}{res}.len = {vals[1]}->n;")
-            out.append(f"{pad}scar_gpu_m_download({vals[0]}, {vals[1]}, {res}.data);")
+        if ret.name == "Result":
+            # lo que puede fallar: gpu.c da el valor, o NULL/-1 y el mensaje; acá se arma el Result
+            res_c, res, err = self.c_type(ret), self._new_tmp(), self._new_tmp()
+            out.append(f"{pad}const char* {err} = NULL;")
+            if expr.method == "download":
+                # el Vec<T> nuevo del largo del GpuVec, y gpu.c lo llena
+                vec, part = self._new_tmp(), self._mangled_name(elem)
+                out.append(f"{pad}{self.c_type(ret.args[0])} {vec} = scar_vec_new_{part}({vals[1]}->n);")
+                out.append(f"{pad}{vec}.len = {vals[1]}->n;")
+                out.append(f"{pad}int {res}_r = scar_gpu_m_download({vals[0]}, {vals[1]}, {vec}.data, &{err});")
+                out.append(f"{pad}if ({res}_r != 0) scar_vec_free_{part}({vec});")
+                ok, value = f"{res}_r == 0", vec
+            elif ret.args[0].name == GPUVEC_MARK:
+                out.append(f"{pad}ScarGpuVec* {res}_x = scar_gpu_m_{expr.method}({', '.join(vals + ['&' + err])});")
+                ok, value = f"{res}_x != NULL", f"{res}_x"
+            else:
+                # cuántos números se movieron (wait: 0)
+                out.append(f"{pad}int {res}_r = scar_gpu_m_{expr.method}({', '.join(vals + ['&' + err])});")
+                ok, value = f"{res}_r == 0", f"{vals[1]}->n" if len(vals) > 1 else "0"
+            out.append(f"{pad}{res_c} {res} = {ok} ? {res_c}_Ok({value}) : {res_c}_Err({err});")
             return res
         call = f"scar_gpu_m_{expr.method}({', '.join(vals)})"
         if ret.name == "void":
             out.append(f"{pad}{call};")
             return "((void)0)"
         return call
+
+    def _gen_gpuvec_set(self, expr, obj_ty, env, out, pad) -> str:
+        """`v[i] = x` en una gpu fn. En orden, como el intérprete: el índice, el valor, y recién ahí
+        el rango y los choques (gpu_launch.c)."""
+        elem = obj_ty.args[0]
+        obj_code = self.gen_expr(expr.obj, env, out, pad)
+        idx = self._new_tmp()
+        out.append(f"{pad}int32_t {idx} = {self.gen_expr(expr.args[0], env, out, pad)};")
+        val = self._new_tmp()
+        out.append(f"{pad}{self.c_type(elem)} {val} = {self.gen_expr(expr.args[1], env, out, pad, expected_ty=elem)};")
+        out.append(f"{pad}scar_gpul_set_{elem.name}({obj_code}, {idx}, {val});")
+        return "((void)0)"
+
+    def _gen_gpu_launch(self, expr, env, out, pad) -> str:
+        """g.launch(f, n, args...): g, n y cada argumento una vez, en orden, como el intérprete; después
+        f para i = 0..n-1. Los escalares, structs y Array van por valor: cada i recibe su copia."""
+        import gpu_fn
+        name = expr.args[0].name
+        decl = self.gpu_fns[name]
+        if self._gpu_writes is None:
+            self._gpu_writes = gpu_fn.written_params(self.gpu_fns)
+        writes = self._gpu_writes[name]
+        g = self._new_tmp()
+        out.append(f"{pad}ScarGpu {g} = {self.gen_expr(expr.obj, env, out, pad)};")
+        n = self._new_tmp()
+        out.append(f"{pad}int32_t {n} = {self.gen_expr(expr.args[1], env, out, pad, expected_ty=T_I32)};")
+        vals, vecs, written = [], [], []
+        for k, (p, a) in enumerate(zip(decl.params[1:], expr.args[2:]), start=1):
+            pty = p.type_ann or T_I32
+            code = self.gen_expr(a, env, out, pad, expected_ty=pty)
+            if pty.name == GPUVEC_MARK:
+                code = self._capture_fresh_comp_arg(a, code, env, out, pad)
+            tmp = self._new_tmp()
+            out.append(f"{pad}{self.c_type(pty)} {tmp} = {code};")
+            vals.append((tmp, pty if self._borrowed_vec(name, k, pty) else None))
+            if pty.name == GPUVEC_MARK:
+                vecs.append(tmp)
+                written.append("1" if k in writes else "0")
+        vs, ws = self._new_tmp(), self._new_tmp()
+        out.append(f"{pad}ScarGpuVec* {vs}[] = {{{', '.join(vecs)}}};")
+        out.append(f"{pad}static const unsigned char {ws}[] = {{{', '.join(written)}}};")
+        shader = self._gpu_card(name)
+        n_args = sum(self._gpu_words(p.type_ann or T_I32) for p in decl.params[1:]
+                     if (p.type_ann or T_I32).name != GPUVEC_MARK)
+        done = self._new_tmp()
+        out.append(f"{pad}if (scar_gpul_ready({g}, {n}, {len(vecs)}, {vs})) {{")
+        out.append(f"{pad}    int {done} = 0;")
+        if shader is not None:
+            w = self._new_tmp()
+            out.append("#if SCAR_GPU_VULKAN")
+            out.append(f"{pad}    uint32_t* {w} = scar_gpum_vk ? scar_gpul_words(&scar_card_{name}, {len(vecs)}, {vs}, "
+                       f"{n_args}) : NULL;")
+            out.append(f"{pad}    if ({w}) {{")
+            out.append(f"{pad}        uint32_t* {w}_p = {w} + {len(vecs)};")
+            for p, (tmp, _) in zip(decl.params[1:], vals):
+                if (p.type_ann or T_I32).name != GPUVEC_MARK:
+                    self._gpu_words_c(p.type_ann or T_I32, tmp, f"{w}_p", out, pad + "        ")
+            out.append(f"{pad}        (void){w}_p;")
+            out.append(f"{pad}        {done} = scar_gpul_card(&scar_card_{name}, {len(vecs)}, {vs}, {w}, {n_args}, {n});")
+            out.append(f"{pad}    }}")
+            out.append("#endif")
+        proved = gpu_fn.disjoint_params(self.gpu_fns, name)
+        ps, args = self._new_tmp(), self._new_tmp()
+        flags = ["1" if k in proved else "0" for k, p in enumerate(decl.params)
+                 if p.type_ann is not None and p.type_ann.name == GPUVEC_MARK]
+        body = self._gpu_body(name, decl, [by_ptr for _, by_ptr in vals])
+        out.append(f"{pad}    if (!{done}) {{")
+        out.append(f"{pad}        static const unsigned char {ps}[] = {{{', '.join(flags)}}};   // sin choques, demostrado")
+        out.append(f"{pad}        const struct {body}_args {args} = {{{', '.join(tmp for tmp, _ in vals) or '0'}}};")
+        out.append(f"{pad}        scar_gpul_cpu(&scar_card_{name}, {len(vecs)}, {vs}, {ws}, {ps}, {body}, {body}_free, "
+                   f"&{args}, {n});")
+        out.append(f"{pad}    }}")
+        out.append(f"{pad}}}")
+        return "((void)0)"
+
+    def _gpu_free(self, code):
+        """El C de una gpu fn, o su prototipo, en su otra versión: `f_free`, sin mirar los choques, para los
+        launch donde está demostrado que no hay (scar_gpul_read en gpu_launch.c). Es el mismo código con otros
+        nombres: el suyo, los de las gpu fn que llama y los de leer y escribir un GpuVec."""
+        names = "|".join(map(re.escape, self.gpu_fns))
+        word = re.compile(rf'"(?:\\.|[^"\\])*"|\b(?P<name>{names})(?P<inner>_gpu)?\b|\bscar_gpul_(?P<way>get|set)_')
+
+        def other(m):
+            if m["name"]:
+                return f"{m['name']}_free{m['inner'] or ''}"
+            return f"scar_gpul_free_{m['way']}_" if m["way"] else m[0]   # un texto queda como está
+        return word.sub(other, code)
+
+    def _gpu_body(self, name, decl, by_ptr):
+        """El lazo de una gpu fn que se lanza, para un pedazo de los i: `scar_body_f(args, from, to)`, y
+        el de su versión sin choques (_gpu_free), `scar_body_f_free`. Los
+        argumentos van en un struct; un struct o Array de SCAR se copia para cada i."""
+        body = f"scar_body_{name}"
+        if name not in self._gpu_bodies:
+            types = [self.c_type(p.type_ann or T_I32) for p in decl.params[1:]]
+            fields = "".join(f"    {t} a{k};\n" for k, t in enumerate(types)) or "    int none;\n"
+            local = "".join(f"    const {t} a{k} = a->a{k};\n" if not t.endswith("*") else f"    {t} const a{k} = a->a{k};\n"
+                            for k, t in enumerate(types))
+            copies = "".join(f"        {t} c{k} = a{k};\n" for k, t in enumerate(types) if by_ptr[k] is not None)
+            args = ", ".join(["i"] + [f"&c{k}" if b is not None else f"a{k}" for k, b in enumerate(by_ptr)])
+            loops = [
+                f"static void {body}{free}(const void* args, int32_t from, int32_t to) {{\n"
+                f"    const struct {body}_args* a = args;\n    (void)a;\n{local}"
+                f"    for (int32_t i = from; i < to; i++) {{\n        scar_gpul.i = i;\n{me}{copies}"
+                f"        {name}{free}({args});\n    }}\n}}"
+                for free, me in (("", "        scar_gpul.me = scar_gpul.base + (uint32_t)i * 2;\n"), ("_free", ""))]
+            self._gpu_bodies[name] = f"struct {body}_args {{\n{fields}}};\n" + "\n".join(loops)
+        return body
+
+    def _gpu_card(self, name):
+        """El shader de una gpu fn que se lanza (spirv/gpu_fn.py), o None si en la tarjeta no puede dar lo
+        mismo: entonces el launch corre en la CPU, y el C dice por qué. Queda para _gpu_cards_c."""
+        if name not in self._gpu_shaders:
+            from spirv import gpu_fn as to_spirv
+            try:
+                self._gpu_shaders[name] = to_spirv.translate(self, name, self._gpu_writes[name])
+            except to_spirv.NotOnCard as why:
+                self._gpu_shaders[name] = str(why)
+        shader = self._gpu_shaders[name]
+        return None if isinstance(shader, str) else shader
+
+    def _gpu_words(self, ty):
+        """Cuántas palabras ocupa un valor en los argumentos de un launch (spirv/gpu_fn.py, size)."""
+        if ty.name in self.arrays:
+            elem, n = self.arrays[ty.name]
+            return n * self._gpu_words(elem)
+        if ty.name in self.structs:
+            return sum(self._gpu_words(t) for t in self.structs[ty.name].values())
+        return 1
+
+    def _gpu_words_c(self, ty, code, to, out, pad):
+        """El C que deja un valor en los argumentos, palabra por palabra: `*to++ = ...`."""
+        if ty.name in self.arrays:
+            elem, n = self.arrays[ty.name]
+            k = self._new_tmp()
+            out.append(f"{pad}for (int {k} = 0; {k} < {n}; {k}++) {{")
+            self._gpu_words_c(elem, f"{code}.data[{k}]", to, out, pad + "    ")
+            out.append(f"{pad}}}")
+        elif ty.name in self.structs:
+            for field, t in self.structs[ty.name].items():
+                self._gpu_words_c(t, f"{code}.{field}", to, out, pad)
+        elif ty.name == "f32":
+            out.append(f"{pad}*{to}++ = scar_gpul_bits({code});")
+        else:
+            out.append(f"{pad}*{to}++ = (uint32_t){code};")
 
     def _gen_gpuvec_len(self, expr: "MethodCall", env, out, pad) -> str:
         """x.len() de un GpuVec: cuántos f32 tiene."""
@@ -234,9 +384,9 @@ class Methods:
         if expr.method in ("set_pair", "find_pair"):
             # en orden, como el intérprete (en C el orden de los argumentos no está fijado)
             vals = []
-            for c in [obj_code] + args:
+            for c, c_ty in zip([obj_code] + args, ("ScarShared*", "int32_t", "uint64_t", "uint64_t")):
                 tmp = self._new_tmp()
-                out.append(f"{pad}__auto_type {tmp} = {c};")
+                out.append(f"{pad}{c_ty} {tmp} = {c};")
                 vals.append(tmp)
             obj_code, args = vals[0], vals[1:]
         if expr.method == "get":
@@ -444,6 +594,28 @@ class Methods:
         raise CodegenError(tr(f"Listener has no method '.{expr.method}()' in the C backend",
             f"Listener no tiene método '.{expr.method}()' en el backend de C"))
 
+    def _gen_array_method(self, expr: "MethodCall", obj_ty, env, out, pad) -> str:
+        """`v[i] = x` (set) y `v.len()` de un Array. En orden, como el intérprete: el índice, el valor,
+        y recién ahí el rango."""
+        elem, n = self.arrays[obj_ty.name]
+        if expr.method == "len":
+            if not Parser._is_place(expr.obj):
+                # `f().len()`: la llamada se hace igual, aunque el largo se sepa
+                out.append(f"{pad}{obj_ty.name} {self._new_tmp()} = {self.gen_expr(expr.obj, env, out, pad)};")
+            return str(n)
+        index, value = expr.args
+        idx = None
+        if not isinstance(index, NumLit):
+            idx = self._new_tmp()
+            code = self.gen_expr(index, env, out, pad)
+            out.append(f"{pad}int32_t {idx} = {code};")
+        taken = self._payload_to_store(value, elem, env, out, pad)
+        tmp = self._new_tmp()
+        out.append(f"{pad}{self.c_type(elem)} {tmp} = {taken[0]};")
+        self._deliver_payloads([value], [elem], [taken])
+        out.append(f"{pad}{self._array_place_c(expr.obj, obj_ty, index, env, out, pad, idx)} = {tmp};")
+        return "((void)0)"
+
     def _gen_vec_method(self, expr: "MethodCall", obj_ty, env, out, pad) -> str:
         """.push()/.get()/.pop()/.set()/.replace()/.len() de Vec<T> ->
         scar_vec_*_<T>(). Las que mutan reciben la dirección del struct Vec del
@@ -551,8 +723,7 @@ class Methods:
             elif inner.name == CHAN_MARK:
                 # Chan<T>: el Vec guarda una referencia más (incref). Quien lo pushea
                 # sigue siendo dueño de la suya, y el Vec puede sobrevivir a su scope.
-                chan_inner = inner.args[0] if inner.args else T_I32
-                arg_code = self._chan_for_container(expr.args[0], chan_inner, arg_code, env, out, pad)
+                arg_code = self._comp_owned(value_arg, arg_code, env, out, pad)
             if expr.method == "replace":
                 old = self._new_tmp()
                 ret_c = (self._compound_c_type(inner.name) if self._is_compound(inner.name)
@@ -603,13 +774,13 @@ class Methods:
             vals = []
             for j, a in enumerate([expr.obj] + list(expr.args)):
                 if j == 0:
-                    code = obj_code
+                    code, c_ty = obj_code, self.c_type(obj_ty)
                 elif vec_arg_is_read(expr.method, j - 1):
-                    code = self.gen_expr(a, env, out, pad)
+                    code, c_ty = self.gen_expr(a, env, out, pad), self.c_type(self.infer(a, env))
                 else:
-                    code = self.gen_expr(a, env, out, pad, expected_ty=inner)
+                    code, c_ty = self.gen_expr(a, env, out, pad, expected_ty=inner), self.c_type(inner)
                 tmp = self._new_tmp()
-                out.append(f"{pad}__auto_type {tmp} = {code};")
+                out.append(f"{pad}{c_ty} {tmp} = {code};")
                 vals.append(tmp)
             fn = name_part
             extra = ()
@@ -634,12 +805,12 @@ class Methods:
             # cada argumento a un temporal, en orden (como el intérprete)
             vals = []
             tmp = self._new_tmp()
-            out.append(f"{pad}__auto_type {tmp} = {obj_code};")
+            out.append(f"{pad}{self.c_type(obj_ty)} {tmp} = {obj_code};")
             vals.append(tmp)
             for j, a in enumerate(expr.args):
                 code = self.gen_expr(a, env, out, pad) if j < 2 else self.gen_expr(a, env, out, pad, expected_ty=T_I32)
                 tmp = self._new_tmp()
-                out.append(f"{pad}__auto_type {tmp} = {code};")
+                out.append(f"{pad}{self.c_type(self.infer(a, env)) if j < 2 else 'int32_t'} {tmp} = {code};")
                 vals.append(tmp)
             if ("accumulate_product", name_part) not in self.vec_chunk_defs:
                 self.vec_chunk_defs[("accumulate_product", name_part)] = runtime_c.template_text(
@@ -738,8 +909,7 @@ class Methods:
                 if val_ty.name == CHAN_MARK:
                     # Chan<T>: el Map guarda una referencia más (incref), como el push de
                     # Vec
-                    chan_inner = val_ty.args[0] if val_ty.args else T_I32
-                    val_code = self._chan_for_container(expr.args[1], chan_inner, val_code, env, out, pad)
+                    val_code = self._comp_owned(expr.args[1], val_code, env, out, pad)
             out.append(f"{pad}scar_map_set_{suffix}({obj_code}, {key_code}, {val_code});")
             return "((void)0)"
         if expr.method == "get":

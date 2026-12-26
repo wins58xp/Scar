@@ -208,6 +208,8 @@ def _infer_let_type(stmt, program):
 
 
 def _infer_expr_type(expr, program):
+    if getattr(expr, "const_ty", None) is not None:
+        return expr.const_ty
     if isinstance(expr, NumLit):
         return TypeAnn("f64") if isinstance(expr.value, float) else TypeAnn("i32")
     if isinstance(expr, StrLit):

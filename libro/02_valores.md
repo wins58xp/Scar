@@ -103,6 +103,8 @@ fn main() {
 ```
 
 Comparaciones: `== != < > <= >=`. Lógicos, con palabras: `and`, `or`, `not`.
+`==` y `!=` comparan números, `bool` y textos. Un struct, un `Vec`, un `Array` o un `Option`
+no se comparan enteros: se comparan sus campos o sus elementos, o se miran con `match`.
 
 ```scar
 fn main() {
@@ -502,10 +504,11 @@ fn main() {
 
 ## 2.7 Funciones matemáticas
 
-Sobre `f64`: `sin`, `cos`, `tan`, `atan`, `exp`, `ln` (logaritmo natural),
-`log10`, `pow(b, e)`, `sqrt` y `floor`. Un `f32` entra solo y el resultado es
-un `f64` (se vuelve con `to_f32`, como en `to_f32(sqrt(x))`). Sobre cualquier
-número: `abs`, `min` y `max` (`abs(-3)` es el entero `3`). Dan exactamente lo mismo en el intérprete y
+`sin`, `cos`, `tan`, `atan`, `exp`, `ln` (logaritmo natural), `log10`, `pow(b, e)`,
+`sqrt` y `floor` conservan el tipo de lo que reciben: de un `f32` dan un `f32`, y de
+cualquier otro número, un `f64` (para la cuenta en `f64` de un `f32`:
+`sqrt(to_f64(x))`). En `f32`, `sqrt`, `floor`, `exp`, `ln`, `sin`, `cos` y `pow` dan el `f32`
+más cercano al valor exacto. Sobre cualquier número: `abs`, `min` y `max` (`abs(-3)` es el entero `3`). Dan exactamente lo mismo en el intérprete y
 en el binario.
 
 ```scar
@@ -531,7 +534,56 @@ de un operador y los campos de un struct, en el orden en que están escritos.
 Lo mismo en el intérprete y en el binario, así que un programa nunca depende
 de con qué lo corras.
 
-## 2.9 Ejercicios
+## 2.9 Constantes
+
+Un número que significa algo merece un nombre. `const` se lo da, fuera de las funciones:
+
+```scar
+const LADO = 8
+const CASILLAS = LADO * LADO
+const GAMMA: f32 = 2.2
+const SALUDO = "Tablero de " + "ajedrez"
+
+fn main() {
+    print(SALUDO, LADO, "x", LADO, "=", CASILLAS, "casillas")
+    for col in 0..LADO {
+        if col == LADO - 1 { print("última columna:", col) }
+    }
+}
+```
+
+```
+Tablero de ajedrez 8 x 8 = 64 casillas
+última columna: 7
+```
+
+- Una constante se calcula **al compilar**: usarla cuesta lo mismo que escribir el número. Si la
+  cuenta no da (un desborde, una división por cero), el programa no compila.
+- Su valor es un número, un texto o un `bool`, u otra constante, y las cuentas entre ellos. No puede
+  llamar a funciones, salvo las conversiones entre números (`to_f32(LADO)`).
+- Van en cualquier orden: `CASILLAS` podría estar antes que `LADO`.
+- Tiene el tipo que tendría un `let`: `LADO` es `i32`. Se anota cuando quieres otro, como en `GAMMA`.
+  Y ese tipo no cambia: un `8` escrito sirve como `u8`, pero `LADO` no; se convierte
+  (`to_u8(LADO)`) o se declara `const LADO: u8 = 8`.
+- Una variable, un parámetro o la variable de un `for` no pueden llamarse como una constante del
+  archivo: la taparían sin que se note.
+
+```scar-error
+const LADO = 8
+
+fn main() {
+    let LADO = 10
+    print(LADO)
+}
+```
+
+Una constante también puede ser una tabla de números: `const SALTOS: Array<i32, 4> = [-1, 1, -8, 8]`
+(§6.6).
+
+Dentro de una función no hace falta: `let` ya da un nombre que no cambia. En un módulo (capítulo
+10), las constantes se usan como todo lo demás, con el nombre del módulo adelante: `piezas.ALFIL`.
+
+## 2.10 Ejercicios
 
 1. Calcula cuántos segundos tiene un año. ¿Cabe en un `i32`? ¿Y los
    milisegundos?

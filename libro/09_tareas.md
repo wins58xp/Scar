@@ -402,12 +402,74 @@ task region() -> i32 {
 }
 ```
 
-Una `Shared` va sola: en una variable, un parámetro, un campo de struct o
-lo que devuelve una fn. Todavía no puede ir adentro de un `Vec`, un `Map`, un
-`Option` o un canal (un struct que la tiene en un campo, sí). Y una `task` no
+Una `Shared` va en una variable, un parámetro, un campo de struct, un `Option`,
+un `Result` o lo que devuelve una fn. Todavía no puede ir adentro de un `Vec`, un
+`Map` o un canal (un struct que la tiene en un campo, sí). Y una `task` no
 la devuelve: quien la lanzó ya la tiene.
 
-## 9.9 Ejercicios
+## 9.9 Prestar a varias tareas: `lend`
+
+`spawn` mueve lo que recibe, así que dos tareas no pueden recibir el mismo `Vec`. Pero si las dos solo lo
+van a **leer**, no hay ningún peligro en que lo miren a la vez. Eso es `lend` (prestar):
+
+```scar
+task suma(v: Vec<u32>, desde: i32, hasta: i32) -> i64 {
+    let mut s: i64 = 0
+    for i in desde..hasta { s = s + to_i64(v[i]) }
+    return s
+}
+
+fn main() {
+    let v: Vec<u32> = vec_new()
+    for i in 0..1000 { v.push(to_u32(i)) }
+    lend v {
+        let t1 = spawn suma(v, 0, 500)
+        let t2 = spawn suma(v, 500, 1000)
+        print(t1.join() + t2.join())
+    }
+    v.push(7)
+    print(v.len())
+}
+```
+
+```
+499500
+1001
+```
+
+Nada se copia: las dos tareas leen el `v` de `main`. Las reglas:
+
+- **Adentro del bloque, `v` es de solo lectura para todos**, también para quien lo presta. Si la tarea, o
+  una fn a la que se lo pasa, lo cambia o se lo guarda, no compila, y el error dice cuál y en qué línea.
+- **El bloque termina cuando terminan sus tareas**, les hagas `join` o no. También si sales antes con `return`,
+  `break`, `continue` o `?`. Recién ahí `v` vuelve a ser tuyo para cambiarlo.
+- Si una de sus tareas falla, falla también quien las lanzó, aunque no le haya hecho `join`.
+- Las tareas no salen del bloque: su `Task` no se guarda afuera ni se devuelve.
+- Se prestan `Vec`, `Map`, structs y enums, uno o varios (`lend capas, paleta { ... }`), y también se puede pasar una
+  parte de lo prestado: `spawn dibujar(capas[i])`, o `spawn dibujar(c)` en un `for c in capas`.
+
+```scar-error
+task agregar(v: Vec<i32>) {
+    v.push(1)
+}
+
+fn main() {
+    let v: Vec<i32> = vec_new()
+    lend v {
+        spawn agregar(v)
+    }
+}
+```
+
+```
+'v' está prestada: adentro de 'lend' solo se lee, y aquí el programa le pasa 'v' a agregar(), que lo
+cambia o se lo queda: agregar() le hace .push() a 'v' (línea 2)
+```
+
+`lend` cuesta casi nada (lanzar y esperar dos tareas toma unos microsegundos), así que se puede usar en
+cada cuadro de un programa.
+
+## 9.10 Ejercicios
 
 1. Reparte la suma de 1 a 10.000.000 entre 4 tareas y compara el tiempo con
    una sola (`now()` es un reloj en segundos: la resta de dos llamadas es el

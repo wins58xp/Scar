@@ -18,7 +18,8 @@ Formas directas, sin temporal: `x = if ..` asigna `x` en cada rama y
 cadena. En cualquier otro lugar (un argumento, un operando, un campo) el if
 va a un temporal, y para no cambiar el orden de evaluación, lo que estaba a
 su izquierda en la misma expresión y no es un literal ni un lugar (una
-llamada, una cuenta) también va antes a un temporal. `a and (if ..)` se
+llamada, una cuenta) también va antes a un temporal. De un elemento que no se
+copia al leerlo (`f(d.capas[g], if ..)`) van antes solo sus índices. `a and (if ..)` se
 baja a `if a { if .. } else { false }` (el if de la derecha solo corre si
 hace falta), y `a or (if ..)` igual.
 """
@@ -76,6 +77,17 @@ def _is_trivial(e):
     if (isinstance(e, (NumLit, StrLit, BoolLit, Ident)) or is_variant(e, "None")):
         return True
     while isinstance(e, FieldAccess):
+        e = e.obj
+    return isinstance(e, Ident)
+
+
+def _is_view(e):
+    """Un lugar con un elemento en el camino (`d.capas[g]`, `m[i].pesos`) de algo que no se copia al leerlo:
+    un struct, un Vec... Guardarlo en un temporal sería una copia, o moverlo; se queda donde está."""
+    ty = getattr(e, "seen_type", None)
+    if ty is None or ty.is_copy() or ty.name == "str":
+        return False
+    while isinstance(e, (FieldAccess, IndexExpr)):
         e = e.obj
     return isinstance(e, Ident)
 
@@ -292,7 +304,9 @@ class _IfLowering:
             if has_if(v):
                 for g2, p2 in pending:
                     w = g2()
-                    if not _is_trivial(w):
+                    if _is_view(w):
+                        self._indices_first(w, before)
+                    elif not _is_trivial(w):
                         name = self._fresh_name()
                         kind = getattr(w, "seen_type", None)
                         if kind is not None and kind == T_VOID:
@@ -307,6 +321,20 @@ class _IfLowering:
             else:
                 pending.append((get, put))
         return e
+
+    def _indices_first(self, e, before):
+        """Los índices de un lugar que se queda en su sitio se calculan antes, en el orden en que se leen."""
+        if isinstance(e, FieldAccess):
+            self._indices_first(e.obj, before)
+        elif isinstance(e, IndexExpr):
+            self._indices_first(e.obj, before)
+            if not isinstance(e.index, NumLit):
+                name = self._fresh_name()
+                kind = getattr(e.index, "seen_type", None)
+                decl = _pos(LetStmt(name, e.index, False, copy.deepcopy(kind)), e.index)
+                decl.hidden = True
+                before.append(decl)
+                e.index = _pos(Ident(name), e.index)
 
     def _drop_try(self, e, before):
         """`e?` (Paso 6d.2) is the match of the enum, written out:

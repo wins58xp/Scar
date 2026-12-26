@@ -32,8 +32,8 @@ from i18n import tr
 import prelude
 from parser import (mark_generic_new, Parser,
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, ExprStmt, IfStmt,
-    WhileStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
-    BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit, IfExpr, is_panic_stmt,
+    WhileStmt, ForStmt, LendStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
+    BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit, ConstDecl, ConstTable, IfExpr, is_panic_stmt,
     TryExpr, PrintExpr, block_always_returns,
     BreakStmt, ContinueStmt, block_never_falls_through, Node, child_nodes, _NON_CHILD_ATTRS,
     EnumDecl, EnumNew, EnumTag, EnumPayload,
@@ -42,13 +42,17 @@ from types_ import SCALAR_TYPES, SCALAR_TYPES_STR, NUMERIC_TYPES  # familias de 
 from types_ import (T_U8, T_U32, T_U64, T_I16, T_I8, UNSIGNED_TYPES, LITERAL_ADAPTS, widens_to, int_literal_fits, INT_RANGES)
 from types_ import INTEGER_TYPES, CRELU_RESULT as _CRELU_RESULTADO, vec_arg_is_read
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_BOOL, T_VOID,
-                    int_literal_type, numeric_result, numeric_mix_ok, f32_literal,
+                    int_literal_type, MATH_F32, numeric_result, numeric_mix_ok, f32_literal,
                     RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
                     FILE_MARK, SOCKET_MARK, FN_MARK, LISTENER_MARK, FFI_SUPPORTED_TYPES,
                     COMP_MARK, GPU_MARK, GPUVEC_MARK, GPUVEC_ELEMS)
 import old_names
 from fresh_owned import (is_struct_compound, resolve_consumed_option_params, resolve_consumed_params,
                          resolve_borrowed_containers, resolve_returned_params, resolve_fixed_vecs)
+import gpu_fn
+import lend
+from arrays import lower_arrays
+from constants import lower_constants
 from enum_match import lower_enums, lower_main_result
 from if_expr import lower_continue as bajar_if_expr, any_if_expr
 from continue_stmt import lower_continue as bajar_continue
@@ -75,14 +79,32 @@ _READ_ELEM = {"read_bytes": T_I32, "read_u8": T_U8}
 _CONVERSIONS = {f"to_{t}": TypeAnn(t) for t in NUMERIC_TYPES}
 
 
+def _is_number(expr):
+    """Un número escrito en el programa. El de una constante no cuenta: su tipo ya está decidido
+    (constants.py)."""
+    return isinstance(expr, NumLit) and expr.const_ty is None
+
+
 def _int_literal_value(expr):
     """El valor de un número entero escrito (`5`, `-5`, `0xFF`), o None."""
-    if isinstance(expr, NumLit) and not isinstance(expr.value, float):
+    if _is_number(expr) and not isinstance(expr.value, float):
         return expr.value
-    if (isinstance(expr, UnaryOp) and expr.op == "-" and isinstance(expr.expr, NumLit)
+    if (isinstance(expr, UnaryOp) and expr.op == "-" and _is_number(expr.expr)
             and not isinstance(expr.expr.value, float)):
         return -expr.expr.value
     return None
+
+
+def _is_array_new(expr):
+    return isinstance(expr, Call) and isinstance(expr.callee, Ident) and expr.callee.name == "array_new"
+
+
+def _known_index(expr):
+    """El valor de un índice que se conoce al compilar (un número o una constante, con su signo)."""
+    if isinstance(expr, UnaryOp) and expr.op == "-":
+        v = _known_index(expr.expr)
+        return None if v is None else -v
+    return expr.value if isinstance(expr, NumLit) and isinstance(expr.value, int) else None
 
 
 def _written(expr):
@@ -132,7 +154,7 @@ class TypeError_(Exception):
 # no tiene un operador nativo en C (a diferencia de scar_imod, de i32);
 # agregarlo exige decidir esa semántica primero.
 BOUND_OPS = {
-    "Numeric": {"+", "-", "*", "/", "<", ">", "<=", ">="},
+    "Numeric": {"+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="},
 }
 
 # FFI_SUPPORTED_TYPES y la regla de qué cruza una extern fn: types_.ffi_tipo_ok.
@@ -274,15 +296,16 @@ BUILTIN_FN_TYPES = {
     "file_open": ([T_STR, T_STR], TypeAnn(RESULT, [TypeAnn(FILE_MARK)])),
     "tcp_connect": ([T_STR, T_I32], TypeAnn(RESULT, [TypeAnn(SOCKET_MARK)])),
     "tcp_listen": ([T_I32], TypeAnn(RESULT, [TypeAnn(LISTENER_MARK)])),
-    # gpu_open(): la tarjeta (una sola por proceso; sin tarjeta, una que calcula en la CPU
-    # con los mismos bits). Ver GPU_MARK.
+    # gpu_open(): la tarjeta (una dueña a la vez; sin tarjeta, una que calcula en la CPU
+    # con los mismos bits). gpu_open_cpu(): esa, aunque haya tarjeta. Ver GPU_MARK.
     "gpu_open": ([], TypeAnn(RESULT, [TypeAnn(GPU_MARK)])),
+    "gpu_open_cpu": ([], TypeAnn(RESULT, [TypeAnn(GPU_MARK)])),
 }
 
 
 # Todos los nombres que una llamada `nombre(...)` resuelve
 # como builtin. Los de aridad variable o con reglas propias (chan_new,
-# vec_new, inject_chan, accept_chan) tienen su bloque en _infer y no viven en
+# vec_new, array_new, inject_chan, accept_chan) tienen su bloque en _infer y no viven en
 # BUILTIN_FN_TYPES. Son nombres reservados para todo lo que se puede llamar:
 # una fn, task o extern con uno de estos nombres, o un parámetro o variable de
 # tipo fn, es un error. Antes el builtin ganaba en silencio en los backends
@@ -290,7 +313,10 @@ BUILTIN_FN_TYPES = {
 # el builtin en el intérprete). scripts/test_builtins_sync.py verifica que el
 # intérprete y codegen implementen exactamente estos nombres.
 BUILTIN_NAMES = frozenset(BUILTIN_FN_TYPES) | frozenset(
-    {"chan_new", "vec_new", "inject_chan", "accept_chan"})
+    {"chan_new", "vec_new", "array_new", "inject_chan", "accept_chan"})
+# De esos, los que el checker cambia por otro nodo: nunca llegan al intérprete ni al generador de C
+# (_infer_array_new).
+LOWERED_BUILTINS = frozenset({"array_new"})
 
 
 class TypeEnv:
@@ -500,6 +526,9 @@ class Checker:
     _register_types = False
     def __init__(self):
         self.structs = {}     # nombre -> {campo: TypeAnn}
+        self._gpu_views = set()   # los pedazos que recorre un `for x in a` de una gpu fn
+        self.tables = {}      # las tablas constantes: nombre -> su tipo, un Array<T, N>
+        self.arrays = {}      # de esos, los Array<T, N>: nombre -> (tipo del elemento, largo)
         # Los enums (un tipo propio, 2.7): nombre -> [(variante, [tipos de sus
         # datos])], de EnumDecl.enum_variantes (enum_match.py).
         self.enums = {}
@@ -537,6 +566,7 @@ class Checker:
         # Ver el branch de accept_chan() en
         # _infer y su prendido/apagado en _check_stmt/LetStmt.
         self._accept_chan_ok = False
+        self._lend_types = None   # adentro de un `lend`: el tipo de cada expresión, por su id (_check_lend)
 
     def _check_impls(self, program):
         """The methods of an `impl` (Pieza 5, Paso 6c.3) are fns `Tipo.m` whose
@@ -641,7 +671,11 @@ class Checker:
         for item in program.items:
             if isinstance(item, StructDecl):
                 self.structs[item.name] = dict(item.fields)
+                if item.array is not None:
+                    self.arrays[item.name] = item.array
                 self.struct_type_params[item.name] = list(item.type_params)
+            elif isinstance(item, ConstDecl):
+                self.tables[item.name] = item.declared_type
             elif isinstance(item, EnumDecl):
                 self.enums[item.name] = item.enum_variants
                 self.enum_type_params[item.name] = list(item.type_params)
@@ -662,6 +696,9 @@ class Checker:
             elif isinstance(item, ExternTypeDecl):
                 self._register_extern_type(item)
         self._check_impls(program)
+        # `lend`: qué se presta en cada spawn. Antes de las tablas de quién se queda con qué: lo prestado no
+        # se lo queda nadie.
+        has_lend = lend.mark(program.items)
         self._check_type_names(program)
         self._check_extern_libs(program)
         self._check_handles_dont_escape(program)
@@ -722,6 +759,13 @@ class Checker:
         self.still_reasons = {}
         self.still = slices.resolve_still(program.items, self.structs, self.struct_type_params,
                                                reasons=self.still_reasons)
+        # Qué parámetros solo se leen (lend.py): a esos se les puede pasar lo prestado
+        if has_lend:
+            self._lend_tables = lend.Tables(program.items, self.structs, self.struct_type_params, self.enums,
+                                            self.enum_type_params, self.arrays, self._method_names, BUILTIN_NAMES)
+            self._read_only, self._read_only_reasons = lend.resolve_read_only(self._lend_tables)
+            lending, alias = lend.resolve_lending(self._lend_tables)
+            lend.check_calls(self._lend_tables, self._read_only, lending, alias, self._fail)
         self.consumed_reasons = {}
         self._consume_fns = fns
         self._instance_consumed = {}
@@ -773,6 +817,7 @@ class Checker:
         # objeto (ver fresh_owned.resolve_returned_params y _move_if_needed).
         self.returned_params = resolve_returned_params(fns, lambda t: self._is_compound(t.name))
 
+        gpu_fn.check_no_cycles(self.functions, self)
         for item in program.items:
             if isinstance(item, FnDecl):
                 self._check_fn(item)
@@ -1010,7 +1055,8 @@ class Checker:
                               f"y acá tiene {len(args)}: se escribe como `{want}`"), node)
         for a in args:
             self._check_type(a, known, node, warned)
-        if any(a.name == COMP_MARK for a in args) and COMP_MARK not in warned:
+        in_wrapper = ty.name in (OPTION_MARK, RESULT)   # el que lleva un Shared o un GpuVec cuenta su referencia
+        if not in_wrapper and any(a.name == COMP_MARK for a in args) and COMP_MARK not in warned:
             warned.add(COMP_MARK)
             self._fail_comp_inside(ty.name, node)
         if ty.name == GPUVEC_MARK and (len(args) != 1 or args[0] not in GPUVEC_ELEMS):
@@ -1019,12 +1065,12 @@ class Checker:
                 warned.add(key)
                 self._fail(tr("a GpuVec says what it holds: GpuVec<f32>, GpuVec<u32> or GpuVec<i32>",
                               "un GpuVec dice qué guarda: GpuVec<f32>, GpuVec<u32> o GpuVec<i32>"), node)
-        if any(a.name == GPUVEC_MARK for a in args) and GPUVEC_MARK not in warned:
+        if not in_wrapper and any(a.name == GPUVEC_MARK for a in args) and GPUVEC_MARK not in warned:
             warned.add(GPUVEC_MARK)
             self._fail(tr(f"a GpuVec cannot go inside {ty.name}<...> (yet): keep it in a variable, "
-                          f"a parameter or a struct field",
+                          f"a parameter, a struct field, an Option or a Result",
                           f"un GpuVec no puede ir adentro de {ty.name}<...> (todavía): guárdalo en una "
-                          f"variable, un parámetro o un campo de struct"), node)
+                          f"variable, un parámetro, un campo de struct, un Option o un Result"), node)
 
     def _check_structs_buildable(self, program):
         """Un struct o un enum que nunca se puede construir es un error (2.7):
@@ -1138,16 +1184,19 @@ class Checker:
 
     # Los métodos de la Gpu: (parámetros, lo que devuelve). Con
     # el elemento f32; los que mueven datos (zeros, upload, upload_into, download,
-    # download_into) valen para cualquier GpuVec<T> (gpu_method_sig cambia el f32 por T).
+    # download_into) valen para cualquier GpuVec<T> (gpu_method_sig cambia el f32 por T). Lo
+    # que mueve datos o espera puede fallar por algo de afuera (la tarjeta, su memoria): da un
+    # Result, como un File. upload_into y download_into dan cuántos números movieron; wait, 0.
     _GPU_METHODS = {
         "device_name": ([], T_STR),
         "on_gpu": ([], T_BOOL),
-        "zeros": ([T_I32], TypeAnn(GPUVEC_MARK, [T_F32])),
-        "upload": ([TypeAnn(VEC_MARK, [T_F32])], TypeAnn(GPUVEC_MARK, [T_F32])),
-        "upload_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], T_VOID),
-        "download": ([TypeAnn(GPUVEC_MARK, [T_F32])], TypeAnn(VEC_MARK, [T_F32])),
-        "download_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], T_VOID),
-        "wait": ([], T_VOID),
+        "zeros": ([T_I32], TypeAnn(RESULT, [TypeAnn(GPUVEC_MARK, [T_F32])])),
+        "upload": ([TypeAnn(VEC_MARK, [T_F32])], TypeAnn(RESULT, [TypeAnn(GPUVEC_MARK, [T_F32])])),
+        "upload_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], TypeAnn(RESULT, [T_I32])),
+        "download": ([TypeAnn(GPUVEC_MARK, [T_F32])], TypeAnn(RESULT, [TypeAnn(VEC_MARK, [T_F32])])),
+        "download_into": ([TypeAnn(GPUVEC_MARK, [T_F32]), TypeAnn(VEC_MARK, [T_F32])], TypeAnn(RESULT, [T_I32])),
+        "wait": ([], TypeAnn(RESULT, [T_I32])),
+        "close": ([], T_VOID),
         "accumulate_product": ([TypeAnn(GPUVEC_MARK, [T_F32])] * 3 + [T_I32] * 3, T_VOID),
         "accumulate_product_strided": ([TypeAnn(GPUVEC_MARK, [T_F32])] * 3 + [TypeAnn(VEC_MARK, [T_I32])], T_VOID),
     }
@@ -1161,8 +1210,18 @@ class Checker:
         if elem is None or method not in cls._GPU_MOVE_METHODS:
             return params, ret
         def put(t):
+            if t.name == RESULT:
+                return TypeAnn(RESULT, [put(t.args[0])])
             return TypeAnn(t.name, [elem]) if t.name in (GPUVEC_MARK, VEC_MARK) else t
         return [put(t) for t in params], put(ret)
+
+    @staticmethod
+    def _gpuvec_in(ty):
+        """El GpuVec<T> de una anotación: ella misma o lo que lleva el Result (`let x:
+        Result<GpuVec<u32>> = g.zeros(n)`); None si no hay."""
+        if ty is not None and ty.name == RESULT and ty.args:
+            ty = ty.args[0]
+        return ty if ty is not None and ty.name == GPUVEC_MARK and ty.args else None
 
     def _check_gpu_method(self, expr, arg_types, expected_ty=None):
         """g.metodo(...) de una Gpu: la cantidad y el tipo de cada argumento. Marca la llamada
@@ -1178,14 +1237,13 @@ class Checker:
             # el elemento sale del primer GpuVec o Vec de los argumentos; en zeros, de donde va
             src = None
             if expr.method == "zeros":
-                if expected_ty is not None and expected_ty.name == GPUVEC_MARK and expected_ty.args:
-                    src = expected_ty
-                else:
+                src = self._gpuvec_in(expected_ty)
+                if src is None:
                     self._fail(tr("gpu.zeros: write which GpuVec it makes, as in "
-                                  "`let x: GpuVec<f32> = g.zeros(n)`",
+                                  "`let x: GpuVec<f32> = g.zeros(n)?`",
                                   "gpu.zeros: escribe qué GpuVec arma, como en "
-                                  "`let x: GpuVec<f32> = g.zeros(n)`"), expr)
-                    return TypeAnn(GPUVEC_MARK, [T_F32])
+                                  "`let x: GpuVec<f32> = g.zeros(n)?`"), expr)
+                    return self._GPU_METHODS["zeros"][1]
             elif arg_types and arg_types[0] is not None and arg_types[0].name in (GPUVEC_MARK, VEC_MARK) \
                     and arg_types[0].args:
                 src = arg_types[0]
@@ -1203,19 +1261,20 @@ class Checker:
             return ret
         for k, (want, got) in enumerate(zip(params, arg_types)):
             if not self._is_compatible(want, got):
-                self._fail(tr(f"gpu.{expr.method}: argument {k + 1} must be {want!r}, got {got!r}",
-                              f"gpu.{expr.method}: el argumento {k + 1} tiene que ser {want!r}, se dio {got!r}"),
+                self._fail(tr(f"gpu.{expr.method}: argument {k + 1} must be {want!r}, got {got!r}"
+                              f"{self._hint(want, got)}",
+                              f"gpu.{expr.method}: el argumento {k + 1} tiene que ser {want!r}, se dio {got!r}"
+                              f"{self._hint(want, got)}"),
                            expr.args[k])
         return ret
 
     def _infer_gpu_move_args(self, expr, env, fn, ret_ty, expected_ty):
         """Los argumentos de zeros/upload/upload_into/download/download_into, en orden. Un
         literal toma el elemento de donde va: el GpuVec que se toca (upload_into(x, [...])) o el
-        que se arma (`let x: GpuVec<u32> = g.upload([...])`); sin eso, una lista de enteros es
+        que se arma (`let x: GpuVec<u32> = g.upload([...])?`); sin eso, una lista de enteros es
         de i32 (como siempre) y una de decimales, de f32 (el decimal que guarda un GpuVec)."""
-        elem = None
-        if expected_ty is not None and expected_ty.name == GPUVEC_MARK and expected_ty.args:
-            elem = expected_ty.args[0]
+        made = self._gpuvec_in(expected_ty)
+        elem = made.args[0] if made is not None else None
         out = []
         for a in expr.args:
             want = None
@@ -1223,8 +1282,8 @@ class Checker:
                 want = T_I32
             elif elem is not None:
                 want = TypeAnn(GPUVEC_MARK if not out and expr.method != "upload" else VEC_MARK, [elem])
-            elif isinstance(a, ArrayLit) and any(isinstance(e, NumLit) and isinstance(e.value, float)
-                                                 or isinstance(e, UnaryOp) and isinstance(e.expr, NumLit)
+            elif isinstance(a, ArrayLit) and any(_is_number(e) and isinstance(e.value, float)
+                                                 or isinstance(e, UnaryOp) and _is_number(e.expr)
                                                  and isinstance(e.expr.value, float) for e in a.elems):
                 want = TypeAnn(VEC_MARK, [T_F32])
             t = self._infer(a, env, fn, ret_ty, expected_ty=want)
@@ -1234,14 +1293,13 @@ class Checker:
         return out
 
     def _fail_comp_inside(self, where, node):
-        """Un Shared va sola (variable, parámetro, campo de struct, lo que
-        devuelve una fn): todavía no adentro de otro tipo (Vec, Map, Option,
-        Result, Chan, Task)."""
+        """Un Shared va en una variable, un parámetro, un campo de struct, un Option, un
+        Result o lo que devuelve una fn: todavía no en un Vec, un Map, un Chan o una Task."""
         self._fail(
             tr(f"a Shared cannot go inside {where}<...> (yet): keep it "
-            f"in a variable, a parameter or a struct field",
-                f"un Shared no puede ir adentro de {where}<...> (todavía): guárdala "
-            f"en una variable, un parámetro o un campo de struct"), node)
+            f"in a variable, a parameter, a struct field, an Option or a Result",
+                f"un Shared no puede ir adentro de {where}<...> (todavía): guárdalo "
+            f"en una variable, un parámetro, un campo de struct, un Option o un Result"), node)
 
     def _fail(self, msg, node=None):
         """Registra un error de tipo. `node` es el nodo AST más específico
@@ -1371,7 +1429,7 @@ class Checker:
     def _crosses_ffi(self, ty):
         """types_.ffi_tipo_ok con los structs del programa; un struct genérico o
         un enum no cruza."""
-        excluded = {n for n in self.structs if self.struct_type_params.get(n)}
+        excluded = {n for n in self.structs if self.struct_type_params.get(n) or n in self.arrays}
         return types_.ffi_type_ok(ty, self.structs, self.extern_types, excluded)
 
     def _check_extern_fn(self, decl: ExternFnDecl):
@@ -1624,6 +1682,9 @@ class Checker:
                     f"declaró {acc_ty!r}"),
                     decl,
                 )
+        if decl.is_gpu:
+            gpu_fn.check_signature(decl, self)
+            gpu_fn.check_body(decl, self)
         env = TypeEnv()
         for p in decl.params:
             self._no_shadow_builtin(p.name, p.type_ann or T_I32, p if getattr(p, "line", None) else decl)
@@ -1954,7 +2015,7 @@ class Checker:
         stack = [expr]
         while stack:
             n = stack.pop()
-            if isinstance(n, ArrayLit):
+            if isinstance(n, ArrayLit) or _is_array_new(n):
                 self._fail(tr(f"an array [..] cannot go in {where}: store it first "
                            f"in a variable (let v = [..])",
                     f"un arreglo [..] no puede ir en {where}: guárdalo antes "
@@ -1971,6 +2032,61 @@ class Checker:
                 return
             if isinstance(n, (Node, list, tuple, dict)):
                 stack.extend(x for x in child_nodes(n) if isinstance(x, (Node, list, tuple, dict)))
+
+    def _check_lend(self, stmt, env, fn, ret_ty):
+        """`lend a, b { ... }`: qué se presta, que el bloque solo lo lea (lend.py) y que sus tareas no salgan."""
+        types = {}
+        for v in stmt.lent_vars:
+            ty = self._infer(v, env, fn, ret_ty)   # existe y no se movió
+            if v.name in types:
+                self._fail(tr(f"'{v.name}' is twice in the same 'lend'", f"'{v.name}' está dos veces en el mismo 'lend'"), v)
+            types[v.name] = ty
+            if ty.name in SCALAR_TYPES_STR or ty.name in (CHAN_MARK, COMP_MARK, TASK_MARK, FN_MARK):
+                self._fail(tr(f"'{v.name}' is {ty!r}: it does not need 'lend', 'spawn' already leaves it to whoever launches the task",
+                              f"'{v.name}' es {ty!r}: no necesita 'lend', 'spawn' ya se lo deja también a quien lanza la tarea"), v)
+            elif not (ty.name in (VEC_MARK, MAP_MARK, OPTION_MARK, RESULT) or self._is_compound(ty.name)):
+                self._fail(tr(f"'lend' lends a Vec, a Map, a struct or an enum, not {ty!r}",
+                              f"'lend' presta un Vec, un Map, un struct o un enum, no {ty!r}"), v)
+        def type_of(name):
+            owner = env._owner(name)
+            return None if owner is None else owner.vars[name]
+        returned = {n for n, f in self.returned_fns.items() if f} | {n for n, f in self.carried.items() if f}
+        lend.check_body(stmt, fn.body, type_of, returned, self._lend_tables, self._read_only, self._read_only_reasons, self._fail)
+        outer = self._lend_types
+        types = self._lend_types = {}
+        try:
+            def body(child):
+                self._check_block(stmt.then_block, child, fn, ret_ty)
+                return block_never_falls_through(stmt.then_block)
+            self._exclusive_branches(env, [body])
+        finally:
+            self._lend_types = outer
+        inside = {n for n in lend.names_declared(stmt.then_block) if env._owner(n) is None}
+        for node, value in lend.stores(stmt.then_block, inside):
+            if self._has_task(types.get(id(value), (None, None))[1]):
+                self._fail(tr("a task launched inside a 'lend' does not leave it: when the block ends, the task has ended "
+                              "too. Take its result with join() inside, and keep the tasks in a variable of the block",
+                              "una tarea lanzada adentro de un 'lend' no sale de él: cuando el bloque termina, la tarea "
+                              "también terminó. Saca su resultado con join() adentro, y guarda las tareas en una variable "
+                              "del bloque"), node)
+        if outer is not None:
+            outer.update(types)
+
+    def _has_task(self, ty):
+        """¿Un valor de este tipo lleva el handle de una tarea?"""
+        stack, seen = [ty], set()
+        while stack:
+            t = stack.pop()
+            if t is None or repr(t) in seen:
+                continue
+            seen.add(repr(t))
+            if t.name == TASK_MARK:
+                return True
+            stack.extend(t.args)
+            stack.extend(self.structs.get(t.name, {}).values())
+            for _, kinds in self.enums.get(t.name) or ():
+                stack.extend(kinds)
+        return False
 
     def _check_stmt(self, stmt, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn):
         if isinstance(stmt, LetStmt):
@@ -2095,16 +2211,15 @@ class Checker:
                 # (y un struct genérico, para los campos que toman su tipo de
                 # donde van: `let s: Solo<f32> = Solo { items: vec_new() }`)
                 want = (stmt.declared_type
-                            if (isinstance(stmt.expr, (ArrayLit, IfExpr)))
+                            if (isinstance(stmt.expr, (ArrayLit, IfExpr)) or _is_array_new(stmt.expr))
                             or (isinstance(stmt.expr, StructLit)
                                 and self.struct_type_params.get(stmt.expr.name))
                             # una variante de un enum genérico (`let b: Quizas<str> = Nada`)
                             or (_enum_new(stmt.expr)
                                 and self._enum_params(stmt.expr.enum))
-                            # `let x: GpuVec<u32> = g.zeros(n)`: el elemento sale de la anotación
-                            or (isinstance(stmt.expr, MethodCall)
-                                and stmt.declared_type is not None
-                                and stmt.declared_type.name == GPUVEC_MARK)
+                            # `let x: GpuVec<u32> = g.zeros(n)?`: el elemento sale de la anotación
+                            or (isinstance(stmt.expr, (MethodCall, TryExpr))
+                                and self._gpuvec_in(stmt.declared_type) is not None)
                             else None)
                 ty = self._infer(stmt.expr, env, fn, ret_ty, expected_ty=want)
                 if stmt.declared_type is not None and not self._is_compatible(stmt.declared_type, ty, stmt.expr):
@@ -2121,6 +2236,11 @@ class Checker:
                     # `x = 1.5` vale, como en el intérprete y el nativo.
                     ty = stmt.declared_type
             self._no_shadow_builtin(stmt.name, ty, stmt)
+            if fn is not None and fn.is_gpu:
+                if isinstance(stmt.expr, SliceExpr) and getattr(stmt, "from_for", None):
+                    self._gpu_views.add(stmt.name)   # lo que recorre un `for x in a`, con a: Array
+                elif not stmt.expr.__dict__.get("_gpu_said"):
+                    self._gpu_value_ok(stmt, ty)
             env.define(stmt.name, ty, mut=bool(stmt.mutable),
                        kind=("while let" if getattr(stmt, "from_while_let", False) else "match")
                        if getattr(stmt, "match_payload", False) else "let")
@@ -2332,6 +2452,9 @@ class Checker:
             loop = self._loops[-1]
             loop["salidas"].append([(set(a.moved), set(a.borrowed), set(a.owned_alloc))
                                     for a in loop["ancestros"]])
+            return
+        if isinstance(stmt, LendStmt):
+            self._check_lend(stmt, env, fn, ret_ty)
             return
         if isinstance(stmt, IfStmt):
             self._no_fix(stmt.cond, tr("the condition of an 'if'",
@@ -2622,6 +2745,9 @@ class Checker:
         if expected is None or given is None:
             return ""
         pair = (expected.name, given.name)
+        if given.name in (RESULT, OPTION_MARK) and given.args and given.args[0] == expected:
+            return tr(f" (it is inside the {given.name}: take it out with '?' or with a match)",
+                      f" (está adentro del {given.name}: se saca con '?' o con un match)")
         if pair == ("i32", "i64"):
             return tr(" (convert with to_i32(...), which panics if the value does not fit)",
                 " (convierte con to_i32(...), que es un panic si el valor no cabe)")
@@ -2663,6 +2789,87 @@ class Checker:
             return tr(f" (convert with to_{expected.name}(...), which panics if the value does not fit)",
                 f" (convierte con to_{expected.name}(...), que es un panic si el valor no cabe)")
         return ""
+
+    # -- Array<T, N> (arrays.py): lo que un struct no tiene --
+    def _infer_array_new(self, expr, expected_ty):
+        """`array_new()`: el arreglo que se espera ahí, con todo en cero. Pasa a ser, en su lugar, un
+        `[..]` marcado: un valor nuevo como cualquier otro para el resto del compilador."""
+        if expr.args:
+            self._fail(tr(f"array_new() takes no arguments, got {len(expr.args)}: the length is in the type, "
+                          f"Array<T, N>",
+                          f"array_new() no toma argumentos, se dieron {len(expr.args)}: el largo va en el tipo, "
+                          f"Array<T, N>"), expr)
+        if expected_ty is None or expected_ty.name not in self.arrays:
+            got = "" if expected_ty is None else tr(f" (here a {expected_ty!r} is expected)",
+                                                    f" (acá se espera un {expected_ty!r})")
+            self._fail(tr(f"array_new() takes its type from where it goes{got}: annotate it "
+                          f"(let v: Array<i32, 8> = array_new())",
+                          f"array_new() toma su tipo de donde va{got}: anótalo "
+                          f"(let v: Array<i32, 8> = array_new())"), expr)
+            return expected_ty or T_I32
+        where = {k: getattr(expr, k) for k in ("line", "col", "source_file") if k in expr.__dict__}
+        promoted = expr.__dict__.get("hidden")
+        expr.__dict__.clear()
+        expr.__class__ = ArrayLit
+        expr.__dict__.update(where)
+        if promoted is not None:
+            expr.hidden = promoted
+        expr.elems = []
+        elem = self.arrays[expected_ty.name][0]
+        expr.elem_type = TypeAnn(elem.name)
+        expr.array_type = TypeAnn(expected_ty.name)
+        expr.array_zero = True
+        return expected_ty
+
+    def _check_array_index(self, index, idx_ty, obj_ty):
+        """Un índice de un Array: i32 y, si se conoce al compilar, adentro."""
+        if idx_ty != T_I32:
+            self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
+                f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"), index)
+            return
+        n = self.arrays[obj_ty.name][1]
+        value = _known_index(index)
+        if value is not None and not 0 <= value < n:
+            self._fail(tr(f"index out of range: {value}, and an {obj_ty!r} goes from 0 to {n - 1}",
+                          f"índice fuera de rango: {value}, y un {obj_ty!r} va de 0 a {n - 1}"), index)
+
+    def _infer_array_index(self, expr, obj_ty, idx_ty):
+        elem, n = self.arrays[obj_ty.name]
+        self._check_array_index(expr.index, idx_ty, obj_ty)
+        if not Parser._is_place(expr.obj):
+            self._fail(tr("'v[i]' works on an Array stored in a variable or in a field: "
+                       "store the result first (`let v = ...`) and then index",
+                "'v[i]' es sobre un Array guardado en una variable o en un campo: "
+                       "guarda primero el resultado (`let v = ...`) y después indexa"), expr)
+        elif elem.name not in SCALAR_TYPES and not getattr(expr, "_in_place", False):
+            x = getattr(expr, "_for_x", None) or "v[i]"
+            self._fail(tr(f"'{x}' of an {obj_ty!r} is a place, not a value: it is used as '{x}.field' or passed to "
+                          f"an fn that receives it borrowed. For a copy, build another {elem!r} with its fields",
+                          f"'{x}' de un {obj_ty!r} es un lugar, no un valor: se usa como '{x}.campo' o se pasa a "
+                          f"una fn que lo recibe prestado. Para una copia, arma otro {elem!r} con sus campos"), expr)
+        return elem
+
+    def _infer_array_method(self, expr, obj_ty, env, fn, ret_ty):
+        elem, n = self.arrays[obj_ty.name]
+        if getattr(expr, "from_index", False):       # v[i] = x
+            self._check_array_index(expr.args[0], self._infer(expr.args[0], env, fn, ret_ty), obj_ty)
+            got = self._infer(expr.args[1], env, fn, ret_ty, expected_ty=elem)
+            if not self._is_compatible(elem, got, expr.args[1]):
+                self._fail(tr(f"'v[i] = ...' expects {elem!r}, got {got!r}{self._hint(elem, got)}",
+                              f"'v[i] = ...' espera {elem!r}, se dio {got!r}{self._hint(elem, got)}"), expr.args[1])
+            else:
+                self._move_if_needed(expr.args[1], got, env)
+            return T_VOID
+        if expr.method == "len":
+            if expr.args:
+                self._fail(tr(f"'.len()' takes no arguments, got {len(expr.args)}",
+                              f"'.len()' no toma argumentos, se dieron {len(expr.args)}"), expr)
+            return T_I32
+        self._fail(tr(f"an {obj_ty!r} has no '.{expr.method}()': it has 'v[i]', 'v[i] = x', 'v.len()' and "
+                      f"'for x in v'. Its length never changes; if it has to, use a Vec",
+                      f"un {obj_ty!r} no tiene '.{expr.method}()': tiene 'v[i]', 'v[i] = x', 'v.len()' y "
+                      f"'for x in v'. Su largo no cambia nunca; si tiene que cambiar, usa un Vec"), expr)
+        return elem
 
     def _fail_i64_f64(self, expr, l=None, r=None, que=None):
         """Dos números que no se mezclan solos: i64 con f64, o f32 con un entero."""
@@ -2712,9 +2919,9 @@ class Checker:
         al lado de un u8 no se adapta (`b * 0.5` es f64)."""
         if kind == "f32":
             return self._literal_to_f32(expr)
-        if isinstance(expr, NumLit):
+        if _is_number(expr):
             v = expr.value
-        elif (isinstance(expr, UnaryOp) and expr.op == "-" and isinstance(expr.expr, NumLit)):
+        elif (isinstance(expr, UnaryOp) and expr.op == "-" and _is_number(expr.expr)):
             v = -expr.expr.value
         else:
             return False
@@ -2735,9 +2942,9 @@ class Checker:
         """Un literal toma el tipo que se espera: si `expr` es un número escrito
         (`0.5`, `2`, `-1.5`), queda marcado como f32 con su valor ya redondeado
         (Node.lit_f32) y devuelve True. Uno entero tiene que caber exacto."""
-        if isinstance(expr, NumLit):
+        if _is_number(expr):
             v = expr.value
-        elif (isinstance(expr, UnaryOp) and expr.op == "-" and isinstance(expr.expr, NumLit)):
+        elif (isinstance(expr, UnaryOp) and expr.op == "-" and _is_number(expr.expr)):
             v = -expr.expr.value
         else:
             return False
@@ -2887,7 +3094,7 @@ class Checker:
         que el None, Paso 7c)."""
         if self._needs_expected_enum(expr):
             return True
-        if isinstance(expr, ArrayLit) and not expr.elems:
+        if (isinstance(expr, ArrayLit) and not expr.elems) or _is_array_new(expr):
             return True
         return isinstance(expr, Call) and mark_generic_new(expr) is not None
 
@@ -3364,7 +3571,10 @@ class Checker:
         if known is not None:
             # the receiver of a method, already looked at (_method_call)
             return known
+        errors_before = len(self.errors)
         ty = self._infer_node(expr, env, fn, ret_ty, expected_ty)
+        if self._lend_types is not None:
+            self._lend_types[id(expr)] = (expr, ty)   # (con el nodo, para que su id no se repita)
         # (un if que da valor ya dice él mismo por qué no da ninguno)
         if ty == T_VOID and not without_value_ok and not isinstance(expr, IfExpr):
             # Algo que no devuelve nada (una fn sin retorno, v.push(x), print)
@@ -3374,6 +3584,9 @@ class Checker:
                        "value (it goes alone, on its own line)",
                 f"{self._gives_no_value(expr)} no devuelve nada: no se puede usar como "
                        "valor (va solo, en su propia línea)"), expr)
+        if fn is not None and fn.is_gpu and ty is not None and ty != T_VOID and len(self.errors) == errors_before:
+            # (si la expresión ya dio un error, su tipo es el de repuesto: no se dice nada más de él)
+            self._gpu_value_ok(expr, ty)
         if isinstance(expr, FieldAccess):
             expr.place_type = ty        # ver _revisar_orden_de_lugares
         if self._register_types:
@@ -3381,6 +3594,93 @@ class Checker:
             # que saca para no cambiar el orden de evaluación
             expr.seen_type = ty
         return ty
+
+    def _gpu_value_ok(self, expr, ty):
+        """Un valor adentro de una gpu fn: de los tipos que tiene la tarjeta. (Un decimal escrito solo
+        es f64 hasta que se adapta a lo que tiene al lado: lo mira quien lo usa.)"""
+        if ty.name == GPUVEC_MARK or gpu_fn.type_ok(ty, self) or getattr(expr, "_gpu_said", False):
+            return
+        if isinstance(expr, NumLit) or (isinstance(expr, UnaryOp) and isinstance(expr.expr, NumLit)):
+            return
+        if isinstance(expr, (SliceExpr, IfExpr)) or (isinstance(expr, Ident) and expr.name in self._gpu_views):
+            # el pedazo de un `for x in v` (ya se miró `v`), o un if con valor: avisa el `let` que lo
+            # guarda o el lugar donde va
+            return
+        if ty == T_F64:
+            self._gpu_f64(expr)
+            return
+        expr._gpu_said = True
+        self._fail(tr(f"in a gpu fn there is no {ty!r}", f"en una gpu fn no hay {ty!r}"), expr)
+
+    def _gpu_f64(self, expr):
+        if getattr(expr, "_gpu_said", False):
+            return
+        expr._gpu_said = True
+        self._fail(tr("in a gpu fn there is no f64: write it as f32 (to_f32(x), or 'let x: f32 = 0.5')",
+                      "en una gpu fn no hay f64: escríbelo como f32 (to_f32(x), o 'let x: f32 = 0.5')"), expr)
+
+    def _infer_launch(self, expr, env, fn, ret_ty):
+        """g.launch(f, n, args...): corre la gpu fn `f` para i = 0..n-1. No da nada, como un producto:
+        se ve en el próximo download o wait."""
+        expr.gpu_call = True
+        if fn is not None and fn.is_gpu:
+            self._fail(tr("a launch cannot go inside a gpu fn", "un launch no puede ir adentro de una gpu fn"), expr)
+            return T_VOID
+        if len(expr.args) < 2 or not isinstance(expr.args[0], Ident):
+            self._fail(tr("gpu.launch says which gpu fn, how many times and its arguments: g.launch(f, n, v, 2.0)",
+                          "gpu.launch dice qué gpu fn, cuántas veces y sus argumentos: g.launch(f, n, v, 2.0)"), expr)
+            return T_VOID
+        name = expr.args[0].name
+        target = self.functions.get(name)
+        if target is None or not target.is_gpu:
+            self._fail(tr(f"gpu.launch: '{name}' is not a gpu fn (it is declared with 'gpu fn {name}(i: i32, ...)')",
+                          f"gpu.launch: '{name}' no es una gpu fn (se declara con 'gpu fn {name}(i: i32, ...)')"),
+                       expr.args[0])
+            return T_VOID
+        params = target.params
+        if not params or (params[0].type_ann or T_I32) != T_I32:
+            self._fail(tr(f"gpu.launch: the first parameter of '{name}' has to be the turn, i: i32",
+                          f"gpu.launch: el primer parámetro de '{name}' tiene que ser la vuelta, i: i32"), expr)
+            return T_VOID
+        if target.return_type is not None and target.return_type != T_VOID:
+            self._fail(tr(f"gpu.launch: '{name}' returns {target.return_type!r}, and what is launched returns nothing: "
+                          f"it writes in a GpuVec",
+                          f"gpu.launch: '{name}' devuelve {target.return_type!r}, y lo que se lanza no devuelve nada: "
+                          f"escribe en un GpuVec"), expr)
+        if not any(p.type_ann is not None and p.type_ann.name == GPUVEC_MARK for p in params):
+            self._fail(tr(f"gpu.launch: '{name}' receives no GpuVec: nothing of what it does would be seen",
+                          f"gpu.launch: '{name}' no recibe ningún GpuVec: no se vería nada de lo que hace"), expr)
+        n_ty = self._infer(expr.args[1], env, fn, ret_ty, expected_ty=T_I32)
+        if n_ty != T_I32:
+            self._fail(tr(f"gpu.launch: how many times is an i32, got {n_ty!r}",
+                          f"gpu.launch: cuántas veces es un i32, se dio {n_ty!r}"), expr.args[1])
+        given = expr.args[2:]
+        if len(given) != len(params) - 1:
+            want = ", ".join(f"{p.name}: {p.type_ann or T_I32!r}" for p in params[1:])
+            self._fail(tr(f"gpu.launch: after how many times, '{name}' takes {len(params) - 1} argument(s) ({want}), "
+                          f"got {len(given)}",
+                          f"gpu.launch: después de cuántas veces, '{name}' lleva {len(params) - 1} argumento(s) "
+                          f"({want}), se dieron {len(given)}"), expr)
+            return T_VOID
+        for p, a in zip(params[1:], given):
+            want = p.type_ann or T_I32
+            if isinstance(a, (IndexExpr, FieldAccess)) and (want.name in self.structs):
+                a._in_place = True          # se copia a la tarjeta: nadie se lo lleva
+            got = self._infer(a, env, fn, ret_ty, expected_ty=want)
+            if not self._is_compatible(want, got, a):
+                self._fail(tr(f"gpu.launch: '{p.name}' of '{name}' is {want!r}, got {got!r}{self._hint(want, got)}",
+                              f"gpu.launch: '{p.name}' de '{name}' es {want!r}, se dio {got!r}{self._hint(want, got)}"),
+                           a)
+        return T_VOID
+
+    def _gpuvec_place(self, expr, obj_ty, fn):
+        """El elemento de `v[i]` sobre un GpuVec: solo adentro de una gpu fn (afuera está en la tarjeta)."""
+        if fn is None or not fn.is_gpu:
+            self._fail(tr("a GpuVec is on the card: its elements are read and written in a gpu fn, or are brought "
+                          "with g.download(v)",
+                          "un GpuVec está en la tarjeta: sus elementos se leen y se escriben en una gpu fn, o se "
+                          "traen con g.download(v)"), expr)
+        return obj_ty.args[0]
 
     @staticmethod
     def _gives_no_value(node):
@@ -3393,6 +3693,17 @@ class Checker:
         return "esto"
 
     def _infer_node(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None) -> TypeAnn:
+        if isinstance(expr, ConstTable):
+            return TypeAnn(self.tables[expr.name].name)
+        if isinstance(expr, (Call, Ident)) and not (fn is not None and fn.is_gpu):
+            name = expr.name if isinstance(expr, Ident) else getattr(expr.callee, "name", None)
+            target = self.functions.get(name)
+            if target is not None and target.is_gpu and env._owner(name) is None:
+                self._fail(tr(f"'{name}' is a gpu fn: it runs with g.launch({name}, n, ...), or from another gpu fn",
+                              f"'{name}' es una gpu fn: corre con g.launch({name}, n, ...), o desde otra gpu fn"), expr)
+                return target.return_type or T_I32
+        if _is_array_new(expr):
+            return self._infer_array_new(expr, expected_ty)
         if expected_ty is not None and isinstance(expr, Call):
             # vec_new()/map_new()/chan_new() toman su T de donde van (el
             # campo de un struct literal, un parámetro, un return), no solo
@@ -3402,6 +3713,8 @@ class Checker:
             if mark is not None and expected_ty.name == mark and expected_ty.args:
                 self._infer(expr, env, fn, ret_ty)  # valida los argumentos
                 return expected_ty
+        if expr.const_ty is not None:
+            return TypeAnn(expr.const_ty.name)   # el valor de una constante, con su tipo
         if isinstance(expr, NumLit):
             if isinstance(expr.value, float):
                 return T_F64
@@ -3481,7 +3794,7 @@ class Checker:
                 raise
 
         if isinstance(expr, UnaryOp):
-            if (expr.op == "-" and isinstance(expr.expr, NumLit)
+            if (expr.op == "-" and _is_number(expr.expr)
                     and not isinstance(expr.expr.value, float)):
                 # `-N` con N literal se pliega a un solo literal
                 # negativo, con su tipo propio: -2147483648 es i32 (aunque
@@ -3531,6 +3844,11 @@ class Checker:
             r = self._infer(expr.right, env, fn, ret_ty)
             if expr.op in ("+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">="):
                 l, r = self._adjacent_literals(expr, l, r)
+            if fn is not None and fn.is_gpu and T_F64 in (l, r) and not (
+                    isinstance(expr.left, NumLit) and isinstance(expr.right, NumLit)):
+                # `i * 0.1` o `i < 1.5`: el decimal hace que la cuenta sea de f64, y la tarjeta no tiene
+                self._gpu_f64(expr)
+                return T_BOOL if expr.op in ("==", "!=", "<", ">", "<=", ">=") else T_F32
             if expr.op in ("and", "or"):
                 if l != T_BOOL or r != T_BOOL:
                     self._fail(tr(f"'{expr.op}' requires bool on both sides, got {l!r} and {r!r}",
@@ -3566,9 +3884,36 @@ class Checker:
                         f"un enum no se compara con '{expr.op}' ('{enum}'): para saber "
                                f"qué variante es, usa match"), expr)
                     return T_BOOL
+                if l.name in self.arrays or r.name in self.arrays:
+                    arr = l if l.name in self.arrays else r
+                    self._fail(tr(f"an {arr!r} is not compared whole with '{expr.op}' (yet): compare its elements in a for",
+                                  f"un {arr!r} no se compara entero con '{expr.op}' (todavía): compara sus elementos "
+                                  f"en un for"), expr)
+                    return T_BOOL
                 if not self._is_compatible(l, r) and not self._is_compatible(r, l):
                     self._fail(tr(f"comparison between incompatible types: {l!r} vs {r!r}",
                         f"comparación entre tipos incompatibles: {l!r} vs {r!r}"), expr)
+                    return T_BOOL
+                # Lo que sí se compara: números, bool, str y un T con bound Numeric. Es una lista de lo
+                # permitido: un tipo nuevo no entra solo. (Antes un struct, un Vec o un Option pasaban:
+                # el intérprete decía false aunque fueran iguales y el C no compilaba.)
+                for t in (l, r):
+                    if t.is_numeric() or t in (T_BOOL, T_STR) or expr.op in self._type_param_bound_ops(t, fn):
+                        continue
+                    if t.name in (OPTION_MARK, "Result"):
+                        how = tr("to look inside, use match", "para mirar adentro, usa match")
+                    elif t.name in self.structs:
+                        how = tr("compare its fields", "compara sus campos")
+                    elif t.name == VEC_MARK:
+                        how = tr("compare its elements in a for", "compara sus elementos en un for")
+                    elif fn is not None and t.name in (fn.type_params or ()):
+                        how = tr(f"it could be any type; with <{t.name}: Numeric> it is a number",
+                                 f"podría ser cualquier tipo; con <{t.name}: Numeric> es un número")
+                    else:
+                        how = tr("only numbers, bool and str are compared", "solo se comparan números, bool y str")
+                    self._fail(tr(f"a value of type {t!r} is not compared with '{expr.op}': {how}",
+                                  f"un valor de tipo {t!r} no se compara con '{expr.op}': {how}"), expr)
+                    break
                 return T_BOOL
             if expr.op in ("<", ">", "<=", ">="):
                 if l.is_numeric() and r.is_numeric():
@@ -3625,7 +3970,11 @@ class Checker:
             # `e?` (Paso 6d.2) is the match of the enum: on a Result, an Err goes
             # back as the Err of the fn; on an Option, a None goes back as None.
             # if_expr.bajar writes it out after this pass.
-            inner_ty = self._infer(expr.expr, env, fn, ret_ty)
+            # `let x: GpuVec<u32> = g.zeros(n)?`: lo que se espera del `?`, adentro del Result
+            want = (TypeAnn(RESULT, [expected_ty])
+                    if isinstance(expr.expr, MethodCall) and self._gpuvec_in(expected_ty) is not None
+                    and expected_ty.name == GPUVEC_MARK else None)
+            inner_ty = self._infer(expr.expr, env, fn, ret_ty, expected_ty=want)
             if inner_ty.name not in (RESULT, OPTION_MARK):
                 self._fail(tr(f"the '?' operator applies to a Result or an Option, got {inner_ty!r}",
                     f"el operador '?' aplica sobre un Result o un Option, se dio {inner_ty!r}"), expr)
@@ -3652,7 +4001,22 @@ class Checker:
             # se mezclan enteros con f64 (`[1, 2.5]`) se amplía a f64, como
             # una cuenta. Cada elemento se trata como el argumento de un
             # push: se amplía si hace falta y, si no es Copy, se mueve.
-            annotated = (expected_ty.args[0] if expected_ty is not None
+            # Donde va un Array<T, N>, es ese arreglo (y no se pide nada al heap).
+            if getattr(expr, "array_zero", False):
+                return expr.array_type     # array_new(), ya visto
+            if getattr(expr, "table_type", None) is not None:
+                expected_ty = expr.table_type     # una tabla constante, usada entera
+            array = self.arrays.get(expected_ty.name) if expected_ty is not None else None
+            if array is not None:
+                if len(expr.elems) != array[1]:
+                    self._fail(tr(f"{expected_ty!r} has {array[1]} elements and here there are {len(expr.elems)}"
+                                  f" (array_new() gives one with everything at zero)",
+                                  f"{expected_ty!r} tiene {array[1]} elementos y acá hay {len(expr.elems)}"
+                                  f" (array_new() da uno con todo en cero)"), expr)
+                    return expected_ty
+                expr.array_type = TypeAnn(expected_ty.name)
+            annotated = array[0] if array is not None else (
+                expected_ty.args[0] if expected_ty is not None
                        and expected_ty.name == VEC_MARK and expected_ty.args else None)
             if not expr.elems:
                 if annotated is None:
@@ -3682,7 +4046,7 @@ class Checker:
                 else:
                     self._move_if_needed(e, t, env)
             expr.elem_type = inner
-            return TypeAnn(VEC_MARK, [inner])
+            return TypeAnn(VEC_MARK, [inner]) if array is None else TypeAnn(expected_ty.name)
 
         if _enum_new(expr):
             # Una variante armada (enum_match baja `Rect(a, b)` a esto): cada
@@ -3911,6 +4275,10 @@ class Checker:
                     f"'{obj_ty!r}' no es un struct, no se puede acceder a '.{expr.field}'"), expr)
                 return T_I32
             fields = self.structs[obj_ty.name]
+            if obj_ty.name in self.arrays:
+                self._fail(tr(f"an {obj_ty!r} has no fields: it is read with 'v[i]' and 'v.len()'",
+                              f"un {obj_ty!r} no tiene campos: se lee con 'v[i]' y 'v.len()'"), expr)
+                return T_I32
             if expr.field not in fields:
                 self._fail(tr(f"'{obj_ty.name}' has no field '{expr.field}'",
                     f"'{obj_ty.name}' no tiene campo '{expr.field}'"), expr)
@@ -4001,9 +4369,18 @@ class Checker:
                             expr,
                         )
                 return elem
+            if obj_ty.name == GPUVEC_MARK and obj_ty.args:
+                elem = self._gpuvec_place(expr, obj_ty, fn)
+                if idx_ty != T_I32:
+                    self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
+                                  f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"),
+                               expr.index)
+                return elem
+            if obj_ty.name in self.arrays:
+                return self._infer_array_index(expr, obj_ty, idx_ty)
             if obj_ty != T_STR:
-                self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...]' (only a str or a Vec can)",
-                    f"'{obj_ty!r}' no es indexable con '[...]' (solo un str o un Vec lo son)"), expr)
+                self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...]' (only a str, a Vec or an Array can)",
+                    f"'{obj_ty!r}' no es indexable con '[...]' (solo un str, un Vec o un Array lo son)"), expr)
                 return T_STR
             if idx_ty != T_I32:
                 self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
@@ -4019,11 +4396,21 @@ class Checker:
             if isinstance(expr.obj, (IndexExpr, FieldAccess)):
                 expr.obj._in_place = True  # `m[i][a..b]`, `c.pesos[a..b]`
             obj_ty = self._infer(expr.obj, env, fn, ret_ty)
+            if obj_ty.name in self.arrays:
+                elem = self.arrays[obj_ty.name][0]
+                if getattr(expr, "_from_for", None) is None:
+                    self._fail(tr(f"a slice 'v[a..b]' of an {obj_ty!r} does not exist yet: walk it with "
+                                  f"'for x in v' or 'for i in a..b'",
+                                  f"un pedazo 'v[a..b]' de un {obj_ty!r} todavía no existe: recórrelo con "
+                                  f"'for x in v' o 'for i in a..b'"), expr)
+                # `for x in v`: el pedazo que mira el for es el de un Vec, sobre el arreglo mismo
+                self._infer(expr.to_pos, env, fn, ret_ty)
+                return TypeAnn(VEC_MARK, [elem])
             if obj_ty.name != VEC_MARK and getattr(expr, "_from_for", None):
                 var, text = expr._from_for
                 expr._for_failed = True
-                self._fail(tr(f"'for {var} in {text}' walks a Vec, and '{text}' is {obj_ty!r}",
-                    f"'for {var} in {text}' recorre un Vec, y '{text}' es {obj_ty!r}")
+                self._fail(tr(f"'for {var} in {text}' walks a Vec or an Array, and '{text}' is {obj_ty!r}",
+                    f"'for {var} in {text}' recorre un Vec o un Array, y '{text}' es {obj_ty!r}")
                            + (tr(": to walk a range of integers, 'for i in 0..n'",
                                ": para recorrer un rango de enteros, 'for i in 0..n'") if obj_ty.is_integer() else ""),
                            expr)
@@ -4106,12 +4493,17 @@ class Checker:
             # retorno ya sustituido (T -> el tipo concreto de esta llamada).
             # Antes se usaba target.return_type tal cual, y `h.join()` de un
             # `spawn juntar(1, 2)` era Vec<T>, no Vec<i32>.
+            for j_arg in expr.lent:
+                if isinstance(call.args[j_arg], (IndexExpr, FieldAccess)):
+                    call.args[j_arg]._in_place = True   # se presta donde está: `spawn t(capas[i])`
             ret_generic = self._check_call_args(target, call.args, env, fn, ret_ty, call_node=expr)
             # Regla de ownership (invariante de región): todo argumento no-Copy que se
             # pasa a spawn cruza el límite de la tarea y su propiedad se transfiere.
             # El padre no puede seguir usándolo — así se evita la carrera de datos que
             # demuestra 06_attack_region.scar sin esta regla.
-            for arg_expr in call.args:
+            for j_arg, arg_expr in enumerate(call.args):
+                if j_arg in expr.lent:
+                    continue   # prestado (lend.py): sigue siendo de quien lo presta
                 # La raíz puede ser la variable misma (c) o, para permitir pasar
                 # campos de struct como argumento, una cadena de accesos a campo
                 # que arranca en una variable (o.inner). Si no hay variable raíz
@@ -4426,6 +4818,13 @@ class Checker:
                 # da la anotación del 'let' que lo recibe (ver
                 # marca_new_generico), no esta llamada.
                 return TypeAnn(VEC_MARK, [T_I32])
+            if fname in MATH_F32 and len(expr.args) == len(BUILTIN_FN_TYPES[fname][0]):
+                # de un f32 dan un f32 (types_.MATH_F32); de otro número siguen de largo, a su firma de f64
+                tys = [self._infer(a, env, fn, ret_ty) for a in expr.args]
+                if T_F32 in tys and all(
+                        t == T_F32 or self._literal_to_type(a, "f32", beside=True) for a, t in zip(expr.args, tys)):
+                    expr.math_f32 = True
+                    return T_F32
             if fname in ("abs", "min", "max"):
                 # abs/min/max de cualquier número,
                 # exactos para enteros. abs(x) es del tipo de x; min/max siguen
@@ -4729,6 +5128,22 @@ class Checker:
                 return self._infer_node(expr, env, fn, ret_ty, expected_ty)
             if speculative:
                 obj_ty = self._infer(expr.obj, env, fn, ret_ty)
+            if obj_ty.name == GPU_MARK and expr.method == "launch":
+                return self._infer_launch(expr, env, fn, ret_ty)
+            if obj_ty.name == GPUVEC_MARK and getattr(expr, "from_index", False) and obj_ty.args:
+                elem = self._gpuvec_place(expr, obj_ty, fn)
+                idx_ty = self._infer(expr.args[0], env, fn, ret_ty)
+                if idx_ty != T_I32:
+                    self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
+                                  f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"),
+                               expr.args[0])
+                got = self._infer(expr.args[1], env, fn, ret_ty, expected_ty=elem)
+                if not self._is_compatible(elem, got, expr.args[1]):
+                    self._fail(tr(f"'v[i] = ...' expects {elem!r}, got {got!r}{self._hint(elem, got)}",
+                                  f"'v[i] = ...' espera {elem!r}, se dio {got!r}{self._hint(elem, got)}"), expr.args[1])
+                return T_VOID
+            if obj_ty.name in self.arrays:
+                return self._infer_array_method(expr, obj_ty, env, fn, ret_ty)
             if getattr(expr, "from_index", False) and obj_ty.name != VEC_MARK:
                 # `x[i] = valor` (el parser lo bajó a x.set(i, valor)) sobre algo
                 # que no es un Vec: el error con la forma que se escribió
@@ -4738,8 +5153,8 @@ class Checker:
                         "un str no se cambia por partes con 's[i] = ...': arma uno nuevo "
                                "(por ejemplo con '+')"), expr)
                 else:
-                    self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...] = ...' (only a Vec can)",
-                        f"'{obj_ty!r}' no es indexable con '[...] = ...' (solo un Vec lo es)"), expr)
+                    self._fail(tr(f"'{obj_ty!r}' cannot be indexed with '[...] = ...' (only a Vec or an Array can)",
+                        f"'{obj_ty!r}' no es indexable con '[...] = ...' (solo un Vec o un Array lo son)"), expr)
                 return T_VOID
             # El valor que entra a un Vec, Map o Chan toma el tipo
             # del elemento, como un argumento de fn: v.push(None) en un
@@ -4755,7 +5170,11 @@ class Checker:
                 ]
             if obj_ty.name == TASK_MARK:
                 if expr.method == "join":
-                    return obj_ty.args[0] if obj_ty.args else T_VOID
+                    inner = obj_ty.args[0] if obj_ty.args else T_VOID
+                    # lo que devuelve es de quien une: si nadie se queda con él, el nativo lo libera
+                    expr.returns_str = inner == T_STR
+                    expr.replace_type = inner
+                    return inner
                 self._fail(tr(f"Task has no method '.{expr.method}()'",
                     f"Task no tiene método '.{expr.method}()'"), expr)
                 return T_I32
@@ -5824,6 +6243,11 @@ def check(program: Program):
     programa que reciben después el intérprete y el codegen es el bajado. Un
     error de enum/match se devuelve solo, sin correr el resto del checker
     (ver el docstring de enum_match)."""
+    # las constantes primero: el resto ve sus valores
+    # y después los Array<T, N>, que pueden tener una de largo: desde acá son structs
+    errors = lower_constants(program, BUILTIN_NAMES) or lower_arrays(program)
+    if errors:
+        return errors
     # the methods of Option and Result, written in SCAR (prelude.py, Paso 6c.4)
     prelude.add_methods(program)
     # main -> Result<i32> se baja antes (su envoltorio usa un match)

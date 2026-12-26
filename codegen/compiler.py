@@ -172,7 +172,7 @@ def _build_ffi_worker_binaries(codegen, out_binary):
 
 
 def compile_file(path, out_binary, library=False):
-    from modules import load_program
+    from modules import load_program, file_error
     program = load_program(path)  # módulos: resuelve los `use`
 
     errors = type_check(program)
@@ -187,8 +187,15 @@ def compile_file(path, out_binary, library=False):
         _build_ffi_worker_binaries(codegen, out_binary)
     c_src = codegen.generate()
     c_path = out_binary + ".c"
-    with open(c_path, "w", encoding="utf-8") as f:
-        f.write(c_src)
+    try:
+        with open(c_path, "w", encoding="utf-8") as f:
+            f.write(c_src)
+    except OSError as e:
+        folder = os.path.dirname(os.path.abspath(c_path))
+        if not os.path.isdir(folder):
+            raise CodegenError(tr(f"the output folder does not exist: {folder}",
+                                  f"no existe la carpeta de salida: {folder}")) from None
+        raise CodegenError(str(file_error(c_path, e))) from None
 
     # En Windows el ejecutable lleva .exe (el .c conserva el nombre base).
     binary = out_binary

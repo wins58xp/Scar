@@ -38,8 +38,10 @@ _INHERITED_FDS = frozenset(_open_fds())
 import ctypes  # noqa: E402
 import ctypes.util  # noqa: E402
 import native_libs  # noqa: E402
+import gpu_fn  # noqa: E402
 import prelude  # noqa: E402
 import scar_math  # noqa: E402
+import scar_math_f32
 import math
 import operator
 import random
@@ -63,9 +65,9 @@ from types_ import SMALL_SIGNED_TYPES, CRELU_RESULT, vec_arg_is_read
 
 from parser import (
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, BreakStmt, ExprStmt, IfStmt,
-    WhileStmt, ForStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
+    WhileStmt, ForStmt, LendStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
     BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit,
-    PrintExpr, EnumNew, EnumTag, EnumPayload,
+    ConstDecl, ConstTable, PrintExpr, EnumNew, EnumTag, EnumPayload,
 )
 
 
@@ -945,6 +947,8 @@ class TaskContext:
         self.cancel_event = cancel_event
         self.parent = parent
         self.children = []  # lista de TaskHandle
+        self.sweep_at = 64  # con esta cantidad, un spawn suelta las que terminaron
+        self.lends = []     # los `lend` abiertos: las tareas de cada uno
         # inject_chan/accept_chan: referencia al propio TaskHandle, para que
         # accept_chan() -- que corre DESDE ADENTRO de la task, en su propio
         # thread -- pueda encontrar el slot donde inject_chan() (que corre
@@ -999,7 +1003,7 @@ class BreakSignal(Exception):
     garantizó que hay uno."""
 
 class ScarRuntimeError(Exception):
-    pass
+    stmt = None      # la sentencia donde ocurrió (exec_block)
 
 
 def utf8_output():
@@ -1216,6 +1220,8 @@ class Interpreter:
         # así que las tasks los leen sin lock.
         self.program_args = tuple(program_args)
         self.functions = {}
+        self.gpu_writes = None        # qué GpuVec escribe cada gpu fn (gpu_fn.written_params)
+        self.table_decls, self.tables = {}, {}   # las tablas constantes: su declaración y su valor
         self.structs = {}
         self.extern_functions = {}  # nombre -> callable de ctypes
         self.extern_types = {}  # nombre -> ExternTypeDecl: handle
@@ -1292,12 +1298,24 @@ class Interpreter:
         # ya joineado es UB), y el intérprete hace lo mismo, con el mismo
         # mensaje.
         if handle._joined:
-            raise ScarPanic(
-                tr(f"join() called more than once on '{handle.name}' -- "
+            raise self._joined_twice(handle)
+        self._wait_task(handle, timeout)
+        with handle.injected_lock:   # dos tareas que la esperaban a la vez: se la lleva una
+            if handle._joined:
+                raise self._joined_twice(handle)
+            handle._joined = True
+        return self._join_result(handle)
+
+    @staticmethod
+    def _joined_twice(handle):
+        return ScarPanic(
+            tr(f"join() called more than once on '{handle.name}' -- "
                 f"a task can only be joined once",
-                    f"join() llamado más de una vez sobre '{handle.name}' -- "
+                f"join() llamado más de una vez sobre '{handle.name}' -- "
                 f"una tarea solo puede joinearse una vez")
-            )
+        )
+
+    def _wait_task(self, handle, timeout=None):
         wait = timeout if timeout is not None else _read_join_timeout_env()
         poll = 0.02
         deadline = time.time() + wait
@@ -1309,7 +1327,6 @@ class Interpreter:
             self._join_wait(handle, wait, poll, deadline, seen, waiter_cancel)
         finally:
             wait_join.leave_section()
-        return self._join_result(handle)
 
     def _join_wait(self, handle, wait, poll, deadline, seen, waiter_cancel):
         while True:
@@ -1346,7 +1363,6 @@ class Interpreter:
                 )
 
     def _join_result(self, handle):
-        handle._joined = True
         if handle.panic is not None:
             # Re-lanzar el panic de la tarea hija en quien la joinea. Si "quien" es
             # otra tarea, esto se vuelve un panic de esa tarea también (se propaga
@@ -1486,6 +1502,8 @@ class Interpreter:
         for item in program.items:
             if isinstance(item, StructDecl):
                 self.structs[item.name] = item
+            elif isinstance(item, ConstDecl):
+                self.table_decls[item.name] = item
             elif isinstance(item, FnDecl):
                 self.functions[item.name] = item
             elif isinstance(item, ExternTypeDecl):
@@ -1637,6 +1655,14 @@ class Interpreter:
                 result = Err("cancelada")
                 handle.cancelled_before_complete = True
             except ScarPanic as p:
+                if not p.task_chain:
+                    # propio (un segundo join(), usar algo ya movido): no hay hija de quien decirlo
+                    self.runtime_notice(tr(f"[PANIC] the task '{name}' died: {p.message}",
+                        f"[PANIC] la tarea '{name}' murió: {p.message}"))
+                    p.task_chain.append(name)
+                    self._cancel_siblings(parent_ctx, handle)
+                    handle.panic = p
+                    return
                 # Esto llegó de un join() sobre una hija que panickeó: el panic se
                 # vuelve nuestro también, y sigue subiendo la cadena tarea por tarea.
                 p.task_chain.append(name)
@@ -1679,6 +1705,10 @@ class Interpreter:
 
         t = threading.Thread(target=run_counted, name=name, daemon=True)
         handle.thread = t
+        if len(parent_ctx.children) >= parent_ctx.sweep_at:
+            # las que ya terminaron no hace falta cancelarlas: que un spawn en un bucle no las junte
+            parent_ctx.children = [c for c in parent_ctx.children if c.thread.is_alive()]
+            parent_ctx.sweep_at = max(64, 2 * len(parent_ctx.children))
         parent_ctx.children.append(handle)
         _threads_add("live", 1)
         try:
@@ -1709,7 +1739,12 @@ class Interpreter:
             f = stmt._ev
             if f is None:
                 f = self._resolve_stmt(stmt)
-            f(self, stmt, env)
+            try:
+                f(self, stmt, env)
+            except ScarRuntimeError as e:
+                if e.stmt is None:
+                    e.stmt = stmt      # la sentencia de más adentro: su línea la dice un error en una gpu fn
+                raise
 
     def exec_stmt(self, stmt, env: Environment):
         f = stmt._ev
@@ -1794,6 +1829,40 @@ class Interpreter:
             self.exec_block(stmt.then_block, Environment(env))
         elif stmt.else_block is not None:
             self.exec_block(stmt.else_block, Environment(env))
+
+    def _exec_LendStmt(self, stmt, env: Environment):
+        """`lend v { ... }`: el bloque, y al salir se espera a sus tareas. Si se sale por un panic o una
+        cancelación, primero se las cancela (como scar_lend_drop del nativo): nadie sigue leyendo v después."""
+        tasks = []
+        self.ctx.lends.append(tasks)
+        try:
+            try:
+                self.exec_block(stmt.then_block, Environment(env))
+            except (ReturnSignal, BreakSignal):
+                self._lend_wait(tasks)
+                raise
+            self._lend_wait(tasks)
+        except (ReturnSignal, BreakSignal):
+            raise
+        except BaseException:
+            for h in tasks:
+                h.cancel_event.set()
+            for h in tasks:
+                h.thread.join()
+            raise
+        finally:
+            self.ctx.lends.pop()
+
+    def _lend_wait(self, tasks):
+        """Espera a todas; las que nadie juntó con join() y fallaron hacen fallar a quien las lanzó, como un join()."""
+        pending = [h for h in tasks if not h._joined]
+        for h in pending:
+            self._wait_task(h)
+        for h in pending:
+            h._joined = True
+        failed = [h for h in pending if h.panic is not None] + [h for h in pending if h.cancelled_before_complete]
+        if failed:
+            self._join_result(failed[0])
 
     def _exec_WhileStmt(self, stmt, env: Environment):
         while truthy((stmt.cond._ev or self._resolve_eval(stmt.cond))(self, stmt.cond, env)):
@@ -1933,10 +2002,32 @@ class Interpreter:
         r = self.eval(expr.right, env)
         return apply_binop(expr.op, l, r, expr.int_type)
 
+    def _eval_ConstTable(self, expr, env: Environment):
+        # una tabla constante, una sola vez: nadie la puede cambiar
+        v = self.tables.get(expr.name)
+        if v is None:
+            v = ScarVec()
+            v.items = [self.eval(e, env) for e in self.table_decls[expr.name].expr.elems]
+            self.tables[expr.name] = v
+        return v
+
+    def _zero_of(self, name):
+        """El valor con todos sus bits en cero de un número, un bool o un struct de esos."""
+        if name in NUMERIC_TYPES or name == "bool":
+            if name == "bool":
+                return False
+            return {"f32": F32, "f64": float}[name](0.0) if name in ("f32", "f64") else _as_int(name, 0)
+        return StructInstance(name, {f: self._zero_of(t.name) for f, t in self.structs[name].fields})
+
     def _eval_ArrayLit(self, expr, env: Environment):
         # [a, b, c]: vec_new() + un push por elemento, en orden (los
         # elementos que hay que ampliar ya traen promover_f64/_i64).
+        # (un Array<T, N> es la misma lista: el checker no deja que cambie de largo)
         v = ScarVec(len(expr.elems))
+        if getattr(expr, "array_zero", False):      # array_new(): todo en cero
+            elem, n = self.structs[expr.array_type.name].array
+            v.items = [self._zero_of(elem.name) for _ in range(n)]
+            return v
         for e in expr.elems:
             v.push(self.eval(e, env))
         return v
@@ -2013,6 +2104,9 @@ class Interpreter:
                         f"índice fuera de rango: {idx} (longitud {len(obj.items)})")
                 )
             return obj.items[idx]
+        if isinstance(obj, ScarGpuVec):
+            self._local_names.launch.touch(obj, idx, False)
+            return obj.items[idx]
         if not isinstance(obj, str):
             raise ScarRuntimeError(tr(f"invalid indexing: expected str, got {type(obj).__name__}",
                 f"indexado inválido: se esperaba str, se dio {type(obj).__name__}"))
@@ -2029,7 +2123,10 @@ class Interpreter:
             raise ScarRuntimeError(tr("spawn requires a call to a task function",
                 "spawn requiere una llamada a función tipo task"))
         arg_values = [self.eval(a, env) for a in call.args]
-        return self.spawn_task(call.callee.name, arg_values)
+        handle = self.spawn_task(call.callee.name, arg_values)
+        if expr.in_lend:
+            self.ctx.lends[-1].append(handle)
+        return handle
 
     def _eval_PrintExpr(self, expr, env: Environment):
         # Cada argumento se pasa a texto apenas se evalúa (lo encontró
@@ -2054,7 +2151,7 @@ class Interpreter:
         if isinstance(expr.callee, Ident):
             fname = expr.callee.name
             arg_values = [self.eval(a, env) for a in expr.args]
-            if fname not in _SPECIAL_CALLS:
+            if fname not in _SPECIAL_CALLS and not expr.math_f32:
                 # lo de siempre al final de esta función, sin comparar el nombre
                 # con cada uno de los especiales de abajo
                 return self._call_by_name(fname, arg_values, env, expr)
@@ -2091,6 +2188,8 @@ class Interpreter:
                 return None
             if fname == "arg":
                 return self._builtin_arg(arg_values[0])
+            if expr.math_f32:
+                return F32(MATH_F32_FNS[fname](*map(float, arg_values)))
             if fname in ("abs", "min", "max"):
                 return _abs_min_max(fname, arg_values, expr.int_type)
             if fname in ("wrapping_add", "wrapping_sub", "wrapping_mul"):
@@ -2144,61 +2243,101 @@ class Interpreter:
             return v.items.base, v.items.from_pos, len(v.items)
         return v.items, 0, len(v.items)
 
+    def _gpu_launch(self, g, expr, env):
+        """g.launch(f, n, args...): f para i = 0..n-1, en orden, con la revisión de choques: el resultado
+        no puede depender del orden, porque en la tarjeta van todas a la vez."""
+        name = expr.args[0].name
+        n = int(self.eval(expr.args[1], env))
+        args = [scar_copy_value(self.eval(a, env)) for a in expr.args[2:]]
+        if n < 0:
+            raise ScarRuntimeError(tr(f"gpu.launch: how many times cannot be negative ({n})",
+                                      f"gpu.launch: cuántas veces no puede ser negativo ({n})"))
+        if not g.can_work("launch", [a for a in args if isinstance(a, ScarGpuVec)]):
+            return None
+        if self.gpu_writes is None:
+            self.gpu_writes = gpu_fn.written_params(self.functions)
+        watched = [args[k - 1] for k in self.gpu_writes[name] if k > 0]
+        launch = self._local_names.launch = _Launch(watched)
+        try:
+            for i in range(n):
+                launch.i = i
+                self.call_function(name, [i] + [a if isinstance(a, ScarGpuVec) else scar_copy_value(a) for a in args])
+        except ScarRuntimeError as e:
+            line = getattr(e.stmt, "line", None)
+            file = getattr(e.stmt, "source_file", None)
+            where = (f"{os.path.basename(file)}, " if file else "") + tr(f"line {line}", f"línea {line}")
+            raise ScarRuntimeError(f"{e} (gpu fn {name}, {where}, i = {launch.i})") from None
+        finally:
+            self._local_names.launch = None
+        return None
+
     def _eval_gpu(self, expr, env):
-        """g.metodo(...) de una Gpu (el checker marca la llamada con gpu_call)."""
-        self.eval(expr.obj, env)
+        """g.metodo(...) de una Gpu (el checker marca la llamada con gpu_call). Los chequeos, su
+        orden y sus mensajes son los de native/runtime/gpu.c."""
+        g = self.eval(expr.obj, env)
         m = expr.method
         if m == "device_name":
-            return tr("CPU (the interpreter)", "CPU (el intérprete)")
+            return tr("CPU (the interpreter)", "CPU (el intérprete)") if g.is_open() else tr("closed", "cerrada")
         if m == "on_gpu":
             return False
-        if m == "wait":
+        if m == "close":
+            g.close()
             return None
+        if m == "launch":
+            return self._gpu_launch(g, expr, env)
+        if m == "wait":
+            err = g.begin(m)
+            return Ok(0) if err is None else err
         if m == "zeros":
             n = int(self.eval(expr.args[0], env))
             if n < 0:
                 raise ScarRuntimeError(tr(f"gpu.zeros: the length cannot be negative ({n})",
                                           f"gpu.zeros: el largo no puede ser negativo ({n})"))
-            return ScarGpuVec([_gpu_zero(expr.gpu_elem)] * n)
+            err = g.begin(m, new=n)
+            return Ok(ScarGpuVec([_gpu_zero(expr.gpu_elem)] * n, g)) if err is None else err
         if m == "upload":
             xs, xa, xn = self._live_side(expr.args[0], env)
-            return ScarGpuVec(list(xs[xa:xa + xn]))
-        if m == "upload_into":
+            err = g.begin(m, new=xn)
+            return Ok(ScarGpuVec(list(xs[xa:xa + xn]), g)) if err is None else err
+        if m in ("upload_into", "download_into"):
             gv = self.eval(expr.args[0], env)
             xs, xa, xn = self._live_side(expr.args[1], env)
             if xn != len(gv.items):
-                raise ScarRuntimeError(tr(f"gpu.upload_into: the lengths are different (GpuVec {len(gv.items)}, "
-                                          f"Vec {xn})",
-                                          f"gpu.upload_into: los largos son distintos (GpuVec {len(gv.items)}, "
-                                          f"Vec {xn})"))
-            gv.items[:] = xs[xa:xa + xn]
-            return None
+                raise ScarRuntimeError(tr(f"gpu.{m}: the lengths are different (GpuVec {len(gv.items)}, Vec {xn})",
+                                          f"gpu.{m}: los largos son distintos (GpuVec {len(gv.items)}, Vec {xn})"))
+            err = g.begin(m)
+            if err is not None:
+                return err
+            g.own(gv, m)
+            if m == "upload_into":
+                gv.items[:] = xs[xa:xa + xn]
+            else:
+                xs[xa:xa + xn] = gv.items
+            return Ok(xn)
         if m == "download":
-            out = ScarVec()
-            out.items = list(self.eval(expr.args[0], env).items)
-            return out
-        if m == "download_into":
             gv = self.eval(expr.args[0], env)
-            xs, xa, xn = self._live_side(expr.args[1], env)
-            if xn != len(gv.items):
-                raise ScarRuntimeError(tr(f"gpu.download_into: the lengths are different (GpuVec {len(gv.items)}, "
-                                          f"Vec {xn})",
-                                          f"gpu.download_into: los largos son distintos (GpuVec {len(gv.items)}, "
-                                          f"Vec {xn})"))
-            xs[xa:xa + xn] = gv.items
-            return None
+            err = g.begin(m)
+            if err is not None:
+                return err
+            g.own(gv, m)
+            out = ScarVec()
+            out.items = list(gv.items)
+            return Ok(out)
         if m == "accumulate_product":
             c, a, b = (self.eval(x, env) for x in expr.args[:3])
             mm, k, n = (int(self.eval(x, env)) for x in expr.args[3:6])
-            _accumulate_product((c.items, 0, len(c.items)), (a.items, 0, len(a.items)),
-                                (b.items, 0, len(b.items)), mm, k, n, "f32")
+            spans = [(x.items, 0, len(x.items)) for x in (c, a, b)]
+            _accumulate_product_check(*spans, mm, k, n)
+            if g.can_work(m, (c, a, b)):
+                _accumulate_product(*spans, mm, k, n, "f32")
             return None
         if m == "accumulate_product_strided":
             c, a, b = (self.eval(x, env) for x in expr.args[:3])
             ps, pa, pn = self._live_side(expr.args[3], env)
             p = [int(x) for x in ps[pa:pa + pn]]
             _gpu_strided_check(p, len(c.items), len(a.items), len(b.items), a is c, b is c)
-            _gpu_strided(c.items, a.items, b.items, p)
+            if g.can_work(m, (c, a, b)):
+                _gpu_strided(c.items, a.items, b.items, p)
             return None
         raise ScarRuntimeError(tr(f"Gpu has no method '.{m}()'", f"Gpu no tiene método '.{m}()'"))
 
@@ -2428,6 +2567,10 @@ class Interpreter:
                 return Ok(ScarSocket(conn))
 
     def call_method(self, obj, method, args):
+        if isinstance(obj, ScarGpuVec) and method == "set":      # v[i] = x en una gpu fn
+            self._local_names.launch.touch(obj, args[0], True)
+            obj.items[args[0]] = args[1]
+            return None
         # Vec, str y Map primero: son casi todas las llamadas a métodos. Ningún
         # tipo de estos hereda de otro, así que el orden no cambia qué rama toma
         # cada objeto: solo cuántos isinstance hace antes de llegar.
@@ -2568,6 +2711,7 @@ Interpreter._STMT_DISPATCH = {
     ExprStmt: Interpreter._exec_ExprStmt,
     AssignStmt: Interpreter._exec_AssignStmt,
     IfStmt: Interpreter._exec_IfStmt,
+    LendStmt: Interpreter._exec_LendStmt,
     WhileStmt: Interpreter._exec_WhileStmt,
     ForStmt: Interpreter._exec_ForStmt,
 }
@@ -2577,6 +2721,7 @@ Interpreter._EVAL_DISPATCH = {
     StrLit: Interpreter._eval_StrLit,
     BoolLit: Interpreter._eval_BoolLit,
     Ident: Interpreter._eval_Ident,
+    ConstTable: Interpreter._eval_ConstTable,
     UnaryOp: Interpreter._eval_UnaryOp,
     BinOp: Interpreter._eval_BinOp,
     StructLit: Interpreter._eval_StructLit,
@@ -2749,11 +2894,8 @@ def _accumulate(xs, xa, ys, already, n, k, kind):
             xs[xa + i] = xs[xa + i] + k * ys[already + i]
 
 
-def _accumulate_product(c, a, b, m, k, n, kind):
-    """c.accumulate_product(a, b, m, k, n): c (m x n) += a (m x k) · b (k x n), fila
-    por fila. Cada c[i][j] suma sus k productos en orden (p = 0, 1, ...); en f32,
-    cada producto y cada suma redondeados a 32 bits. Es exactamente lo que hace el
-    mosaico de scar_vec_accumulate_product_* del nativo, elemento por elemento."""
+def _accumulate_product_check(c, a, b, m, k, n):
+    """Las medidas y los largos de accumulate_product, y que c no se pise con a ni con b."""
     (cs, ca, cn), (as_, aa, an), (bs, ba, bn) = c, a, b
     if m < 0 or k < 0 or n < 0:
         raise ScarRuntimeError(tr(f"accumulate_product: m, k and n cannot be negative ({m}, {k} and {n})",
@@ -2769,6 +2911,15 @@ def _accumulate_product(c, a, b, m, k, n, kind):
     if overwrites(as_, aa, an) or overwrites(bs, ba, bn):
         raise ScarRuntimeError(tr("accumulate_product: c cannot overlap with a or b",
             "accumulate_product: c no puede pisarse con a ni con b"))
+
+
+def _accumulate_product(c, a, b, m, k, n, kind):
+    """c.accumulate_product(a, b, m, k, n): c (m x n) += a (m x k) · b (k x n), fila
+    por fila. Cada c[i][j] suma sus k productos en orden (p = 0, 1, ...); en f32,
+    cada producto y cada suma redondeados a 32 bits. Es exactamente lo que hace el
+    mosaico de scar_vec_accumulate_product_* del nativo, elemento por elemento."""
+    _accumulate_product_check(c, a, b, m, k, n)
+    (cs, ca, cn), (as_, aa, an), (bs, ba, bn) = c, a, b
     if kind == "f32":
         r = round_f32
         for i in range(m):
@@ -3383,6 +3534,14 @@ def _builtin_to_i64(x):
     return I64(int(x))
 
 
+# De un f32, un f32. Las cuatro de scar_math_f32.py son las de SCAR; la raíz de un f64 redondeada a f32 es
+# la correcta (53 bits alcanzan para 24), y las demás son las de f64, redondeadas (como el nativo).
+MATH_F32_FNS = {
+    "exp": scar_math_f32.exp, "ln": scar_math_f32.ln, "sin": scar_math_f32.sin, "cos": scar_math_f32.cos,
+    "pow": scar_math_f32.pow,
+    **{name: (lambda *a, name=name: round_f32(BUILTINS[name](*a))) for name in ("sqrt", "floor", "tan", "atan", "log10")},
+}
+
 BUILTINS = {
     # sqrt de un negativo es NaN, como sqrt() de C (math.sqrt lanza ValueError)
     "sqrt": lambda x: math.sqrt(x) if x >= 0 else math.nan,
@@ -3404,7 +3563,7 @@ BUILTINS = {
     "ln": scar_math.ln,
     "log10": _libm(math.log10, _ln_edge),
     "pow": _libm(math.pow, _pow_edge),
-    "floor": _libm(lambda x: float(math.floor(x)) if math.isfinite(x) else x, lambda x: x),
+    "floor": _libm(lambda x: (float(math.floor(x)) or x * 0.0) if math.isfinite(x) else x, lambda x: x),   # -0 queda
     "abs": _libm(math.fabs, lambda x: math.nan),
     # min/max: ver _abs_min_max (no pasan por acá; están para la lista de
     # builtins que comparan los tests)
@@ -3449,18 +3608,34 @@ BUILTINS = {
     "file_open": _builtin_file_open,
     "tcp_connect": _builtin_tcp_connect,
     "tcp_listen": _builtin_tcp_listen,
-    "gpu_open": lambda: _builtin_gpu_open(),
+    "gpu_open": lambda: _builtin_gpu_open("gpu_open"),
+    "gpu_open_cpu": lambda: _builtin_gpu_open("gpu_open_cpu"),
 }
 
 
 # ---------------- la GPU: Gpu y GpuVec ----------------
 #
 # El intérprete no usa la tarjeta: hace las mismas cuentas en la CPU, en el mismo orden que el
-# shader y que el respaldo en C del nativo, así los tres dan los mismos bits. Una sola Gpu por
-# proceso (como en el nativo); un GpuVec es una lista de f32.
+# shader y que el respaldo en C del nativo, así los tres dan los mismos bits. Una sola Gpu
+# abierta a la vez (como en el nativo); un GpuVec es una lista de números.
 
-_GPU_OPENED = {"done": False}
+_GPU = {"owner": None, "forced": None, "seen": 0}   # la Gpu abierta ahora (None: ninguna)
 _GPU_LOCK = threading.Lock()
+
+
+def _gpu_forced(memory):
+    """SCAR_GPU_FAIL=n (la n-ésima llamada que mueve datos o espera falla como si hubiera fallado
+    la tarjeta) o memory:n (el n-ésimo GpuVec no encuentra memoria): lo mismo que el nativo."""
+    if _GPU["forced"] is None:
+        t = os.environ.get("SCAR_GPU_FAIL", "")
+        mem = t.startswith("memory:")
+        digits = re.match(r"\s*[+]?(\d+)", t[7:] if mem else t)
+        _GPU["forced"] = (mem, int(digits.group(1)) if digits else 0)
+    want_memory, want = _GPU["forced"]
+    if not want or memory != want_memory:
+        return False
+    _GPU["seen"] += 1
+    return _GPU["seen"] == want
 
 
 def _gpu_zero(elem):
@@ -3469,29 +3644,115 @@ def _gpu_zero(elem):
 
 
 class ScarGpu:
-    """La Gpu de gpu_open(): un handle, como un Socket (el checker no deja que dos tareas la
-    tengan a la vez)."""
+    """La Gpu de gpu_open(): un handle, como un File (el checker no deja que dos tareas la
+    tengan a la vez). Abierta mientras sea la dueña; close() deja que otra la abra."""
+    def __init__(self):
+        self.why = None   # por qué falló la tarjeta
+
     def __repr__(self):
         return "<gpu>"
 
+    def is_open(self):
+        return _GPU["owner"] is self
+
+    def close(self):
+        with _GPU_LOCK:
+            if self.is_open():
+                _GPU["owner"] = None
+
+    def begin(self, what, new=None):
+        """Antes de mover datos o esperar: None, o el Err si la Gpu está cerrada, falló, o no
+        hay memoria para el GpuVec nuevo de `new` números."""
+        if not self.is_open():
+            return Err(tr(f"gpu.{what}: the Gpu is closed", f"gpu.{what}: la Gpu está cerrada"))
+        with _GPU_LOCK:
+            if _gpu_forced(False):
+                self.why = self.why or "SCAR_GPU_FAIL"
+            if self.why:
+                return Err(tr(f"gpu.{what}: the card failed: {self.why}", f"gpu.{what}: falló la tarjeta: {self.why}"))
+            if new is not None and _gpu_forced(True):
+                return Err(tr(f"gpu.{what}: there is no memory for {new} numbers",
+                              f"gpu.{what}: no hay memoria para {new} números"))
+        return None
+
+    def own(self, gv, what):
+        """Un GpuVec trabaja con la Gpu que lo hizo."""
+        if gv.gpu is not self:
+            raise ScarRuntimeError(tr(f"gpu.{what}: this GpuVec was made by another Gpu (one that was closed)",
+                                      f"gpu.{what}: este GpuVec lo hizo otra Gpu (una que se cerró)"))
+
+    def can_work(self, what, gvs):
+        """Antes de un producto, que no da un Result: usarlo cerrada es un error del programa; si
+        la tarjeta falló no se hace, y lo dice la próxima llamada que mueva datos o espere."""
+        if not self.is_open():
+            raise ScarRuntimeError(tr(f"gpu.{what}: the Gpu is closed", f"gpu.{what}: la Gpu está cerrada"))
+        for gv in gvs:
+            self.own(gv, what)
+        return self.why is None
+
+
+class _Launch:
+    """La revisión de choques de un launch: en un GpuVec que la gpu fn escribe, una posición que
+    escribe un i no la puede leer ni escribir otro. Por posición: quién la escribió y los dos primeros
+    que la leyeron (con dos basta para saber que hay otro)."""
+    __slots__ = ("i", "seen")
+
+    def __init__(self, written):
+        self.i = 0
+        self.seen = {id(v): ({}, {}, {}) for v in written}
+
+    def touch(self, v, x, write):
+        n = len(v.items)
+        if not 0 <= x < n:
+            raise ScarRuntimeError(tr(f"index out of range: {x} (length {n})",
+                                      f"índice fuera de rango: {x} (longitud {n})"))
+        seen = self.seen.get(id(v))
+        if seen is None:
+            return
+        writer, first, second = seen
+        i = self.i
+        w = writer.get(x)
+        if w is not None and w != i:
+            raise ScarRuntimeError(tr(
+                f"clash: i = {w} writes position {x} of a GpuVec and i = {i} {'writes' if write else 'reads'} it too: on "
+                f"the card they go at the same time and the result would change",
+                f"choque: i = {w} escribe la posición {x} de un GpuVec e i = {i} también la "
+                f"{'escribe' if write else 'lee'}: en la tarjeta van a la vez y el resultado cambiaría"))
+        if write:
+            r = first.get(x)
+            if r is not None and r == i:
+                r = second.get(x)
+            if r is not None:
+                raise ScarRuntimeError(tr(
+                    f"clash: i = {r} reads position {x} of a GpuVec and i = {i} writes it: on the card they go at the "
+                    f"same time and the result would change",
+                    f"choque: i = {r} lee la posición {x} de un GpuVec e i = {i} la escribe: en la tarjeta van a la "
+                    f"vez y el resultado cambiaría"))
+            writer[x] = i
+        elif first.setdefault(x, i) != i:
+            second.setdefault(x, i)
+
 
 class ScarGpuVec:
-    """Un GpuVec: números f32 "en la tarjeta". Como un Shared, una referencia: no se copia al
-    pasarlo (scar_copy_value lo deja igual)."""
-    def __init__(self, items):
+    """Un GpuVec: números "en la tarjeta". Como un Shared, una referencia: no se copia al
+    pasarlo (scar_copy_value lo deja igual). `gpu`: la que lo hizo."""
+    def __init__(self, items, gpu):
         self.items = items
+        self.gpu = gpu
 
     def __repr__(self):
         return "<gpuvec>"
 
 
-def _builtin_gpu_open():
+def _builtin_gpu_open(name):
     with _GPU_LOCK:
-        if _GPU_OPENED["done"]:
-            return Err(tr("gpu_open: the GPU already has an owner (gpu_open() works once per process)",
-                          "gpu_open: la GPU ya tiene dueña (gpu_open() anda una vez por proceso)"))
-        _GPU_OPENED["done"] = True
-    return Ok(ScarGpu())
+        if _GPU["owner"] is not None:
+            return Err(tr(f"{name}: the Gpu is already open, and it has one owner at a time: g.close() lets it "
+                          "be opened again",
+                          f"{name}: la Gpu ya está abierta, y tiene una dueña a la vez: con g.close() se puede "
+                          "volver a abrir"))
+        _GPU["owner"] = ScarGpu()
+        return Ok(_GPU["owner"])
 
 
 # Los 20 números de accumulate_product_strided, en orden (los de la herramienta y el shader)

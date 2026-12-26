@@ -402,31 +402,39 @@ Entrenar una red grande en la CPU tarda horas; casi todo el tiempo se va en prod
 matrices, que la tarjeta gráfica hace muchas veces más rápido. `gpu_open()` da la tarjeta:
 
 ```scar
+fn producto(g: Gpu) -> Result<Vec<f32>> {
+    let a = g.upload([1.0, 2.0, 3.0, 4.0])?    # 2x2, fila por fila
+    let b = g.upload([5.0, 6.0, 7.0, 8.0])?
+    let c: GpuVec<f32> = g.zeros(4)?
+    g.accumulate_product(c, a, b, 2, 2, 2)     # c += a·b
+    return g.download(c)
+}
+
 fn main() {
     match gpu_open() {
         Ok(g) => {
-            let a = g.upload([1.0, 2.0, 3.0, 4.0])    # 2x2, fila por fila
-            let b = g.upload([5.0, 6.0, 7.0, 8.0])
-            let c: GpuVec<f32> = g.zeros(4)
-            g.accumulate_product(c, a, b, 2, 2, 2)    # c += a·b
-            print(g.download(c))                      # [19.0, 22.0, 43.0, 50.0]
+            print(producto(g))                 # Ok([19.0, 22.0, 43.0, 50.0])
+            g.close()
         }
         Err(e) => { print(e) }
     }
 }
 ```
 
-- `Gpu` es la tarjeta, **una sola por proceso**: el segundo `gpu_open()` da `Err`. Como un
-  `Socket`, se mueve: se la puede dar a una tarea (la tarea dueña) y quien la dio ya no la usa.
+- `Gpu` es la tarjeta, con **una dueña a la vez**. Funciona como un `File`: se cierra con
+  `g.close()` (no se cierra sola), un segundo `gpu_open()` da `Err` mientras esté abierta, y
+  usarla cerrada da `Err`. Como un `Socket`, se mueve: se la puede dar a una tarea (la tarea
+  dueña) y quien la dio ya no la usa.
 - `GpuVec<f32>` son números `f32` en la memoria de la tarjeta (también hay `GpuVec<u32>` y
-  `GpuVec<i32>`). La CPU no los indexa: se crean con `g.upload(v)` o con `g.zeros(n)`
-  (escribiendo el tipo: `let x: GpuVec<f32> = g.zeros(n)`), se cambian con
-  `g.upload_into(x, v)` y se leen con `g.download(x)`, que da un `Vec`, o con
-  `g.download_into(x, v)`, que llena un `Vec` que ya existe (del mismo largo). Como un `Shared` (§9.8), copiar uno no copia los
-  números: es otra referencia a los mismos, y la memoria se suelta con la última. Puede ir en
-  un campo de struct (los pesos de una capa).
+  `GpuVec<i32>`). La CPU no los indexa: se crean con `g.upload(v)?` o con `g.zeros(n)?`
+  (escribiendo el tipo: `let x: GpuVec<f32> = g.zeros(n)?`), se cambian con
+  `g.upload_into(x, v)?` y se leen con `g.download(x)?`, que da un `Vec`, o con
+  `g.download_into(x, v)?`, que llena un `Vec` que ya existe (del mismo largo). Como un `Shared`
+  (§9.8), copiar uno no copia los números: es otra referencia a los mismos, y la memoria se
+  suelta con la última. Puede ir en un campo de struct (los pesos de una capa), en un `Option` y
+  en un `Result`. Cambiar dos de lugar no copia nada: `let t = q.a`, `q.a = q.b`, `q.b = t`.
 - Las cuentas no se esperan: se mandan juntas a la tarjeta cuando hace falta un número en la
-  CPU (`download`, `upload_into` o `g.wait()`). El programa se lee como si cada línea terminara
+  CPU (`download`, `upload_into` o `g.wait()?`). El programa se lee como si cada línea terminara
   en su lugar.
 - `g.accumulate_product_strided(c, a, b, pasos)` hace muchos productos en un solo envío, con
   cada matriz en su lugar por pasos: 20 números (`nz1, m, k, n, nz2` y, para a, b y c, el
@@ -440,6 +448,106 @@ la salida es la misma, bit a bit. El binario usa la tarjeta solo si promete cons
 subnormales, el signo del cero y el redondeo al más cercano; si no (o sin tarjeta), calcula en
 la CPU. `SCAR_GPU=cpu` fuerza la CPU y `SCAR_GPU=nombre` elige una tarjeta por su nombre.
 `g.device_name()` dice cuál quedó y `g.on_gpu()` si es una tarjeta.
+
+El programa también puede elegir la CPU: `gpu_open_cpu()` da la misma `Gpu`, pero que calcula ahí aunque haya
+tarjeta. Sirve cuando a la tarjeta no le alcanza la memoria: `zeros` da un `Err`, la tarjeta sigue sana y
+`gpu_open()` la volvería a dar. Se cierra esa `Gpu`, se abre la de la CPU y se sigue, con los mismos números:
+
+```scar
+fn cuenta(g: Gpu, n: i32) -> Result<f32> {
+    let v: GpuVec<f32> = g.zeros(n)?
+    return Ok(g.download(v)?.sum())
+}
+
+fn como_se_pueda(n: i32) -> Result<f32> {
+    let g = gpu_open()?
+    let r = cuenta(g, n)
+    g.close()
+    if r.is_ok() { return r }
+    let c = gpu_open_cpu()?
+    let r2 = cuenta(c, n)
+    c.close()
+    return r2
+}
+
+fn main() -> Result<i32> {
+    print(como_se_pueda(1000)?)
+    return Ok(0)
+}
+```
+
+```
+0.0
+```
+
+### Tu propia cuenta en la tarjeta: `gpu fn`
+
+Lo que no es un producto de matrices se escribe como una `gpu fn`: una función que corre una vez
+por cada `i`, todas a la vez en la tarjeta. `g.launch(f, n, ...)` la corre para `i = 0..n-1`:
+
+```scar
+gpu fn suavizar(i: i32, sale: GpuVec<f32>, entra: GpuVec<f32>, peso: f32) {
+    let n = entra.len()
+    let izq = if i == 0 { entra[i] } else { entra[i - 1] }
+    let der = if i == n - 1 { entra[i] } else { entra[i + 1] }
+    sale[i] = entra[i] * peso + (izq + der) * 0.5 * (1.0 - peso)
+}
+
+fn main() -> Result<i32> {
+    let g = gpu_open()?
+    let entra: GpuVec<f32> = g.upload([0.0, 4.0, 0.0, 8.0])?
+    let sale: GpuVec<f32> = g.zeros(4)?
+    g.launch(suavizar, 4, sale, entra, 0.5)
+    print(g.download(sale)?)     # [1.0, 2.0, 3.0, 6.0]
+    g.close()
+    return Ok(0)
+}
+```
+
+- El primer parámetro es la vuelta, `i: i32`. Los demás son `i32`, `u32`, `f32`, `bool`, structs y
+  `Array` de esos (cada `i` recibe su copia) y `GpuVec`, que adentro sí se leen y se escriben
+  con `v[x]`. Lo que se lanza no devuelve nada: deja su resultado en un `GpuVec`.
+- Adentro es SCAR de siempre: `let`, `if`, `for`, `while`, `return`, las cuentas de enteros (que
+  dan un `panic` si se pasan, como afuera) y de `f32`, cada una redondeada; `min`, `max`, `abs`,
+  `sqrt`, `floor`, `exp`, `ln`, `sin`, `cos`, `pow`, las conversiones `to_f32`/`to_i32`/`to_u32`, `bits_f32`/`f32_from_bits` y `wrapping_add`/
+  `wrapping_mul` de `u32`. Puede llamar a otras `gpu fn` (que devuelvan un valor), pero no a sí
+  misma: la tarjeta no tiene pila. No hay textos, `print`, `Vec`, `f64` ni tareas; el compilador
+  dice cuál.
+- **Que el orden no cambie nada.** En la tarjeta las `i` van a la vez, así que en un `GpuVec` que
+  la `gpu fn` escribe, lo que escribe una `i` no lo puede leer ni escribir otra. Leer lo que nadie
+  escribe (como `entra` arriba) está bien. Si pasa, es un `panic` que dice dónde y con qué `i`:
+  `choque: i = 0 escribe la posición 0 de un GpuVec e i = 1 también la escribe: ... (gpu fn f,
+  línea 2, i = 1)`. Un índice fuera de rango o un desborde dicen lo mismo al final. Para algo
+  que necesita leer al vecino que cambia, se separa en turnos: un `launch` escribe las celdas
+  pares y el siguiente las impares.
+- Da los mismos bits en el intérprete, en el binario sin tarjeta y en la tarjeta. En la tarjeta
+  `launch` no espera: un índice fuera de rango o un desborde se ven, con el mismo mensaje, en la
+  próxima llamada que mueva datos, espere o cierre. Los choques los buscan el intérprete y la CPU:
+  prueba tu programa con `SCAR_GPU=cpu` antes de confiar en la tarjeta.
+- Sin tarjeta, un `launch` se reparte entre los núcleos de la CPU, con los mismos bits y los mismos errores:
+  no hace falta otra copia del código para ese caso. `SCAR_GPU_THREADS=n` dice cuántos hilos (1: uno
+  solo). Si la `gpu fn` toca sus listas solo en `v[i]` (o `v[4*i + 1]` y parecidos), el compilador ve que
+  no puede haber choques y no gasta en buscarlos.
+- Un decimal en una cuenta con enteros es un `f64`, que la tarjeta no tiene: `to_f32(i) * 0.1` en vez de
+  `i * 0.1`.
+- `scar build --fast` no revisa los choques ni los índices, como con un `Vec`: solo para un programa ya
+  probado. Con un choque, el resultado cambia de una corrida a otra, también en la CPU.
+
+**Cuando la tarjeta falla.** Una tarjeta puede quedarse sin memoria o dejar de responder, y eso
+no es un error del programa: lo que mueve datos o espera da un `Result`, como un `File`.
+
+- **No hay memoria** para un `GpuVec` nuevo: `zeros` o `upload` da `Err`, y la `Gpu` sigue
+  sirviendo.
+- **Falló la tarjeta**: todo da `Err` hasta cerrarla. Si falla en medio de un producto, que no da
+  un `Result`, lo dice la próxima llamada que mueva datos o espere. Lo que había en sus `GpuVec` se
+  perdió; después de `g.close()`, `gpu_open()` da la CPU por el resto del programa, con los mismos
+  bits. Un entrenamiento que guarda sus pesos en un `Vec` cada tanto los vuelve a subir y sigue
+  desde ahí.
+
+Los errores del programa siguen siendo un `panic`: un largo que no calza, una posición que se pasa,
+un `GpuVec` de una `Gpu` que se cerró. Para probar qué hace un programa cuando la tarjeta falla,
+`SCAR_GPU_FAIL=3` hace fallar la tercera operación que mueve datos o espera, y
+`SCAR_GPU_FAIL=memory:3` deja sin memoria al tercer `GpuVec`: igual con tarjeta y sin ella.
 
 ## 17.7 Ejercicios
 
@@ -456,3 +564,5 @@ la CPU. `SCAR_GPU=cpu` fuerza la CPU y `SCAR_GPU=nombre` elige una tarjeta por s
    sin que haya recogido el primero. ¿Qué devuelve `inject_chan`?
 6. Con `neuronalgames`, cambia la capa oculta de §17.5 a 2 neuronas y después a
    1. ¿Desde cuántas aprende el XOR?
+7. En la `gpu fn suavizar` de §17.6, haz que escriba en `entra` en vez de en `sale`. ¿Qué dice el
+   programa, y por qué el resultado dependería del orden en la tarjeta?

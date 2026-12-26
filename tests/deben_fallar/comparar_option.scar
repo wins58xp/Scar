@@ -1,0 +1,6 @@
+# espera: un valor de tipo Option<i32> no se compara con '==': para mirar adentro, usa match
+fn main() {
+    let a: Option<i32> = Some(1)
+    let b: Option<i32> = Some(1)
+    print(a == b)
+}

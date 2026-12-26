@@ -25,11 +25,11 @@ checker lo usa en cada llamada: el mismo Vec no puede llegar además por otro
 parámetro que le cambie el largo.
 """
 from i18n import tr
-from types_ import vec_arg_is_read
+from types_ import is_array_name, vec_arg_is_read
 from parser import (
     AssignStmt, BinOp, Block, Call, ExprStmt, FieldAccess, FnDecl, ForStmt, Ident, IfStmt,
     IndexExpr, LetStmt, MethodCall, Node, NumLit, PrintExpr, ReturnStmt, SliceExpr, UnaryOp,
-    WhileStmt, child_nodes, ArrayLit, StructLit, ExprStmt, IfExpr,
+    SpawnExpr, WhileStmt, child_nodes, ArrayLit, StructLit, ExprStmt, IfExpr,
 )
 from types_ import SCALAR_TYPES  # familias de tipos (types_.py)
 
@@ -249,7 +249,17 @@ def _declares(node, name):
     return False
 
 
-class _Slice:
+class _Note:
+    """Lo que este análisis anota en un nodo (`_view`, `_carry`). Es información sobre la variable,
+    no parte del nodo: una copia del nodo la comparte. Sin esto, copiar un nombre copiaba también
+    el resto de su bloque (`rest`), que es medio programa."""
+    __slots__ = ()
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class _Slice(_Note):
     __slots__ = ("name_str", "line_no", "sources_list", "by_for", "text_str", "mutable", "rest", "over", "by_call")
 
     def __init__(self, name, line, sources, by_for=None, mutable=False):
@@ -379,6 +389,10 @@ class _Walk:
             for j, a in enumerate(node.args):
                 self.look(a, ("arg_metodo", node, j))
             return
+        if isinstance(node, SpawnExpr) and isinstance(node.call, Call):
+            for j, a in enumerate(node.call.args):
+                self.look(a, _READS if j in node.lent else ("arg_fn", node.call, j))
+            return
         if isinstance(node, Call):
             if not isinstance(node.callee, Ident):
                 self.look(node.callee, ("valor", node))
@@ -423,7 +437,7 @@ class _FixedOnly(_Walk):
         self.fixed = False
 
 
-class _Carrier:
+class _Carrier(_Note):
     """Una variable (un struct, un Vec) que guarda pedazos adentro (2.5c): `let c
     = Capa { w: params[0..4] }`, `red.push(c)`. `directas`: (ruta adentro de la
     variable, camino del Vec que mira, nodo); `incluye`: (ruta, otro portador que
@@ -1772,6 +1786,8 @@ class _Still(_Walk):
                 return
             if m in ("set", "replace") and t is not None and t.name == "Vec" and t.args and _is_number(t.args[0]):
                 return
+            if m == "set" and is_array_name(t):
+                return  # `caja[i] = x` en un Array: ni cambia de largo ni suelta nada
             if t is not None and t.name not in ("Vec", "Map") and t.name not in self.structs:
                 return  # un método de un str, de un canal...: no toca ningún Vec
             return self._drop(k, node, cam, tr(f"calls .{m}() on {{}}", f"le hace .{m}() a {{}}"))
@@ -1789,6 +1805,8 @@ class _Still(_Walk):
             return self._drop(k, node, cam, tr(f"passes {{}} to {fname or 'a function'}(), which may change it",
                 f"le pasa {{}} a {fname or 'una función'}(), que puede cambiarlo"))
         if que == "pedazo":
+            if is_array_name(t):
+                return  # `for x in caja`: el arreglo no cambia de largo ni suelta nada
             if t is not None and t.name == "Vec" and t.args and _is_number(t.args[0]):
                 return  # un pedazo de un Vec de números nunca le cambia el largo
             out = ctx[2]

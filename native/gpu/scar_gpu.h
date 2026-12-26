@@ -60,7 +60,10 @@ ScarGpuBuffer *scar_gpu_buffer_new(size_t bytes);
  * las matrices de un entrenamiento). Si la tarjeta no tiene memoria propia (lavapipe), queda
  * en la que haya. */
 ScarGpuBuffer *scar_gpu_buffer_new_device(size_t bytes);
-/* Copian bytes entre la CPU y un buffer (cualquiera de los dos tipos), esperando a que termine. */
+/* Copian bytes entre la CPU y un buffer (cualquiera de los dos tipos), esperando a que termine.
+ * 0 si anduvo; SCAR_GPU_SIN_MEMORIA si no hubo memoria para el buffer de paso (no se tocó nada y
+ * la tarjeta sigue bien); -1 si falló la tarjeta: desde ahí todo da -1 hasta scar_gpu_close(). */
+#define SCAR_GPU_SIN_MEMORIA (-2)
 int scar_gpu_upload(ScarGpuBuffer *dst, const void *src, size_t bytes);
 int scar_gpu_download(ScarGpuBuffer *src, void *dst, size_t bytes);
 void *scar_gpu_buffer_data(ScarGpuBuffer *b);   /* puntero para la CPU; NULL en uno de VRAM */
@@ -85,6 +88,25 @@ int scar_gpu_run(ScarGpuProgram *p, ScarGpuBuffer *const *buffers, int n_buffers
 int scar_gpu_record(ScarGpuProgram *p, ScarGpuBuffer *const *buffers, int n_buffers,
                     const void *push, uint32_t push_bytes,
                     uint32_t groups_x, uint32_t groups_y, uint32_t groups_z);
+/* ---- las gpu fn de SCAR (spirv/gpu_fn.py arma el SPIR-V) ----
+ * El programa de una gpu fn con n_vecs GpuVec. checked: 0 con --fast (sin las comprobaciones que el
+ * C tampoco hace). NULL si esta tarjeta no puede correrla (pide más buffers de los que ve un shader)
+ * o no se pudo armar: scar_gpu_error() dice por qué, y la tarjeta sigue bien. */
+ScarGpuProgram *scar_gpu_launch_program(const uint32_t *spirv, size_t spirv_bytes, int n_vecs, int checked,
+                                        const void *tag);
+/* Graba f para i = 0..n-1. args: el largo de cada GpuVec y después los argumentos sueltos. Un
+ * lanzamiento largo se parte en varios envíos, midiendo cuánto tarda cada programa, para no pasar
+ * el límite de tiempo del driver ni congelar la pantalla. 0 si quedó grabado; SCAR_GPU_SIN_MEMORIA
+ * si no hubo memoria para los argumentos (no se grabó nada); -1 si falló la tarjeta. */
+int scar_gpu_launch(ScarGpuProgram *p, ScarGpuBuffer *const *vecs, const uint32_t *args, uint32_t n_args, uint32_t n);
+/* El primer error de una gpu fn en lo que ya corrió: el del lanzamiento más viejo y, en él, el del
+ * menor i. 1 si hay uno (y lo olvida); 0 si no. Con uno pendiente no se graba ningún lanzamiento. */
+typedef struct {
+    const void *tag;    /* el de scar_gpu_launch_program */
+    uint32_t i, site, a, b;
+} ScarGpuLaunchError;
+int scar_gpu_launch_error(ScarGpuLaunchError *e);
+
 /* Manda lo grabado y espera a que termine (sin nada grabado, no hace nada). */
 int scar_gpu_flush(void);
 

@@ -40,12 +40,16 @@ class Node:
     # El checker anota el tipo entero ("i32"/"i64") de un literal y de
     # cada cuenta entera (BinOp, '-' unario), y el valor de un `-N` plegado.
     int_type = None
+    math_f32 = False   # Call de sqrt, sin, ... con f32: da un f32 (types_.MATH_F32)
     # El intérprete guarda acá, la primera vez que evalúa el nodo, la función
     # que lo evalúa (o lo ejecuta, si es una sentencia) con su ampliación de tipo
     # ya resuelta (Interpreter._resolver_eval). Las marcas de arriba las pone el
     # checker antes de correr y no cambian, así que se resuelve una sola vez.
     _ev = None
     folded_literal = None
+    # El tipo de una constante (constants.py), en el literal que la reemplaza: es el suyo y no se
+    # adapta al que tiene al lado, a diferencia de un número escrito.
+    const_ty = None
     # Un literal usado como f32 (`let x: f32 = 0.5`, `x * 2.0` con x: f32):
     # el checker guarda acá su valor ya redondeado a f32 (types_.literal_f32).
     # En un '-' unario, que su literal es f32.
@@ -88,6 +92,14 @@ class UseDecl(Node):
     con el prefijo `gui.` (la última parte de la ruta)."""
     def __init__(self, path, name): self.route = path; self.name_str = name
 
+class ConstDecl(Node):
+    """`const LADO: i32 = 8`: un valor con nombre que se conoce al compilar. constants.py lo
+    calcula y cambia sus usos por el valor; nunca llega al checker ni a los backends."""
+    def __init__(self, name, expr, declared_type=None):
+        self.name = name; self.expr = expr; self.declared_type = declared_type
+
+    is_table = False   # una tabla ya calculada (constants.py): se queda en program.items
+
 class StructDecl(Node):
     def __init__(self, name, fields, type_params=None, type_bounds=None):
         # fields: lista de (nombre, TypeAnn)
@@ -100,7 +112,12 @@ class StructDecl(Node):
         # operaciones admite T (ver _type_param_bound_ops).
         self.type_bounds = type_bounds or {}
 
+    # (tipo del elemento, largo) si es un `Array<T, N>` (arrays.py); None en un struct del programa
+    array = None
+
 class FnDecl(Node):
+    is_gpu = False   # `gpu fn`
+    lent_params = frozenset()   # de una task: los que en algún spawn llegan prestados (lend.mark)
     def __init__(self, name, params, body, is_task=False, return_type=None, accepts=None, type_params=None, type_bounds=None):
         self.name = name; self.params = params; self.body = body
         self.is_task = is_task; self.return_type = return_type
@@ -282,6 +299,14 @@ class ExprStmt(Node):
 class IfStmt(Node):
     def __init__(self, cond, then_block, else_block): self.cond = cond; self.then_block = then_block; self.else_block = else_block
 
+class LendStmt(IfStmt):
+    """`lend a, b { ... }` (lend.py): adentro, a y b son de solo lectura y los `spawn` los prestan; al salir se
+    espera a las tareas del bloque. Es un `if true` con algo más: lo que mira sentencias (qué se mueve,
+    qué está vivo, qué se suelta) lo trata como a un bloque cualquiera."""
+    def __init__(self, lent_vars, body):
+        super().__init__(BoolLit(True), body, None)
+        self.lent_vars = lent_vars   # [Ident]
+
 class WhileStmt(Node):
     def __init__(self, cond, body): self.cond = cond; self.body = body
 
@@ -308,6 +333,10 @@ class BoolLit(Node):
 
 class Ident(Node):
     def __init__(self, name): self.name = name
+
+class ConstTable(Ident):
+    """El nombre de una tabla constante (`const V: Array<i32, 4> = [...]`) donde solo se la lee: `V[i]`,
+    `V.len()`, `for x in V`. Lo pone constants.py; en cualquier otro lugar la tabla ya es su `[...]`."""
 
 class BinOp(Node):
     def __init__(self, op, left, right): self.op = op; self.left = left; self.right = right
@@ -359,6 +388,9 @@ class IfExpr(Node):
         self.cond = cond; self.then_block = then_block; self.else_block = else_block
 
 class SpawnExpr(Node):
+    lent = frozenset()   # los argumentos que se prestan (lend.mark)
+    in_lend = False      # adentro de un `lend`, que la espera al terminar
+    alone = False        # `spawn f()` como sentencia: nadie se queda con su manija
     def __init__(self, call): self.call = call
 
 class TryExpr(Node):
@@ -583,7 +615,16 @@ class Parser:
                 f"en línea {t.line}"), t.line, t.col)
         return f"{first}.{t.value}"
 
+    def parse_const(self):
+        start_tok = self.expect("kw", "const")
+        name = self.expect("id").value
+        declared_type = self.parse_type() if self.match("sym", ":") else None
+        self.expect("sym", "=")
+        return ConstDecl(name, self.parse_expr(), declared_type).at(start_tok)
+
     def parse_item(self):
+        if self.check("kw", "const"):
+            return self.parse_const()
         if self.check("kw", "struct"):
             return self.parse_struct()
         if self.check("kw", "enum"):
@@ -592,6 +633,13 @@ class Parser:
             return self.parse_fn(is_task=False)
         if self.check("kw", "task"):
             return self.parse_fn(is_task=True)
+        if self.check("id", "gpu") and self.peek(1).kind == "kw" and self.peek(1).value == "fn":
+            # `gpu fn nombre(i: i32, ...)`: corre en la tarjeta (gpu_fn.py). `gpu` sigue siendo un nombre
+            # como cualquier otro en todos los demás lugares
+            self.advance()
+            decl = self.parse_fn(is_task=False)
+            decl.is_gpu = True
+            return decl
         if self.check("kw", "export"):
             # `export fn nombre(...)`: se puede llamar desde otro
             # lenguaje cuando el programa se compila como librería
@@ -617,6 +665,12 @@ class Parser:
                 return self.parse_extern_lib()
             return self.parse_extern_fn()
         t = self.peek()
+        if t.kind == "kw" and t.value == "let":
+            raise ParseError(
+                tr(f"outside a function there are no variables, only constants: "
+                f"const NAME = value, on line {t.line}",
+                    f"fuera de una función no hay variables, solo constantes: "
+                f"const NOMBRE = valor, en línea {t.line}"), t.line, t.col)
         if (t.kind == "id" and t.value in ("usar", "importar", "import", "incluir", "include", "require")
                 and self.peek(1).kind == "str"):
             raise ParseError(
@@ -931,6 +985,8 @@ class Parser:
             return ContinueStmt().at(self.advance())
         if self.check("kw", "if"):
             return self.parse_if()
+        if self.check("kw", "lend"):
+            return self.parse_lend()
         if self.check("kw", "while"):
             return self.parse_while()
         if self.check("kw", "for"):
@@ -1048,6 +1104,20 @@ class Parser:
                 blk.stmts[-1] = ExprStmt(_if_as_expr(blk.stmts[-1])).at(blk.stmts[-1])
         return IfExpr(cond, then_block, else_block).at(start_tok)
 
+    def parse_lend(self):
+        start_tok = self.peek()
+        self.expect("kw", "lend")
+        lent = []
+        while True:
+            t = self.expect("id")
+            lent.append(Ident(t.value).at(t))
+            if not self.match("sym", ","):
+                break
+        body = self.parse_block()
+        stmt = LendStmt(lent, body).at(start_tok)
+        stmt.cond.at(start_tok)
+        return stmt
+
     def parse_while(self):
         start_tok = self.peek()
         self.expect("kw", "while")
@@ -1147,14 +1217,7 @@ class Parser:
 
     # ---- Expressions (precedencia ascendente) ----
     def parse_expr(self):
-        return self.parse_try()
-
-    def parse_try(self):
-        start_tok = self.peek()
-        expr = self.parse_or()
-        while self.match("sym", "?"):
-            expr = TryExpr(expr).at(start_tok)
-        return expr
+        return self.parse_or()
 
     def parse_or(self):
         start_tok = self.peek()
@@ -1300,6 +1363,9 @@ class Parser:
                     expr = SliceExpr(expr, idx, until).at(start_tok)
                 else:
                     expr = IndexExpr(expr, idx).at(start_tok)
+            elif self.match("sym", "?"):
+                # se pega a lo que tiene a la izquierda, como una llamada: `1 + f()?` es `1 + (f()?)`
+                expr = TryExpr(expr).at(start_tok)
             else:
                 break
         return expr
@@ -1415,6 +1481,12 @@ class Parser:
 
         if t.kind == "eof":
             raise ParseError(_early_eof(t.line), t.line, t.col)
+        if t.kind == "kw" and t.value == "const":
+            raise ParseError(
+                tr(f"a constant goes outside the functions, next to them; in here, 'let' already gives a "
+                f"variable that does not change, on line {t.line}",
+                    f"una constante va fuera de las funciones, al lado de ellas; aquí adentro, 'let' ya da una "
+                f"variable que no cambia, en línea {t.line}"), t.line, t.col)
         raise ParseError(
             tr(f"unexpected expression {t.kind}:{t.value!r} on line {t.line}",
                 f"expresión inesperada {t.kind}:{t.value!r} en línea {t.line}"), t.line, t.col
@@ -1444,7 +1516,7 @@ def _if_as_expr(st):
 _NON_CHILD_ATTRS = ("line", "col", "promote_f64", "promote_i64", "promote_to", "int_type",
                        "folded_literal", "origin_type", "var_type", "source_file", "place_type",
                        "returns_str", "elem_type", "if_type", "seen_type", "replace_type",
-                       "lit_f32", "written", "_ev", "_for_x", "_for_text", "_from_for", "for_x", "for_v", "for_text", "from_for", "for_slice")
+                       "lit_f32", "written", "lent", "in_lend", "alone", "lent_params", "_ev", "_for_x", "_for_text", "_from_for", "for_x", "for_v", "for_text", "from_for", "for_slice")
 
 
 def child_nodes(node):
@@ -1587,6 +1659,8 @@ def _block_exits(block, count_break):
             return True
         if isinstance(stmt, BreakStmt):
             return count_break
+        if isinstance(stmt, LendStmt) and _block_exits(stmt.then_block, count_break):
+            return True
         if isinstance(stmt, IfStmt) and stmt.else_block is not None:
             if _block_exits(stmt.then_block, count_break) and _block_exits(stmt.else_block, count_break):
                 return True

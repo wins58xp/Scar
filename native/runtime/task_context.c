@@ -14,6 +14,73 @@ static struct timespec scar_abs_mono(double secs) {
     return ts;
 }
 
+// The seats (see TaskHandle): in blocks that stay, as many as tasks were alive at once.
+#define SCAR_SEATS 64
+typedef struct ScarSeatBlock { struct ScarSeatBlock *next; ScarTaskSeat seats[SCAR_SEATS]; } ScarSeatBlock;
+static ScarSeatBlock *scar_seat_blocks;
+static ScarTaskSeat *scar_seats_free;
+static pthread_mutex_t scar_seats_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void scar_seat_take(TaskContext *ctx) {
+    pthread_mutex_lock(&scar_seats_mu);
+    if (!scar_seats_free) {
+        ScarSeatBlock *b = calloc(1, sizeof *b);
+        if (!b) {
+            fputs(SCAR_TR("SCAR: out of memory launching a task\n", "SCAR: sin memoria para lanzar una tarea\n"), stderr);
+            exit(1);
+        }
+        b->next = scar_seat_blocks;
+        scar_seat_blocks = b;
+        for (int i = SCAR_SEATS - 1; i >= 0; i--) {
+            b->seats[i].next = scar_seats_free;
+            scar_seats_free = &b->seats[i];
+        }
+    }
+    ScarTaskSeat *seat = scar_seats_free;
+    scar_seats_free = seat->next;
+    pthread_mutex_unlock(&scar_seats_mu);
+    seat->ctx = ctx;
+    ctx->seat = seat;
+    atomic_fetch_add_explicit(&seat->state, 1, memory_order_release);   // the task itself
+}
+
+// The task of a handle, that does not go until scar_task_unpin; NULL if it is already gone.
+static TaskContext *scar_task_pin(TaskHandle h) {
+    uint64_t s = atomic_load_explicit(&h.seat->state, memory_order_relaxed);
+    do {
+        if ((uint32_t)(s >> 32) != h.turn || (uint32_t)s == 0) return NULL;
+    } while (!atomic_compare_exchange_weak_explicit(&h.seat->state, &s, s + 1, memory_order_acquire, memory_order_relaxed));
+    return h.seat->ctx;
+}
+
+static void scar_ctx_free(TaskContext *ctx);
+static void scar_task_unpin(TaskContext *ctx) {
+    ScarTaskSeat *seat = ctx->seat;
+    uint64_t s = atomic_load_explicit(&seat->state, memory_order_relaxed), after;
+    do {   // the last one out leaves the seat for the next turn
+        after = (uint32_t)s == 1 ? (uint64_t)((uint32_t)(s >> 32) + 1u) << 32 : s - 1;
+    } while (!atomic_compare_exchange_weak_explicit(&seat->state, &s, after, memory_order_acq_rel, memory_order_relaxed));
+    if ((uint32_t)s != 1) return;
+    scar_ctx_free(ctx);
+    pthread_mutex_lock(&scar_seats_mu);
+    seat->next = scar_seats_free;
+    scar_seats_free = seat;
+    pthread_mutex_unlock(&scar_seats_mu);
+}
+
+__attribute__((unused))
+static void scar_task_unpin_slot(void *slot) { scar_task_unpin(*(TaskContext **)slot); }
+
+__attribute__((unused))
+static TaskHandle scar_task_handle(TaskContext *ctx) {
+    uint64_t s = atomic_load_explicit(&ctx->seat->state, memory_order_relaxed);
+    return (TaskHandle){ ctx->seat, ctx->name, (uint32_t)(s >> 32) };
+}
+
+// Below this many children it is not worth looking for the ones that ended
+#ifndef SCAR_SWEEP_MIN
+#define SCAR_SWEEP_MIN 64
+#endif
 static TaskContext* scar_ctx_new(const char *name, TaskContext *parent) {
     TaskContext *ctx = malloc(sizeof(TaskContext));
     ctx->name = name;
@@ -28,10 +95,14 @@ static TaskContext* scar_ctx_new(const char *name, TaskContext *parent) {
     ctx->inject = NULL;
     ctx->panic_msg = NULL;
     ctx->free_retval = NULL;
-    ctx->parent = parent;
-    ctx->children = NULL;
+    atomic_init(&ctx->parent, parent);
+    ctx->first_child = ctx->last_child = NULL;
     ctx->n_children = 0;
-    ctx->cap_children = 0;
+    ctx->sweep_at = SCAR_SWEEP_MIN;
+    ctx->prev = ctx->next = NULL;
+    ctx->alone = 0;
+    ctx->lent = 0;
+    scar_seat_take(ctx);
     pthread_mutex_init(&ctx->children_mu, NULL);
     pthread_mutex_init(&ctx->wait_lock, NULL);
     ctx->wait_mu = NULL;
@@ -155,22 +226,59 @@ static void scar_ctx_mark_done(TaskContext *ctx) {
     pthread_mutex_unlock(&ctx->done_mu);
 }
 
-static void scar_ctx_add_child(TaskContext *parent, TaskContext *child) {
+// Lets go of a child that already ended and was joined or reaped. Only the parent does it: nobody else
+// takes tasks out of its list. A task that fails walks it (scar_cancel_siblings), so first it leaves the list.
+static void scar_ctx_forget(TaskContext *child) {
+    TaskContext *parent = child->parent;
     pthread_mutex_lock(&parent->children_mu);
-    if (parent->n_children == parent->cap_children) {
-        parent->cap_children = parent->cap_children ? parent->cap_children * 2 : 4;
-        parent->children = realloc(parent->children,
-            parent->cap_children * sizeof(TaskContext*));
+    if (child->prev) child->prev->next = child->next; else parent->first_child = child->next;
+    if (child->next) child->next->prev = child->prev; else parent->last_child = child->prev;
+    parent->n_children--;
+    pthread_mutex_unlock(&parent->children_mu);
+    atomic_store(&child->parent, NULL);
+    scar_task_unpin(child);
+}
+
+static void scar_task_reap_alone(TaskContext *ctx) {
+    void *retval = NULL;
+    scar_task_reap(ctx, &retval);
+    if (retval && ctx->free_retval) ctx->free_retval(retval);   // nobody else is going to see it
+}
+
+// The children that nobody is going to let go of before the parent ends: the ones launched without keeping
+// their handle, and the ones joined by another task. Not the ones with a handle and no join, that may come.
+static void scar_ctx_sweep(TaskContext *parent) {
+    for (TaskContext *c = parent->first_child, *next; c; c = next) {
+        next = c->next;   // only this thread changes the list
+        if (c->lent) continue;
+        if (!atomic_load(&c->joined)) {
+            if (!c->alone) continue;
+            pthread_mutex_lock(&c->done_mu);
+            int done = c->done;
+            pthread_mutex_unlock(&c->done_mu);
+            if (!done) continue;
+            atomic_store(&c->joined, 1);
+            scar_task_reap_alone(c);
+        }
+        scar_ctx_forget(c);
     }
-    parent->children[parent->n_children++] = child;
+    // twice the ones left: walking them costs the same per launch however many there are
+    parent->sweep_at = parent->n_children * 2 > SCAR_SWEEP_MIN ? parent->n_children * 2 : SCAR_SWEEP_MIN;
+}
+
+static void scar_ctx_add_child(TaskContext *parent, TaskContext *child) {
+    if (parent->n_children >= parent->sweep_at) scar_ctx_sweep(parent);
+    pthread_mutex_lock(&parent->children_mu);
+    child->prev = parent->last_child;
+    if (parent->last_child) parent->last_child->next = child; else parent->first_child = child;
+    parent->last_child = child;
+    parent->n_children++;
     pthread_mutex_unlock(&parent->children_mu);
 }
 
-// frees a TaskContext ALREADY reaped/joined (see scar_cancel_children
-// below, the only place that calls it): by that point the child's
-// thread has already ended (pthread_join guarantees it) and its own children were already
-// freed by the child's own scar_cancel_children() before
-// returning -- nobody else can touch this ctx after this.
+// Frees a TaskContext when the last one using it leaves (scar_task_unpin). By then its thread has already
+// ended (whoever joined or reaped it waited for that) and its own children were let go by its own
+// scar_cancel_children: nobody else can touch it after this.
 static void scar_ctx_free(TaskContext *ctx) {
     pthread_mutex_destroy(&ctx->children_mu);
     pthread_mutex_destroy(&ctx->wait_lock);
@@ -180,7 +288,6 @@ static void scar_ctx_free(TaskContext *ctx) {
     pthread_mutex_destroy(&ctx->sleep_mu);
     scar_cond_destroy(&ctx->sleep_cond);
     free(ctx->injected_slots);  // NULL if the task has no 'accepts'
-    free(ctx->children);
     free(ctx->panic_msg);
     free(ctx);
 }
@@ -245,10 +352,8 @@ static void scar_cancel_siblings(TaskContext *ctx) {
     if (!ctx->parent) return;
     TaskContext *parent = ctx->parent;
     pthread_mutex_lock(&parent->children_mu);
-    for (int i = 0; i < parent->n_children; i++) {
-        TaskContext *sib = parent->children[i];
+    for (TaskContext *sib = parent->first_child; sib; sib = sib->next)
         if (sib != ctx) scar_cancel_notify(sib);
-    }
     pthread_mutex_unlock(&parent->children_mu);
 }
 
@@ -258,41 +363,14 @@ static void scar_cancel_siblings(TaskContext *ctx) {
 // spawn_task() in the interpreter).
 static void scar_cancel_children(TaskContext *ctx) {
     pthread_mutex_lock(&ctx->children_mu);
-    int n = ctx->n_children;
-    TaskContext **kids = ctx->children;
-    for (int i = 0; i < n; i++) scar_cancel_notify(kids[i]);
+    for (TaskContext *kid = ctx->first_child; kid; kid = kid->next) scar_cancel_notify(kid);
     pthread_mutex_unlock(&ctx->children_mu);
-    for (int i = 0; i < n; i++) {
+    for (TaskContext *kid = ctx->first_child; kid; kid = kid->next) {
         int expected = 0;
-        if (atomic_compare_exchange_strong(&kids[i]->joined, &expected, 1)) {
-            // Nobody else is going to see this retval (we won the race against
-            // a user's .join() -- 'joined' goes from 0 to 1 right here):
-            // freeing it now avoids losing it in a spawn without join
-            // (fire-and-forget). If there WAS a user .join(),
-            // this compare_exchange fails and the retval is still its
-            // responsibility -- no change for that path.
-            void *__scar_orphan_retval = NULL;
-            scar_task_reap(kids[i], &__scar_orphan_retval);
-            if (__scar_orphan_retval && kids[i]->free_retval) {
-                kids[i]->free_retval(__scar_orphan_retval);
-            }
-        }
+        // if it fails, someone joined it, and its result is its responsibility
+        if (atomic_compare_exchange_strong(&kid->joined, &expected, 1)) scar_task_reap_alone(kid);
     }
-    // Only here, with the 'n' child threads ALREADY confirmed dead (the
-    // 'join' above, whether the reap or the one the user's
-    // code had already done via '.join()', guarantees they ended), is it
-    // safe to free each TaskContext. It has to be a second
-    // pass, separate from the one above: if it were freed inside the
-    // same loop that reaps, a sibling STILL ALIVE (that the loop has not
-    // reached yet) could panic on its own in between and
-    // call scar_cancel_siblings(), which reads this same
-    // 'children' array of the parent -- reading a sibling already freed a few
-    // iterations earlier (use-after-free). This is the ONLY place in the
-    // program that walks ctx->children, so it is the only
-    // safe place to free each child, exactly once.
-    for (int i = 0; i < n; i++) {
-        scar_ctx_free(kids[i]);
-    }
+    while (ctx->first_child) scar_ctx_forget(ctx->first_child);
 }
 
 // Deliberately NOT inline: it is the cold path (only taken when
@@ -607,6 +685,8 @@ static int scar_wait_cond(ScarCond *cv, pthread_mutex_t *mu, ScarWait *e) {
 }
 
 static void scar_panic_own(char *buf) __attribute__((noreturn));
+// A launch of a gpu fn adds where it was (gpu_launch.c); NULL without one.
+static char *(*scar_panic_where)(char *msg);
 // gcc 13 with -fsanitize=undefined warns "null format string" in the vsnprintf calls
 // below (a false positive of -Wformat-truncation: without UBSan it does not show up, and fmt
 // is never NULL); it is turned off only here, same as in scar_aprintf.
@@ -640,6 +720,7 @@ static void scar_panic(const char *fmt, ...) {
 // message to the stack: a variable length array with a very long text
 // could overflow the task's stack).
 static void scar_panic_own(char *buf) {
+    if (scar_panic_where) buf = scar_panic_where(buf);
     TaskContext *ctx = __scar_ctx;
     fflush(stdout);
 #ifndef SCAR_LIBRARY  // in a library scar_error() gives it
@@ -723,26 +804,9 @@ static double scar_monotonic_now(void) {
 // safepoint) and it is reported via scar_panic(), which makes THIS join()
 // become a panic of whoever is waiting -- same mechanism as
 // any other panic, we never hang silently.
-static void* scar_join_wait(TaskContext *child_ctx) {
-    // A second .join() on the same TaskHandle is not forbidden by
-    // the checker (unlike a non-Copy struct, a TaskHandle is not
-    // marked as moved). The interpreter tolerates it for free because
-    // Python's Thread.join() is idempotent; pthread_tryjoin_np() is NOT
-    // -- calling it twice on the same pthread_t is UB once
-    // the first one has already reaped the thread (confirmed: ASan aborts
-    // with 'CheckUnwind' in sanitizer_thread_arg_retval; without ASan, the
-    // second call never sees rc==0 and ends in 'probable deadlock'
-    // after 8s -- a misleading diagnosis for what is a
-    // different bug). It is stopped right there, loud and clear, instead of risking
-    // the UB or the false 'deadlock': the first successful one already left
-    // 'joined' at 1 (see below).
-    if (atomic_load(&child_ctx->joined)) {
-        scar_panic(
-            SCAR_TR("join() called more than once on '%s' -- a task "
-            "can only be joined once", "join() llamado más de una vez sobre '%s' -- una tarea "
-            "solo puede joinearse una vez"),
-            child_ctx->name);
-    }
+// Waits until the child ends and leaves in *out what it returned (NULL if it did not get to the end): what
+// a join() and the end of a 'lend' have in common. 0 if another join() got it first.
+static int scar_child_wait(TaskContext *child_ctx, void **out) {
     // Waits on the child's 'done' condvar (see
     // scar_ctx_mark_done) instead of polling pthread_tryjoin_np every
     // 200us -- before, main woke up ~4000 times per second while
@@ -752,7 +816,6 @@ static void* scar_join_wait(TaskContext *child_ctx) {
     // program's progress: the 'probable deadlock' deadline is counted
     // from the last time some task advanced or while there is one
     // sleeping (scar_sleeping), same as before.
-    void *retval = NULL;
     double deadline = scar_monotonic_now() + SCAR_JOIN_TIMEOUT_SECONDS;
     unsigned long seen = atomic_load_explicit(&scar_progress, memory_order_relaxed);
     double slice_t = SCAR_JOIN_TIMEOUT_SECONDS / 4.0;
@@ -779,10 +842,8 @@ static void* scar_join_wait(TaskContext *child_ctx) {
             }
             int finished = child_ctx->done;
             pthread_mutex_unlock(&child_ctx->done_mu);
-            if (finished) {
-                scar_task_reap(child_ctx, &retval);
-                atomic_store(&child_ctx->joined, 1);
-            }
+            int no = 0;
+            if (finished && atomic_compare_exchange_strong(&child_ctx->joined, &no, 1)) scar_task_reap_alone(child_ctx);
             scar_panic(
                 SCAR_TR("join() on '%s' did not finish after %.1fs - probable deadlock "
                 "(task cancelled, the cause could not be confirmed)", "join() sobre '%s' no termino tras %.1fs - probable deadlock "
@@ -823,8 +884,14 @@ static void* scar_join_wait(TaskContext *child_ctx) {
     }
     pthread_mutex_unlock(&child_ctx->done_mu);
     // the child already did its last step: this join is immediate
-    scar_task_reap(child_ctx, &retval);
-    atomic_store(&child_ctx->joined, 1);
+    int no = 0;
+    if (!atomic_compare_exchange_strong(&child_ctx->joined, &no, 1)) return 0;
+    scar_task_reap(child_ctx, out);
+    return 1;
+}
+
+// The child did not get to the end: whoever waited for it does not go on either.
+static void scar_child_check(TaskContext *child_ctx) {
     if (atomic_load(&child_ctx->panicked)) {
         scar_propagate_panic(child_ctx);
     } else if (!atomic_load(&child_ctx->completed)) {
@@ -847,5 +914,32 @@ static void* scar_join_wait(TaskContext *child_ctx) {
             "hermana que panickeó)"),
             child_ctx->name);
     }
+}
+
+static void scar_joined_twice(const char *name) {
+    scar_panic(
+        SCAR_TR("join() called more than once on '%s' -- a task "
+        "can only be joined once", "join() llamado más de una vez sobre '%s' -- una tarea "
+        "solo puede joinearse una vez"),
+        name);
+}
+
+static void* scar_join_wait(TaskHandle h) {
+    // A second .join() on the same TaskHandle is not forbidden by the checker (a TaskHandle is not marked as
+    // moved), and it is an error of the program: the first one took the result, and usually the task is gone.
+    TaskContext *child_ctx = scar_task_pin(h);
+    if (!child_ctx) scar_joined_twice(h.name);
+    // a child of this same task goes only when this task lets go of it; one of another task (a handle that
+    // was received) may go while this one waits, so it stays pinned until the end or until a panic
+    int own = child_ctx->parent == __scar_ctx, base = scar_n_live;
+    if (own) scar_task_unpin(child_ctx);
+    else scar_live_push(&child_ctx, scar_task_unpin_slot, NULL);
+    void *retval = NULL;
+    if (atomic_load(&child_ctx->joined) || !scar_child_wait(child_ctx, &retval)) scar_joined_twice(h.name);
+    scar_child_check(child_ctx);
+    if (!own) {
+        scar_live_drop(&child_ctx, base);
+        scar_task_unpin(child_ctx);
+    } else if (!child_ctx->lent) scar_ctx_forget(child_ctx);
     return retval;
 }

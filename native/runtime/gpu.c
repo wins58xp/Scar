@@ -8,12 +8,23 @@
 //
 // Only the task that owns the Gpu calls these, but the last decref of a GpuVec can happen in any
 // task: a mutex keeps scar_gpu (one queue, one recording) to one thread at a time.
+//
+// What can fail for reasons outside the program (the card, its memory) is an Err, never a panic:
+// what moves data or waits gives NULL or -1 and leaves the message in *err. A product is only
+// recorded, so if the card fails there, the next call that moves data or waits says it. After a
+// failure of the card that Gpu does nothing more (its GpuVec hold nothing to trust): the program
+// closes it and gpu_open() gives the CPU for the rest of the process, with the same bits. Not
+// having memory for a new GpuVec leaves the Gpu as it was; to go on in the CPU, it closes it and calls gpu_open_cpu().
 #include <pthread.h>
 
-static int scar_gpum_vk = 0;   // 1: Vulkan; 0: the C fallback
-static atomic_int scar_gpum_opened;
+static int scar_gpum_vk = 0;   // the Gpu open now. 1: Vulkan; 0: the C fallback
+static int scar_gpum_card = 0;           // there is a card that works, for a gpu_open()
+static int scar_gpum_ready = 0;          // the card was already looked for (the first gpu_open)
+static int32_t scar_gpum_opened = 0;     // the number of the last Gpu given
+static atomic_int scar_gpum_owner;       // the Gpu open now (0: none)
 static pthread_mutex_t scar_gpum_lock = PTHREAD_MUTEX_INITIALIZER;
 static char scar_gpum_name[300];
+static char scar_gpum_why[400];          // why the card failed ("": it did not)
 #if SCAR_GPU_VULKAN
 static ScarGpuProgram *scar_gpum_prog;
 #endif
@@ -36,34 +47,92 @@ static void scar_gpuvec_decref(ScarGpuVec *x) {
     free(x);
 }
 
-static void scar_gpum_fail(const char *what) {
-#if SCAR_GPU_VULKAN
-    @@PANIC@@(SCAR_TR("gpu.%s: the card failed: %s", "gpu.%s: falló la tarjeta: %s"), what, scar_gpu_error());
-#else
-    @@PANIC@@(SCAR_TR("gpu.%s: the card failed", "gpu.%s: falló la tarjeta"), what);
-#endif
+// The card failed: this Gpu does nothing more. With the lock held.
+static void scar_gpum_broken(const char *why) {
+    if (!scar_gpum_why[0]) snprintf(scar_gpum_why, sizeof scar_gpum_why, "%s", why);
 }
 
-static Result_Gpu scar_gpu_m_open(void) {
-    if (atomic_exchange(&scar_gpum_opened, 1))
-        return Result_Gpu_Err(scar_aprintf("%s", SCAR_TR("gpu_open: the GPU already has an owner (gpu_open() works once per process)",
-                                                         "gpu_open: la GPU ya tiene dueña (gpu_open() anda una vez por proceso)")));
-    snprintf(scar_gpum_name, sizeof scar_gpum_name, "%s", SCAR_TR("CPU (the C fallback)", "CPU (el respaldo en C)"));
+// SCAR_GPU_FAIL=n: the n-th call that moves data or waits fails as if the card had failed;
+// SCAR_GPU_FAIL=memory:n: the n-th GpuVec finds no memory. It is how a program tests what it does
+// when that happens; the interpreter counts the same calls.
+static int scar_gpum_forced(int memory) {
+    static int want = -1, want_memory, seen;
+    if (want < 0) {
+        const char *t = getenv("SCAR_GPU_FAIL");
+        want_memory = t && strncmp(t, "memory:", 7) == 0;
+        want = t ? atoi(want_memory ? t + 7 : t) : 0;
+        if (want < 0) want = 0;
+    }
+    return want && memory == want_memory && ++seen == want;
+}
+
+// Before a call that moves data or waits: 0 if the Gpu can work; if not, -1 and *err.
+static int scar_gpum_begin(ScarGpu g, const char *what, const char **err) {
+    if (g != atomic_load(&scar_gpum_owner)) {
+        *err = scar_aprintf(SCAR_TR("gpu.%s: the Gpu is closed", "gpu.%s: la Gpu está cerrada"), what);
+        return -1;
+    }
+    pthread_mutex_lock(&scar_gpum_lock);
+    if (scar_gpum_forced(0)) scar_gpum_broken("SCAR_GPU_FAIL");
+    int broken = scar_gpum_why[0] != 0;
+    pthread_mutex_unlock(&scar_gpum_lock);
+    if (!broken) return 0;
+    *err = scar_aprintf(SCAR_TR("gpu.%s: the card failed: %s", "gpu.%s: falló la tarjeta: %s"), what, scar_gpum_why);
+    return -1;
+}
+
+#if SCAR_GPU_VULKAN
+// What the card answered to a call, with the lock held. Not having memory (for the copy in
+// between) touches nothing: the Gpu goes on.
+static int scar_gpum_answer(int r) {
+    if (r != 0 && r != SCAR_GPU_SIN_MEMORIA) scar_gpum_broken(scar_gpu_error());
+    return r;
+}
+#endif
+
+// What a gpu fn found wrong on the card is a panic of the next call that sees it (gpu_launch.c);
+// NULL without gpu fn. Without the lock: a panic does not come back.
+static void (*scar_gpum_look)(void);
+// What a launch in the CPU keeps for the next one (threads, memory) goes with the Gpu.
+static void (*scar_gpum_closing)(void);
+
+// The end of a call over n numbers: r is what the card answered.
+static int scar_gpum_end(int r, const char *what, int32_t n, const char **err) {
+    if (scar_gpum_look) scar_gpum_look();
+    if (r == 0) return 0;
+    if (!scar_gpum_why[0]) {
+        *err = scar_aprintf(SCAR_TR("gpu.%s: there is no memory for %d numbers", "gpu.%s: no hay memoria para %d números"),
+                            what, n);
+        return -1;
+    }
+    *err = scar_aprintf(SCAR_TR("gpu.%s: the card failed: %s", "gpu.%s: falló la tarjeta: %s"), what, scar_gpum_why);
+    return -1;
+}
+
+// A GpuVec works with the Gpu that made it (another one may not even be on the same card).
+static void scar_gpum_own(ScarGpu g, const ScarGpuVec *x, const char *what) {
+    if (x->gpu != g)
+        @@PANIC@@(SCAR_TR("gpu.%s: this GpuVec was made by another Gpu (one that was closed)",
+                          "gpu.%s: este GpuVec lo hizo otra Gpu (una que se cerró)"), what);
+}
+
+// The first gpu_open() looks for a card that can do the work.
+static void scar_gpum_setup(void) {
     const char *asked = getenv("SCAR_GPU");
     int named = asked && *asked && strcmp(asked, "cpu") != 0;
-    if (asked && strcmp(asked, "cpu") == 0) return Result_Gpu_Ok(0);
+    if (asked && strcmp(asked, "cpu") == 0) return;
 #if SCAR_GPU_VULKAN
     if (scar_gpu_open() != 0) {
         if (named)
             fprintf(stderr, SCAR_TR("SCAR: SCAR_GPU=%s: %s; the C fallback is used\n",
                                     "SCAR: SCAR_GPU=%s: %s; se usa el respaldo en C\n"), asked, scar_gpu_error());
-        return Result_Gpu_Ok(0);
+        return;
     }
     ScarGpuFloatControls fc = scar_gpu_float_controls();
     int promises = fc.denorm_preserve && fc.signed_zero_inf_nan && fc.rounding_rte;
     if (!named && (scar_gpu_is_software() || !promises)) {
         scar_gpu_close();   // a software card or one that does not promise the same bits
-        return Result_Gpu_Ok(0);
+        return;
     }
     if (named && !promises)
         fprintf(stderr, SCAR_TR("SCAR: %s does not promise to keep subnormals, -0 and rounding to nearest: the "
@@ -78,10 +147,9 @@ static Result_Gpu scar_gpu_m_open(void) {
             fprintf(stderr, SCAR_TR("SCAR: SCAR_GPU=%s: %s; the C fallback is used\n",
                                     "SCAR: SCAR_GPU=%s: %s; se usa el respaldo en C\n"), asked, scar_gpu_error());
         scar_gpu_close();
-        return Result_Gpu_Ok(0);
+        return;
     }
-    scar_gpum_vk = 1;
-    snprintf(scar_gpum_name, sizeof scar_gpum_name, "%s", scar_gpu_device_name());
+    scar_gpum_card = 1;
 #else
     if (named)
         fprintf(stderr, SCAR_TR("SCAR: SCAR_GPU=%s: this binary was built without the Vulkan headers; the C "
@@ -89,113 +157,185 @@ static Result_Gpu scar_gpu_m_open(void) {
                                 "SCAR: SCAR_GPU=%s: este binario se armó sin las cabeceras de Vulkan; se usa el "
                                 "respaldo en C\n"), asked);
 #endif
-    return Result_Gpu_Ok(0);
+}
+
+// gpu_open(), and gpu_open_cpu() with cpu: the same Gpu without the card (nor looking for one). It says nothing
+// about the next gpu_open(), which gives the card if it still works.
+static Result_Gpu scar_gpu_m_open(int cpu) {
+    pthread_mutex_lock(&scar_gpum_lock);
+    if (atomic_load(&scar_gpum_owner)) {
+        pthread_mutex_unlock(&scar_gpum_lock);
+        return Result_Gpu_Err(scar_aprintf(SCAR_TR("%s: the Gpu is already open, and it has one owner at a time: "
+                                                   "g.close() lets it be opened again",
+                                                   "%s: la Gpu ya está abierta, y tiene una dueña a la vez: "
+                                                   "con g.close() se puede volver a abrir"),
+                                           cpu ? "gpu_open_cpu" : "gpu_open"));
+    }
+    if (!cpu && !scar_gpum_ready) {
+        scar_gpum_ready = 1;
+        scar_gpum_setup();
+    }
+    if (scar_gpum_why[0]) {   // the card failed before: the CPU, with the same bits
+        scar_gpum_why[0] = 0;
+        scar_gpum_card = 0;
+    }
+    scar_gpum_vk = !cpu && scar_gpum_card;
+    snprintf(scar_gpum_name, sizeof scar_gpum_name, "%s", SCAR_TR("CPU (the C fallback)", "CPU (el respaldo en C)"));
+#if SCAR_GPU_VULKAN
+    if (scar_gpum_vk) snprintf(scar_gpum_name, sizeof scar_gpum_name, "%s", scar_gpu_device_name());
+#endif
+    ScarGpu g = ++scar_gpum_opened;
+    atomic_store(&scar_gpum_owner, g);
+    pthread_mutex_unlock(&scar_gpum_lock);
+    return Result_Gpu_Ok(g);
+}
+
+// g.close(): another gpu_open() can open it. Its GpuVec keep their memory until their last
+// reference goes. Closing it twice does nothing, like a File.
+static void scar_gpu_m_close(ScarGpu g) {
+    pthread_mutex_lock(&scar_gpum_lock);
+    if (g == atomic_load(&scar_gpum_owner)) {
+#if SCAR_GPU_VULKAN
+        // what is recorded goes now, so the memory that waits for it is given back
+        if (scar_gpum_vk && !scar_gpum_why[0] && scar_gpu_flush() != 0) scar_gpum_broken(scar_gpu_error());
+#endif
+        if (scar_gpum_closing) scar_gpum_closing();
+        atomic_store(&scar_gpum_owner, 0);
+    }
+    pthread_mutex_unlock(&scar_gpum_lock);
+    if (scar_gpum_look) scar_gpum_look();
 }
 
 static const char *scar_gpu_m_device_name(ScarGpu g) {
-    (void)g;
+    if (g != atomic_load(&scar_gpum_owner)) return scar_aprintf("%s", SCAR_TR("closed", "cerrada"));
     return scar_aprintf("%s", scar_gpum_name);
 }
 
 static bool scar_gpu_m_on_gpu(ScarGpu g) {
-    (void)g;
-    return scar_gpum_vk != 0;
+    return g == atomic_load(&scar_gpum_owner) && scar_gpum_vk != 0;
 }
 
-static void scar_gpu_m_wait(ScarGpu g) {
-    (void)g;
+static int scar_gpu_m_wait(ScarGpu g, const char **err) {
+    if (scar_gpum_begin(g, "wait", err) != 0) return -1;
+    int r = 0;
 #if SCAR_GPU_VULKAN
-    if (!scar_gpum_vk) return;
-    pthread_mutex_lock(&scar_gpum_lock);
-    int r = scar_gpu_flush();
-    pthread_mutex_unlock(&scar_gpum_lock);
-    if (r != 0) scar_gpum_fail("wait");
+    if (scar_gpum_vk) {
+        pthread_mutex_lock(&scar_gpum_lock);
+        r = scar_gpum_answer(scar_gpu_flush());
+        pthread_mutex_unlock(&scar_gpum_lock);
+    }
 #endif
+    return scar_gpum_end(r, "wait", 0, err);
 }
 
 // A new GpuVec of n numbers of 4 bytes (f32, u32 or i32: zero is all bits off in the three):
-// zero, or a copy of src
-static ScarGpuVec *scar_gpum_new(int32_t n, const void *src, const char *what) {
-    ScarGpuVec *x = calloc(1, sizeof *x);
-    if (!x) @@PANIC@@(SCAR_TR("gpu.%s: there is no memory", "gpu.%s: no hay memoria"), what);
+// zero, or a copy of src. NULL and *err if it cannot be.
+static ScarGpuVec *scar_gpum_new(ScarGpu g, int32_t n, const void *src, const char *what, const char **err) {
+    if (scar_gpum_begin(g, what, err) != 0) return NULL;
+    size_t bytes = (size_t)n * sizeof(float);
+    pthread_mutex_lock(&scar_gpum_lock);
+    int no_memory = scar_gpum_forced(1);
+    pthread_mutex_unlock(&scar_gpum_lock);
+    ScarGpuVec *x = no_memory ? NULL : calloc(1, sizeof *x);
+    if (!x) {
+        scar_gpum_end(-1, what, n, err);
+        return NULL;
+    }
     atomic_init(&x->refs, 1);
     x->n = n;
-    size_t bytes = (size_t)n * sizeof(float);
+    x->gpu = g;
+    x->slot = -1;
+    int r = 0;
 #if SCAR_GPU_VULKAN
     if (scar_gpum_vk) {
         void *zero = src ? NULL : calloc(n ? (size_t)n : 1, sizeof(float));
+        const void *from = src ? src : zero;
+        size_t size = bytes ? bytes : sizeof(float);
         pthread_mutex_lock(&scar_gpum_lock);
-        ScarGpuBuffer *b = scar_gpu_buffer_new_device(bytes ? bytes : sizeof(float));
-        int r = b ? scar_gpu_upload(b, src ? src : zero, bytes) : -1;
+        ScarGpuBuffer *b = from ? scar_gpu_buffer_new_device(size) : NULL;
+        if (from && !b) {
+            // the memory of the GpuVec already let go waits for what is recorded: send it and
+            // ask again
+            r = scar_gpu_flush();
+            if (r == 0) b = scar_gpu_buffer_new_device(size);
+        }
+        if (r == 0) r = b ? scar_gpu_upload(b, from, bytes) : SCAR_GPU_SIN_MEMORIA;
+        r = scar_gpum_answer(r);
+        if (r != 0) {
+            scar_gpu_buffer_free(b);
+            b = NULL;
+        }
         pthread_mutex_unlock(&scar_gpum_lock);
         free(zero);
-        if (r != 0) scar_gpum_fail(what);
         x->buf = b;
-        return x;
-    }
+    } else
 #endif
-    x->host = calloc(n ? (size_t)n : 1, sizeof(float));
-    if (!x->host) @@PANIC@@(SCAR_TR("gpu.%s: there is no memory for %d f32", "gpu.%s: no hay memoria para %d f32"), what, n);
-    if (src && n) memcpy(x->host, src, bytes);
+    {
+        x->host = calloc(n ? (size_t)n : 1, sizeof(float));
+        if (!x->host) r = -1;
+        else if (src && n) memcpy(x->host, src, bytes);
+    }
+    if (scar_gpum_end(r, what, n, err) != 0) {
+        free(x);
+        return NULL;
+    }
     return x;
 }
 
-static ScarGpuVec *scar_gpu_m_zeros(ScarGpu g, int32_t n) {
-    (void)g;
+static ScarGpuVec *scar_gpu_m_zeros(ScarGpu g, int32_t n, const char **err) {
     if (n < 0) @@PANIC@@(SCAR_TR("gpu.zeros: the length cannot be negative (%d)", "gpu.zeros: el largo no puede ser negativo (%d)"), n);
-    return scar_gpum_new(n, NULL, "zeros");
+    return scar_gpum_new(g, n, NULL, "zeros", err);
 }
 
 // The Vec<T> side comes as (length, data): the same functions serve f32, u32 and i32 (the C
-// generated for each call takes them out of its Vec_T).
-static ScarGpuVec *scar_gpu_m_upload(ScarGpu g, int32_t n, const void *data) {
-    (void)g;
-    return scar_gpum_new(n, data, "upload");
+// generated for each call takes them out of its Vec_T). An empty Vec may have no data.
+static ScarGpuVec *scar_gpu_m_upload(ScarGpu g, int32_t n, const void *data, const char **err) {
+    return scar_gpum_new(g, n, n ? data : NULL, "upload", err);
 }
 
-static void scar_gpu_m_upload_into(ScarGpu g, ScarGpuVec *x, int32_t n, const void *data) {
-    (void)g;
+static int scar_gpu_m_upload_into(ScarGpu g, ScarGpuVec *x, int32_t n, const void *data, const char **err) {
     if (n != x->n)
         @@PANIC@@(SCAR_TR("gpu.upload_into: the lengths are different (GpuVec %d, Vec %d)",
                           "gpu.upload_into: los largos son distintos (GpuVec %d, Vec %d)"), x->n, n);
+    if (scar_gpum_begin(g, "upload_into", err) != 0) return -1;
+    scar_gpum_own(g, x, "upload_into");
+    int r = 0;
 #if SCAR_GPU_VULKAN
     if (scar_gpum_vk) {
         pthread_mutex_lock(&scar_gpum_lock);
-        int r = scar_gpu_upload((ScarGpuBuffer *)x->buf, data, (size_t)n * sizeof(float));
+        r = scar_gpum_answer(scar_gpu_upload((ScarGpuBuffer *)x->buf, data, (size_t)n * sizeof(float)));
         pthread_mutex_unlock(&scar_gpum_lock);
-        if (r != 0) scar_gpum_fail("upload_into");
-        return;
-    }
+    } else
 #endif
     if (n) memcpy(x->host, data, (size_t)n * sizeof(float));
+    return scar_gpum_end(r, "upload_into", n, err);
 }
 
 // The n numbers of x into out (download makes the Vec; download_into gives one that exists)
-static void scar_gpum_get(ScarGpuVec *x, void *out, const char *what) {
+static int scar_gpum_get(ScarGpu g, ScarGpuVec *x, void *out, const char *what, const char **err) {
+    if (scar_gpum_begin(g, what, err) != 0) return -1;
+    scar_gpum_own(g, x, what);
+    int r = 0;
 #if SCAR_GPU_VULKAN
     if (scar_gpum_vk) {
         pthread_mutex_lock(&scar_gpum_lock);
-        int r = scar_gpu_download((ScarGpuBuffer *)x->buf, out, (size_t)x->n * sizeof(float));
+        r = scar_gpum_answer(scar_gpu_download((ScarGpuBuffer *)x->buf, out, (size_t)x->n * sizeof(float)));
         pthread_mutex_unlock(&scar_gpum_lock);
-        if (r != 0) scar_gpum_fail(what);
-        return;
-    }
+    } else
 #endif
-    (void)what;
     if (x->n) memcpy(out, x->host, (size_t)x->n * sizeof(float));
+    return scar_gpum_end(r, what, x->n, err);
 }
 
-static void scar_gpu_m_download(ScarGpu g, ScarGpuVec *x, void *out) {
-    (void)g;
-    scar_gpum_get(x, out, "download");
+static int scar_gpu_m_download(ScarGpu g, ScarGpuVec *x, void *out, const char **err) {
+    return scar_gpum_get(g, x, out, "download", err);
 }
 
-static void scar_gpu_m_download_into(ScarGpu g, ScarGpuVec *x, int32_t n, void *out) {
-    (void)g;
+static int scar_gpu_m_download_into(ScarGpu g, ScarGpuVec *x, int32_t n, void *out, const char **err) {
     if (n != x->n)
         @@PANIC@@(SCAR_TR("gpu.download_into: the lengths are different (GpuVec %d, Vec %d)",
                           "gpu.download_into: los largos son distintos (GpuVec %d, Vec %d)"), x->n, n);
-    scar_gpum_get(x, out, "download_into");
+    return scar_gpum_get(g, x, out, "download_into", err);
 }
 
 // The 20 numbers of a batched product, in the order of the shader's push constants (after nz1)
@@ -211,18 +351,13 @@ static const char *const scar_gpum_step_names[20] = {
     "b_off", "b_z1", "b_z2", "b_p", "b_j", "c_off", "c_z1", "c_z2", "c_i", "c_j"};
 
 // The last place a, b or c touches, without overflow (the interpreter's numbers have no limit)
-static __int128 scar_gpum_last(const ScarGpumSteps *s, uint32_t off, uint32_t z1, uint32_t z2, uint32_t r1,
-                               uint32_t r2, uint32_t rows, uint32_t cols) {
-    return (__int128)off + (__int128)(s->nz1 - 1) * z1 + (__int128)(s->nz2 - 1) * z2 + (__int128)(rows - 1) * r1
-         + (__int128)(cols - 1) * r2;
-}
-
-static void scar_gpum_i128_text(__int128 v, char *out) {
-    char t[48];
-    int k = 0;
-    do { t[k++] = (char)('0' + (int)(v % 10)); v /= 10; } while (v > 0);
-    for (int i = 0; i < k; i++) out[i] = t[k - 1 - i];
-    out[k] = 0;
+static scar_i128 scar_gpum_last(const ScarGpumSteps *s, uint32_t off, uint32_t z1, uint32_t z2, uint32_t r1,
+                                uint32_t r2, uint32_t rows, uint32_t cols) {
+    scar_i128 last = scar_i128_u64(off);
+    last = scar_i128_add(last, scar_i128_u64((uint64_t)(s->nz1 - 1) * z1));
+    last = scar_i128_add(last, scar_i128_u64((uint64_t)(s->nz2 - 1) * z2));
+    last = scar_i128_add(last, scar_i128_u64((uint64_t)(rows - 1) * r1));
+    return scar_i128_add(last, scar_i128_u64((uint64_t)(cols - 1) * r2));
 }
 
 static void scar_gpum_check(const ScarGpumSteps *s, const ScarGpuVec *c, const ScarGpuVec *a, const ScarGpuVec *b) {
@@ -237,11 +372,11 @@ static void scar_gpum_check(const ScarGpumSteps *s, const ScarGpuVec *c, const S
     };
     for (int t = 0; t < 3; t++) {
         if (!(s->nz1 && s->nz2 && part[t].rows && part[t].cols)) continue;
-        __int128 last = scar_gpum_last(s, part[t].off, part[t].z1, part[t].z2, part[t].r1, part[t].r2,
-                                       part[t].rows, part[t].cols);
-        if (!(last < part[t].len)) {
+        scar_i128 last = scar_gpum_last(s, part[t].off, part[t].z1, part[t].z2, part[t].r1, part[t].r2,
+                                        part[t].rows, part[t].cols);
+        if (!scar_i128_fits_i64(last) || (int64_t)scar_i128_low(last) >= part[t].len) {
             char txt[48];
-            scar_gpum_i128_text(last, txt);
+            scar_i128_text(last, txt);
             @@PANIC@@(SCAR_TR("%s: %s goes past the end of its GpuVec (length %d, it reads up to %s)",
                               "%s: %s se pasa del final de su GpuVec (largo %d, lee hasta %s)"),
                       name, part[t].what, part[t].len, txt);
@@ -328,15 +463,23 @@ static int scar_gpum_record(ScarGpumSteps s, ScarGpuBuffer *const *bufs) {
 }
 #endif
 
-static void scar_gpum_product(const ScarGpumSteps *s, ScarGpuVec *c, ScarGpuVec *a, ScarGpuVec *b) {
+static void scar_gpum_product(ScarGpu g, const char *what, const ScarGpumSteps *s, ScarGpuVec *c, ScarGpuVec *a,
+                              ScarGpuVec *b) {
+    // there is no Result here to say it: a closed Gpu is a mistake in the program
+    if (g != atomic_load(&scar_gpum_owner))
+        @@PANIC@@(SCAR_TR("gpu.%s: the Gpu is closed", "gpu.%s: la Gpu está cerrada"), what);
+    scar_gpum_own(g, c, what);
+    scar_gpum_own(g, a, what);
+    scar_gpum_own(g, b, what);
+    if (scar_gpum_why[0]) return;   // the card failed: the next call that moves data or waits says it
     if (!(s->nz1 && s->nz2 && s->m && s->n)) return;   // nothing to write
 #if SCAR_GPU_VULKAN
     if (scar_gpum_vk) {
         ScarGpuBuffer *bufs[3] = {(ScarGpuBuffer *)c->buf, (ScarGpuBuffer *)a->buf, (ScarGpuBuffer *)b->buf};   // bindings 0, 1, 2 of the shader
         pthread_mutex_lock(&scar_gpum_lock);
-        int r = scar_gpum_record(*s, bufs);
+        if (scar_gpum_record(*s, bufs) != 0) scar_gpum_broken(scar_gpu_error());
         pthread_mutex_unlock(&scar_gpum_lock);
-        if (r != 0) scar_gpum_fail("accumulate_product");
+        if (scar_gpum_look) scar_gpum_look();
         return;
     }
 #endif
@@ -366,7 +509,6 @@ static void scar_gpum_product(const ScarGpumSteps *s, ScarGpuVec *c, ScarGpuVec 
 
 static void scar_gpu_m_accumulate_product(ScarGpu g, ScarGpuVec *c, ScarGpuVec *a, ScarGpuVec *b, int32_t m,
                                           int32_t k, int32_t n) {
-    (void)g;
     if (m < 0 || k < 0 || n < 0)
         @@PANIC@@(SCAR_TR("accumulate_product: m, k and n cannot be negative (%d, %d and %d)",
                           "accumulate_product: m, k y n no pueden ser negativos (%d, %d y %d)"), m, k, n);
@@ -382,12 +524,11 @@ static void scar_gpu_m_accumulate_product(ScarGpu g, ScarGpuVec *c, ScarGpuVec *
                        0, 0, 0, (uint32_t)k, 1,
                        0, 0, 0, (uint32_t)n, 1,
                        0, 0, 0, (uint32_t)n, 1};
-    scar_gpum_product(&s, c, a, b);
+    scar_gpum_product(g, "accumulate_product", &s, c, a, b);
 }
 
 static void scar_gpu_m_accumulate_product_strided(ScarGpu g, ScarGpuVec *c, ScarGpuVec *a, ScarGpuVec *b,
                                                   Vec_i32 p) {
-    (void)g;
     const char *name = "gpu.accumulate_product_strided";
     if (p.len != 20)
         @@PANIC@@(SCAR_TR("%s: expects 20 numbers (nz1, m, k, n, nz2, a_off, a_z1, a_z2, a_i, a_p, b_off, b_z1, b_z2, "
@@ -404,5 +545,5 @@ static void scar_gpu_m_accumulate_product_strided(ScarGpu g, ScarGpuVec *c, Scar
     ScarGpumSteps s;
     memcpy(&s, v, sizeof s);
     scar_gpum_check(&s, c, a, b);
-    scar_gpum_product(&s, c, a, b);
+    scar_gpum_product(g, "accumulate_product_strided", &s, c, a, b);
 }

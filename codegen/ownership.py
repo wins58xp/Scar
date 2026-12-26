@@ -10,7 +10,7 @@ import re
 from parser import (is_enum_new, mark_generic_new,
     Ident, Call, FieldAccess, StructLit, SpawnExpr, 
 )
-from types_ import TypeAnn, T_I32, T_STR, moved_message, COMP_MARK
+from types_ import TypeAnn, T_I32, T_STR, moved_message, COMP_MARK, LEND_MARK
 from prelude import TAG_SOME_OK, TAG_NONE_ERR
 import places
 
@@ -19,7 +19,7 @@ from .common import (
     BUILTIN_SIGS, CHAN_MARK, CodegenError, _expr_mentions_path, _field_path, literal_c,
     MAP_MARK, VEC_MARK,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 
 class Ownership:
@@ -184,7 +184,7 @@ class Ownership:
         construirla se toma lo propio y se copia lo prestado, y se libera entera
         con el origen "anidado"."""
         return (ty is not None and ty.name in ("Option", "Result") and bool(ty.args)
-                and ty.args[0].name in ("Option", "Result", CHAN_MARK)
+                and ty.args[0].name in ("Option", "Result", *RC_MARKS)
                 and self._needs_clone(ty))
 
     def _str_owned_flag_name(self, param_name: str) -> str:
@@ -293,6 +293,8 @@ class Ownership:
         """Función de C `void drop(void* slot)` que suelta el valor de una
         variable de tipo `ty` con ese origen, con la misma lógica que
         _emit_owner_frees. None si no hay nada que soltar."""
+        if ty.name == LEND_MARK:
+            return "scar_lend_drop"
         if self._is_compound(ty.name) and not self._has_drop(ty):
             return None  # nada que soltar (_has_drop): no se registra
         if origin.startswith("cond:"):
@@ -346,8 +348,6 @@ class Ownership:
             if pub.get(key) == origin:
                 continue
             name = key[1]
-            if name in self._live_exclude:
-                continue
             ty = env.get(name)
             c = self._live_c_name(name)
             if ty is None or c is None:
@@ -403,7 +403,7 @@ class Ownership:
           "cond:<flag>": dueña solo si el flag de C es true (un parámetro
                     consumido, un str recibido por una task, una dueña
                     condicional);
-          "chan": un Chan: se resta su referencia;
+          "comp": un Chan, un Shared o un GpuVec: se resta su referencia;
           "anidado": un Option/Result anidado, se libera entero.
 
         También anota en _decl_frame el frame donde nació: una reasignación
@@ -492,6 +492,16 @@ class Ownership:
                 lines.append(f"    {copy} = {self._clone_value_expr(fty, src)};")
         return self._clone_def_c(name, "".join(l + "\n" for l in lines))
 
+    def _rc_c(self, ty):
+        """De una referencia contada (RC_MARKS): su tipo de C, la función que cuenta una más y la
+        devuelve, y la que suelta una."""
+        c_t = self.c_type(ty)
+        if ty.name == CHAN_MARK:
+            suf = self._mangled_name(ty.args[0] if ty.args else T_I32)
+            return c_t, f"scar_chan_incref_{suf}", f"scar_chan_decref_{suf}"
+        prefix = "scar_gpuvec" if ty.name == GPUVEC_MARK else "scar_shared"
+        return c_t, f"{prefix}_incref", f"{prefix}_decref"
+
     def _clone_value_expr(self, ty, src):
         """C que copia con dueño propio un valor `src` de tipo `ty` (un elemento de
         Vec, una clave o un valor de Map)."""
@@ -502,18 +512,17 @@ class Ownership:
             return f"{ty.name}_clone({src})"
         if ty.name in (VEC_MARK, MAP_MARK) or self._is_option_struct(ty):
             return f"{self._clone_fn(ty)}({src})"
-        if ty.name in ("Option", "Result", CHAN_MARK) and self._needs_clone(ty):
+        if ty.name in ("Option", "Result") and self._needs_clone(ty):
             return f"{self._clone_fn(ty)}({src})"
         if ty.name in RC_MARKS:
-            # un Shared/GpuVec se comparte: copiarla es contar una referencia más
-            return f"{RC_C[ty.name][1]}_incref({src})"
+            # se comparte: copiarla es contar una referencia más
+            return f"{self._rc_c(ty)[1]}({src})"
         return src
 
     def _needs_clone(self, ty) -> bool:
         """True si una copia de un valor de `ty` tiene algo que duplicar (o, para
         un Chan, una referencia que contar)."""
-        if ty.name == "str" or self._is_compound(ty.name) or ty.name in (VEC_MARK, MAP_MARK, CHAN_MARK,
-                                                                           *RC_MARKS):
+        if ty.name == "str" or self._is_compound(ty.name) or ty.name in (VEC_MARK, MAP_MARK, *RC_MARKS):
             return True
         if ty.name == "Result":
             return True  # el mensaje de Err es siempre un str propio
@@ -547,11 +556,8 @@ class Ownership:
             # if no variant has anything to free, there is no call
             cname = self.c_type(ty)
             return [f"{pad}{cname}_free({lv});"] if self._enum_drops(cname) else []
-        if ty.name == CHAN_MARK:
-            ci = ty.args[0] if ty.args else T_I32
-            return [f"{pad}scar_chan_decref_{self._mangled_name(ci)}({lv});"]
         if ty.name in RC_MARKS:
-            return [f"{pad}{RC_C[ty.name][1]}_decref({lv});"]
+            return [f"{pad}{self._rc_c(ty)[2]}({lv});"]
         if ty.name == "str":
             return [f"{pad}scar_free((char*)({lv}));"]
         free_fn = self._struct_free_fn(ty)
@@ -566,8 +572,8 @@ class Ownership:
         {T}_free, lo copia su {T}_clone y, al construir o asignar, se toma lo
         propio y se copia lo prestado."""
         if ty.name in RC_MARKS:
-            return True   # su referencia contada, como un campo Chan
-        if ty.name not in ("Option", "Result", CHAN_MARK) or not self._needs_clone(ty):
+            return True   # su referencia contada
+        if ty.name not in ("Option", "Result") or not self._needs_clone(ty):
             return False
         # también un Option/Result anidado: se saca del campo y se
         # libera con la misma regla
@@ -604,27 +610,15 @@ class Ownership:
             if self._is_compound(inner.name):
                 body += self._clone_into_slot_lines(inner.name, "out.data[i]", "src.data[i]",
                                                     "        ")
-            elif inner.name == CHAN_MARK:
-                ci = inner.args[0] if inner.args else T_I32
-                body += [f"        out.data[i] = src.data[i];", f"        scar_chan_incref_{self._mangled_name(ci)}(src.data[i]);"]
             else:
                 body.append(f"        out.data[i] = {self._clone_value_expr(inner, 'src.data[i]')};")
             body += ["    }", "    return out;"]
-        elif ty.name == CHAN_MARK:
-            # un Chan es una referencia compartida: copiarlo es contar una más
-            ci = ty.args[0] if ty.args else T_I32
-            body = [f"    scar_chan_incref_{self._mangled_name(ci)}(src);", "    return src;"]
         else:
             key_ty = ty.args[0] if ty.args else T_STR
             val_ty = ty.args[1] if len(ty.args) > 1 else T_I32
             suffix = f"{key_ty.name}_{self._mangled_name(val_ty)}"
-            if val_ty.name == CHAN_MARK:
-                ci = val_ty.args[0] if val_ty.args else T_I32
-                val_line = [f"        scar_chan_incref_{self._mangled_name(ci)}(src->entries[i].value);",
-                            "        __typeof__(src->entries[i].value) __v = src->entries[i].value;"]
-            else:
-                val_line = [f"        __typeof__(src->entries[i].value) __v = "
-                            f"{self._clone_value_expr(val_ty, 'src->entries[i].value')};"]
+            val_line = [f"        __typeof__(src->entries[i].value) __v = "
+                        f"{self._clone_value_expr(val_ty, 'src->entries[i].value')};"]
             body = [
                 f"    {c_t} out = scar_map_new_{suffix}();",
                 "    for (int32_t i = 0; i < src->cap; i++) {",
@@ -804,7 +798,7 @@ class Ownership:
             if isinstance(n, SpawnExpr):
                 # una task se lleva todo lo que recibe
                 c = n.call
-                if isinstance(c, Call) and any(is_on_path(a) for a in c.args):
+                if isinstance(c, Call) and any(is_on_path(a) for j, a in enumerate(c.args) if j not in n.lent):
                     return True
                 continue
             if not isinstance(n, Call) or not isinstance(n.callee, Ident):
@@ -1479,7 +1473,11 @@ class Ownership:
           - Chan: decref;
           - nested: whole, recursively.
         A "cond:<flag>" origin wraps the free in `if (flag)`."""
-        for name in sorted(names):
+        # (antes que nada los `lend`, el de más adentro primero: hasta que sus tareas terminen no se suelta lo prestado)
+        lends = [n for n in names if env.get(n) is not None and env[n].name == LEND_MARK]
+        for name in sorted(lends, key=lambda n: n[-3:], reverse=True):
+            out.append(f"{pad}scar_lend_end(&{name});")
+        for name in sorted(set(names) - set(lends)):
             ty = env.get(name)
             if ty is None:
                 continue
@@ -1565,16 +1563,10 @@ class Ownership:
                 # el contenido de recv()/get()/pop() ya no necesita un origen aparte:
                 # {c_name}_free lo libera y el encabezado decide el bloque
                 out.append(f"{pad}{c_name}_free({name});")
-            elif ty.name == CHAN_MARK:
-                # Chan: siempre decref. El origen "chan" garantiza que esta variable
-                # tiene una referencia contada (creada en su `let`, o el parámetro de una
-                # task, contado en el spawn).
-                inner = ty.args[0] if ty.args else T_I32
-                out.append(f"{pad}scar_chan_decref_{self._mangled_name(inner)}({name});")
             elif ty.name in RC_MARKS:
-                # Shared/GpuVec: lo mismo que un Chan (origen "comp": su let la trajo
-                # nueva, o es el parámetro de una task, contado en el spawn)
-                out.append(f"{pad}{RC_C[ty.name][1]}_decref({name});")
+                # Chan, Shared, GpuVec: la variable tiene una referencia contada (la de su
+                # let, o el parámetro de una task, contado en el spawn)
+                out.append(f"{pad}{self._rc_c(ty)[2]}({name});")
 
     def _alias_return_guards(self, expr, env) -> dict:
         """{raíz: variable} para cada variable que este `return` devuelve (tal

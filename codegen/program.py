@@ -16,11 +16,11 @@ from . import runtime as runtime_c
 from .common import (
     panic_c,
     _abs_min_max_helpers_c, _C_RESERVED_EXPORT, _chr_ord_helpers_c, CodegenError,
-    FN_MARK, _i64_helpers_c, _unsigned_helpers_c, _signed_helpers_c, MAP_MARK, _strc_marks, _PANIC_MAIN_C, _rand_runtime_c,
+    literal_c, FN_MARK, _i64_helpers_c, _unsigned_helpers_c, _signed_helpers_c, MAP_MARK, _strc_marks, _PANIC_MAIN_C, _rand_runtime_c,
     _RE_USES_POOL, _shift_helpers_c, _STRC_C, _TEXT_UNCAPPED_C, _tls_runtime_c, _to_i32_helper_c,
     VEC_MARK, _live_runtime_c,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 
 # La etiqueta de ensamblador del símbolo real de una extern fn. gcc y clang
@@ -38,10 +38,11 @@ def c_symbol(name):
 class ProgramGen:
     def _runtime_stack(self):
         panic = panic_c(self.has_tasks)
-        return runtime_c.template_text(
+        text = runtime_c.template_text(
             "stack",
             PANIC=panic,
         )
+        return text + "\n" + runtime_c.template_text("stack_arrays") if self.arrays else text
 
     def gen_struct(self, name, fields):
         field_lines = "\n".join(f"    {self.c_type(fty)} {fname};" for fname, fty in fields.items())
@@ -49,6 +50,8 @@ class ProgramGen:
         # completa el tag con sus campos, así el nombre sirve como puntero desde
         # Option<Struct>/Map<K,Struct> sin importar el orden.
         typedef = f"struct {name} {{\n{field_lines}\n}};"
+        if name in self.arrays:
+            return self._gen_array_struct(name)
         ctor_params = ", ".join(f"{self.c_type(fty)} {fname}" for fname, fty in fields.items())
         ctor_sets = ("\n".join(f"    {self._field_at_c('self', fname)} = {fname};" for fname in fields)
                      + "\n")
@@ -108,6 +111,62 @@ class ProgramGen:
             + f"}}"
         )
         return typedef, ctor, deepcopy, deepcopy_into, free_fn, free_fields_fn
+
+    def _gpu_cards_c(self):
+        """Lo que la tarjeta necesita de cada gpu fn que se lanza (gpu_launch.c, ScarGpulCard): su SPIR-V y,
+        por cada comprobación, la llamada de C que da su panic."""
+        out = []
+        for name, shader in self._gpu_shaders.items():
+            shown = literal_c(self.c_names_map.unprotect(name))
+            if isinstance(shader, str):
+                out.append(f"// it runs in the CPU: {shader}\nstatic __attribute__((unused)) ScarGpulCard scar_card_{name} = {{ .name = {shown} }};")
+                continue
+            rows = [", ".join(f"0x{w:x}" for w in shader.words[i:i + 12]) for i in range(0, len(shader.words), 12)]
+            cases = "".join(
+                f"        case {k}: scar_gpul.line = {line}; scar_gpul.file = {literal_c(file) if file else 'NULL'}; "
+                f"(void){call}; return;\n" for k, (line, file, call) in enumerate(shader.sites))
+            out.append(
+                f"#if SCAR_GPU_VULKAN\n"
+                f"static const uint32_t scar_spirv_{name}[] = {{\n    " + ",\n    ".join(rows) + "\n};\n"
+                f"static void scar_blame_{name}(uint32_t site, uint32_t A, uint32_t B) {{\n"
+                f"    (void)A; (void)B;\n    switch (site) {{\n{cases}        default: return;\n    }}\n}}\n"
+                f"#endif\n"
+                f"static __attribute__((unused)) ScarGpulCard scar_card_{name} = {{\n    .name = {shown},\n"
+                f"#if SCAR_GPU_VULKAN\n"
+                f"    .spirv = scar_spirv_{name}, .bytes = sizeof scar_spirv_{name}, .n_vecs = {shader.n_vecs}, "
+                f".blame = scar_blame_{name},\n#endif\n}};")
+        return "\n".join(out)
+
+    def _const_tables_c(self):
+        """Las tablas constantes (`const V: Array<i32, 4> = [...]`): un `static const` cada una."""
+        out = []
+        for name, d in self.tables.items():
+            values = [self.gen_expr(e, {}, [], "") for e in d.expr.elems]
+            rows = [", ".join(values[i:i + 16]) for i in range(0, len(values), 16)]
+            out.append(f"__attribute__((unused)) static const {d.declared_type.name} {name} = {{ {{\n    "
+                       + ",\n    ".join(rows) + "\n} };")
+        return "\n".join(out)
+
+    def _gen_array_struct(self, name):
+        """Un Array<T, N> (arrays.py): un struct por valor con el arreglo adentro. No tiene nada que
+        soltar ni que sacar de la arena (guarda números), así que su familia de funciones es la de un
+        struct sin campos; en vez del constructor, {A}_at: el lugar v[i], con el rango revisado (menos
+        en `--fast`, como el de un Vec)."""
+        elem, n = self.arrays[name]
+        c_elem = self.c_type(elem)
+        at = (f"__attribute__((unused)) static inline {c_elem}* {name}_at({name}* self, int32_t index) {{\n"
+              f"#ifndef SCAR_FAST\n"
+              f"    if (__builtin_expect(index < 0 || index >= {n}, 0)) {{\n"
+              f'        {panic_c(self.has_tasks)}(SCAR_TR("index out of range: %d (length %d)", '
+              f'"índice fuera de rango: %d (longitud %d)"), index, {n});\n'
+              f"    }}\n"
+              f"#endif\n"
+              f"    return &self->data[index];\n"
+              f"}}")
+        nothing = (f"static void {name}_free_fields({name}* self) {{\n    (void)self;\n}}\n"
+                   f"static void {name}_free_heap_fields({name}* self) {{\n    (void)self;\n}}")
+        return (f"struct {name} {{\n    {c_elem} data[{n}];\n}};", at, self.gen_struct_deepcopy(name, {}), None,
+                self._free_def_c(name, ""), nothing)
 
     def gen_struct_deepcopy(self, name, fields):
         """{name}_moveout y {name}_detach_fields (el nombre de la función quedó
@@ -457,7 +516,8 @@ class ProgramGen:
                 clone = self._struct_clone_recursive(name, fields)
             else:
                 clone = self._struct_clone_def(name, fields)
-            self._type_def(name, typedef, [self.c_type(t) for t in fields.values()])
+            self._type_def(name, typedef, [self.c_type(t) for t in fields.values()]
+                           + ([self.c_type(self.arrays[name][0])] if name in self.arrays else []))
             struct_ctors.append(ctor)
             if deepcopy is not None:
                 struct_deepcopies.append(deepcopy)
@@ -494,6 +554,8 @@ class ProgramGen:
             # `static` también acá: el prototipo y la definición tienen que
             # coincidir en linkage.
             decls.append(f"static {self.c_type(ret)} {decl.name}({param_list});")
+            if decl.is_gpu:
+                decls.append(self._gpu_free(decls[-1]))
         # Un prototipo `extern` por cada `extern fn`, haya o no header (si un
         # header ya lo declara con firma compatible, redeclarar es válido en
         # C11). Un retorno str se declara `char*` (sin const): es lo que
@@ -1090,6 +1152,9 @@ class ProgramGen:
         if self.needs_exp_ln:
             parts.append(runtime_c.template_text("exp_ln_tables"))
             parts.append(runtime_c.template_text("exp_ln"))
+        if self.needs_math_f32:
+            parts.append(runtime_c.template_text("math_f32_tables"))
+            parts.append(runtime_c.template_text("math_f32"))
         # Si ningún flag lo pidió, el lugar queda reservado y al final se
         # decide por lo que el C de verdad llama (ver el return).
         place_pool = len(parts)
@@ -1105,6 +1170,8 @@ class ProgramGen:
             parts.append(runtime_c.template_text("cond"))
             parts.append(task_context_struct)
             parts.append(task_context_helpers)
+            if self.has_lend:
+                parts.append(runtime_c.template_text("lend"))
         else:
             # Sin tasks, el mismo registro de dueñas vivas (global: un solo hilo)
             # y un único punto de panic que lo suelta antes de exit(1), gemelo de
@@ -1265,6 +1332,10 @@ class ProgramGen:
             # Después de generic_defs (Result_Gpu) y de las funciones de Vec (download arma un
             # Vec<f32>); antes de los free de los structs, que llaman a scar_gpuvec_decref.
             parts.append(runtime_c.template_text("gpu", PANIC=panic_c(self.has_tasks)))
+            if self.gpu_fns:
+                # gpu fn y g.launch: los choques, v[i] y dónde fue un panic
+                parts.append(runtime_c.template_text("gpu_threads"))
+                parts.append(runtime_c.template_text("gpu_launch", PANIC=panic_c(self.has_tasks)))
         if self.needs_map_runtime:
             # Las funciones de hash, una sola vez para todos los Map.
             parts.append(map_hash_helpers)
@@ -1272,6 +1343,8 @@ class ProgramGen:
             # Después de generic_defs (get()/remove() usan Option_<V>) y de
             # map_hash_helpers (find/grow llaman a scar_hash_*()).
             parts.append("\n\n".join(self.map_defs))
+        if self.tables:
+            parts.append(self._const_tables_c())
         if struct_ctors:
             parts.append("\n\n".join(struct_ctors))
         if struct_deepcopies:
@@ -1370,6 +1443,12 @@ class ProgramGen:
             parts.append("\n\n".join(extern_result_wrappers))
         if self._live_drop_fwd:
             parts.append("\n".join(self._live_drop_fwd))
+        if self._gpu_shaders:
+            # después de los helpers de las cuentas, que dan el panic de cada comprobación
+            parts.append(self._gpu_cards_c())
+            parts.append("\n".join(self._gpu_bodies.values()))
+        if self._gpu_divs:
+            parts.append(f"static _Thread_local ScarGpulInv scar_gpul_inv[{self._gpu_divs}];")
         parts.append("\n\n".join(bodies))
         if self.is_library:
             parts.append(self._exported_c(fns))
@@ -1388,6 +1467,9 @@ class ProgramGen:
             # Lo que decide si hace falta scar_malloc es lo que el C generado usa
             # (una lista de flags se quedaba corta).
             parts[place_pool] = scar_pool_allocator
+        if any(p is not None and ("scar_i128" in p or "scar_u64_add_mul" in p) for p in parts):
+            # las cuentas exactas de 128 bits, antes de todo lo que las usa
+            parts.insert(place_pool, runtime_c.template_text("int128"))
         if self.needs_str_index or self.needs_utf8_len:
             parts.insert(2, _STRC_C)
         if self.is_library:

@@ -10,7 +10,7 @@ from parser import FieldAccess, Ident, child_nodes
 from types_ import T_U8, T_U32, T_U64, T_I16, T_I8, UNSIGNED_TYPES, SMALL_SIGNED_TYPES, INT_RANGES, INT_BITS  # tasks 3.3 a 3.6
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_VOID, TASK_MARK, CHAN_MARK, FN_MARK,
                     PIPE_MARK, FILE_MARK, SOCKET_MARK, LISTENER_MARK, VEC_MARK, MAP_MARK,
-                    FFI_SUPPORTED_TYPES, COMP_MARK, GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C)
+                    FFI_SUPPORTED_TYPES, COMP_MARK, GPU_MARK, GPUVEC_MARK, RC_MARKS)
 
 from . import runtime as runtime_c
 
@@ -132,10 +132,9 @@ C_TYPE = {
 C_LIMITS = {"i32": ("INT32_MIN", "INT32_MAX"), "i64": ("INT64_MIN", "INT64_MAX"), "u8": ("0", "255"),
              "u32": ("0", "UINT32_MAX"), "u64": ("0", "UINT64_MAX"), "i16": ("INT16_MIN", "INT16_MAX"),
              "i8": ("INT8_MIN", "INT8_MAX")}
-# u64: a + k * b llega a 2**128 - 2**64, que cabe en unsigned __int128 y no en __int128
-C_EXACT_WIDTH = {"i32": "int64_t", "u8": "int64_t", "u32": "__int128", "i64": "__int128",
-                  "u64": "unsigned __int128", "i16": "int64_t",
-                  "i8": "int64_t"}
+# u32: a + k * b llega a 2**64 - 2**32, que cabe en uint64_t. Los de 64 bits no tienen uno: su cuenta
+# exacta es de 128 (native/runtime/int128.c), y no todo compilador de C tiene __int128
+C_EXACT_WIDTH = {"i32": "int64_t", "u8": "int64_t", "u32": "uint64_t", "i16": "int64_t", "i8": "int64_t"}
 
 # Al arrancar main(): que glibc sirva los bloques grandes con brk y no con
 # mmap/munmap. munmap toma un lock del kernel compartido por todo el proceso,
@@ -371,6 +370,7 @@ BUILTIN_SIGS = {
     "pipe_new": ([], TypeAnn(PIPE_MARK)),
     "shared_new": ([T_I32], TypeAnn(COMP_MARK)),
     "gpu_open": ([], TypeAnn("Result", [TypeAnn(GPU_MARK)])),
+    "gpu_open_cpu": ([], TypeAnn("Result", [TypeAnn(GPU_MARK)])),
     "read_pipe": ([T_I32], TypeAnn("Result", [T_STR])),
     # file_open(), tcp_connect() y tcp_listen() no son genéricas: no necesitan
     # anotación en el `let`.
@@ -466,7 +466,8 @@ def _tls_runtime_c(by_thread, library, with_guard):
         tls = _TLS_SLOW
     else:
         # (en Windows no hay planificador ni TLS por %fs: la variante común)
-        tls = ("#if defined(__x86_64__) && !defined(_WIN32)\n" + _TLS_X86
+        # (el ensamblador de tcc no sabe `@tpoff`; como no optimiza, la común le sirve)
+        tls = ("#if defined(__x86_64__) && !defined(_WIN32) && !defined(__TINYC__)\n" + _TLS_X86
                + "\n#elif defined(__aarch64__) && !defined(_WIN32) && !defined(__APPLE__)\n"
                + _TLS_ARM64 + "\n#else\n" + _TLS_SLOW + "\n#endif")
     return runtime_c.template_text("tls", TLS=tls,

@@ -56,7 +56,7 @@ from parser import (is_enum_new, AssignStmt, BinOp, BreakStmt, Call, ExprStmt, E
 )
 from types_ import TypeAnn
 from types_ import SCALAR_TYPES  # familias de tipos (types_.py)
-from types_ import COMP_MARK, RC_MARKS, vec_arg_is_read
+from types_ import COMP_MARK, RC_MARKS, vec_arg_is_lent
 
 FRESH = "F"
 # El `x` de `while let Some(x) = v.pop()` (también .get() y
@@ -778,7 +778,9 @@ class _ConsumeFinder:
                         f"pone '{self._names.get(k)}' adentro de un arreglo [..]"))
         elif isinstance(expr, SpawnExpr):
             call = expr.call
-            for a in getattr(call, "args", ()):
+            for j, a in enumerate(getattr(call, "args", ())):
+                if j in expr.lent:
+                    continue   # prestado a la tarea (lend.py)
                 k = self._consumed_of(a, alias)
                 if k is not None:
                     self._consume(found, k, expr, tr(f"passes '{self._names.get(k)}' to a task",
@@ -1043,8 +1045,8 @@ class _BorrowFinder:
         if isinstance(node, MethodCall):
             self._visit(node.obj, True, node)
             for j, a in enumerate(node.args):
-                # el otro Vec de punto y de acumular solo se lee
-                self._visit(a, vec_arg_is_read(node.method, j), node)
+                # el otro Vec de dot y accumulate, el que sube a la tarjeta o va a un archivo
+                self._visit(a, vec_arg_is_lent(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             # indexar o tomar un pedazo (v[a..b]) solo lee
@@ -1055,8 +1057,8 @@ class _BorrowFinder:
                     self._visit(v, False, node)
             return
         if isinstance(node, SpawnExpr):
-            for a in getattr(node.call, "args", ()):
-                self._visit(a, False, node)  # una task se queda con todo lo que recibe
+            for j, a in enumerate(getattr(node.call, "args", ())):
+                self._visit(a, j in node.lent, node)  # una task se queda con todo lo que recibe, salvo lo prestado
             return
         if isinstance(node, Call):
             if isinstance(node.callee, Ident):
@@ -1074,7 +1076,7 @@ class _BorrowFinder:
         if isinstance(node, (IfStmt, WhileStmt)):
             self._visit(node.cond, True, node)
             for k, v in vars(node).items():
-                if k not in ("cond", "line", "col"):
+                if k not in ("cond", "line", "col", "lent_vars"):
                     self._visit(v, False, node)
             return
         if not isinstance(node, Node):
@@ -1187,7 +1189,7 @@ class _FixedFinder:
         if isinstance(node, MethodCall):
             self._visit(node.obj, node.method in _FIXED_METHODS_SET, node)
             for j, a in enumerate(node.args):
-                self._visit(a, vec_arg_is_read(node.method, j), node)
+                self._visit(a, vec_arg_is_lent(node.method, j), node)
             return
         if isinstance(node, (IndexExpr, SliceExpr)):
             for k, v in vars(node).items():
@@ -1195,6 +1197,10 @@ class _FixedFinder:
                     self._visit(v, True, node)
                 elif k not in ("line", "col"):
                     self._visit(v, False, node)
+            return
+        if isinstance(node, SpawnExpr) and isinstance(node.call, Call):
+            for j, a in enumerate(node.call.args):
+                self._visit(a, j in node.lent, node.call)
             return
         if isinstance(node, Call):
             if isinstance(node.callee, Ident) and node.callee.name in self.fns:

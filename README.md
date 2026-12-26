@@ -28,14 +28,15 @@ y se recorren con `for x in v`, y el compilador revisa que la lista no cambie de
 largo mientras alguien la mira.
 
 Tiene structs y enums con cualquier dato (también genéricos y recursivos), métodos
-con `impl`, y `Option` y `Result` para lo que puede faltar o fallar. Y usa la tarjeta
-gráfica para calcular (`gpu_open()`, productos de matrices en la tarjeta), con los
-mismos bits que en la CPU.
+con `impl`, constantes, arreglos de largo fijo, y `Option` y `Result` para lo que puede faltar
+o fallar. Un dato se puede prestar a varias tareas a la vez, sin copiarlo (`lend`). Y usa la
+tarjeta gráfica para calcular: escribes la cuenta como una `gpu fn` y corre en la tarjeta o,
+si no hay, repartida entre los núcleos, con los mismos bits.
 
 Cada programa corre de dos maneras, con la misma salida: con un intérprete
 (`scar run`) o compilado a C y a un binario nativo (`scar build`).
 
-> **Esto es un alfa (0.6.0).** El lenguaje funciona y está probado, pero
+> **Esto es un alfa (0.7.0).** El lenguaje funciona y está probado, pero
 > todavía puede cambiar. Lo que trae cada versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Instalar

@@ -391,8 +391,9 @@ class Templates:
         """scar_chan_incref y scar_chan_decref (el canal se libera con la última
         referencia)."""
         return (
-            f"static void scar_chan_incref_{suf}({c_name} c) {{\n"
-            f"    atomic_fetch_add(&c->refcount, 1);\n"
+            f"static {c_name} scar_chan_incref_{suf}({c_name} c) {{\n"
+            f"    if (c) atomic_fetch_add(&c->refcount, 1);\n"
+            f"    return c;\n"
             f"}}\n"
             f"\n"
             # Cada dueña (la variable del `let` y cada parámetro Chan<T> de una task)
@@ -558,7 +559,6 @@ class Templates:
             name_part = f"{name_part}_de_{other.name}"
         t = self.c_type(inner)
         pnc = panic_c(self.has_tasks)
-        width = C_EXACT_WIDTH[inner.name]
         lo, hi = C_LIMITS[inner.name]
         fast = ""
         if inner.name in self._ACCUMULATE_FAST:
@@ -611,10 +611,20 @@ class Templates:
                 f"    for (int32_t i = 0; i < n; i++) a[i] = {iteration.format(op='-', kb='k * (' + u + ')b[i]')};\n"
                 f"}}\n\n"
             )
+        width = C_EXACT_WIDTH.get(inner.name)
+        if width is not None:
+            exact, bad = f"        {width} r = ({width})a.data[i] + ({width})k * b.data[i];\n", \
+                f"r < ({width}){lo} || r > ({width}){hi}"
+        elif inner.name == "u64":
+            exact, bad = "        uint64_t r;\n", "scar_u64_add_mul(a.data[i], k, b.data[i], &r)"
+        else:
+            exact, bad = ("        scar_i128 x = scar_i128_i64(a.data[i]);\n"
+                          "        scar_i128_add_mul(&x, k, b.data[i]);\n"
+                          "        int64_t r = (int64_t)scar_i128_low(x);\n"), "!scar_i128_fits_i64(x)"
         slow = (
             f"    for (int32_t i = 0; i < a.len; i++) {{\n"
-            f"        {width} r = ({width})a.data[i] + ({width})k * b.data[i];\n"
-            f"        if (__builtin_expect(r < ({width}){lo} || r > ({width}){hi}, 0)) {{\n"
+            + exact +
+            f"        if (__builtin_expect({bad}, 0)) {{\n"
             f'            {pnc}(SCAR_TR("accumulate: the result does not fit in {inner.name} (position %d)", "accumulate: el resultado no cabe en {inner.name} (posición %d)"), i);\n'
             f"        }}\n"
             f"        a.data[i] = ({t})r;\n"
@@ -706,12 +716,12 @@ class Templates:
                 f"    return s;\n"
             )
         else:
-            rt = "__int128"
+            rt = "scar_i128"
             body = (
-                f"    __int128 s = 0;\n"
+                f"    scar_i128 s = scar_i128_i64(0);\n"
                 f"    for (int32_t i = 0; i < n; i++) {{\n"
                 f"        int64_t c = pa[i] < 0 ? 0 : (pa[i] > top ? top : pa[i]);\n"
-                f"        s += c * (int64_t)pw[i];\n"
+                f"        s = scar_i128_add(s, scar_i128_i64(c * (int64_t)pw[i]));\n"
                 f"    }}\n"
                 f"    return s;\n"
             )
@@ -735,7 +745,10 @@ class Templates:
         res = CRELU_RESULT[inner.name]
         rt = self.c_type(TypeAnn(res))
         lo, hi = C_LIMITS[res]
-        width = "int64_t" if inner.name == "i16" else "__int128"
+        if inner.name == "i16":
+            width, bad, low = "int64_t", f"s < (int64_t){lo} || s > (int64_t){hi}", "s"
+        else:       # i32 da i64: la suma, en 128 bits
+            width, bad, low = "scar_i128", "!scar_i128_fits_i64(s)", "scar_i128_low(s)"
         return (
             self._vec_c_crelu_sum(name_part, inner) +
             f"static inline __attribute__((unused)) {rt} scar_vec_dot_crelu_{name_part}({c_name} a, {c_name} w, "
@@ -747,10 +760,10 @@ class Templates:
             f'        {pnc}(SCAR_TR("dot_crelu: the Vecs have different lengths (%d and %d)", "dot_crelu: los Vec tienen largos distintos (%d y %d)"), a.len, w.len);\n'
             f"    }}\n"
             f"    {width} s = scar_vec_crelu_sum_{name_part}(a.data, w.data, a.len, top);\n"
-            f"    if (s < ({width}){lo} || s > ({width}){hi}) {{\n"
+            f"    if ({bad}) {{\n"
             f'        {pnc}(SCAR_TR("dot_crelu: the result does not fit in {res}", "dot_crelu: el resultado no cabe en {res}"));\n'
             f"    }}\n"
-            f"    return ({rt})s;\n"
+            f"    return ({rt}){low};\n"
             f"}}\n\n"
         )
 
@@ -764,7 +777,10 @@ class Templates:
         res = CRELU_RESULT[inner.name]
         rt = self.c_type(TypeAnn(res))
         lo, hi = C_LIMITS[res]
-        width = "int64_t" if inner.name == "i16" else "__int128"
+        if inner.name == "i16":
+            width, bad, low = "int64_t", f"s < (int64_t){lo} || s > (int64_t){hi}", "s"
+        else:       # i32 da i64: la suma, en 128 bits
+            width, bad, low = "scar_i128", "!scar_i128_fits_i64(s)", "scar_i128_low(s)"
         return (
             self._vec_c_crelu_sum(name_part, inner) +
             f"static inline __attribute__((unused)) {rt} scar_vec_dot_crelu2_{name_part}({c_name} a, "
@@ -778,12 +794,14 @@ class Templates:
             f"    if (b.len != wb.len) {{\n"
             f'        {pnc}(SCAR_TR("dot_crelu2: the Vecs have different lengths (%d and %d)", "dot_crelu2: los Vec tienen largos distintos (%d y %d)"), b.len, wb.len);\n'
             f"    }}\n"
-            f"    {width} s = scar_vec_crelu_sum_{name_part}(a.data, wa.data, a.len, top)\n"
-            f"        + scar_vec_crelu_sum_{name_part}(b.data, wb.data, b.len, top);\n"
-            f"    if (s < ({width}){lo} || s > ({width}){hi}) {{\n"
+            + (f"    int64_t s = scar_vec_crelu_sum_{name_part}(a.data, wa.data, a.len, top)\n"
+               f"        + scar_vec_crelu_sum_{name_part}(b.data, wb.data, b.len, top);\n" if inner.name == "i16" else
+               f"    scar_i128 s = scar_i128_add(scar_vec_crelu_sum_{name_part}(a.data, wa.data, a.len, top),\n"
+               f"        scar_vec_crelu_sum_{name_part}(b.data, wb.data, b.len, top));\n") +
+            f"    if ({bad}) {{\n"
             f'        {pnc}(SCAR_TR("dot_crelu2: the result does not fit in {res}", "dot_crelu2: el resultado no cabe en {res}"));\n'
             f"    }}\n"
-            f"    return ({rt})s;\n"
+            f"    return ({rt}){low};\n"
             f"}}\n\n"
         )
 
@@ -824,20 +842,28 @@ class Templates:
         t = self.c_type(inner)
         pnc = panic_c(self.has_tasks)
         lo, hi = C_LIMITS[inner.name]
-        width = "int64_t" if inner.name == "i16" else "__int128"
+        if inner.name == "i16":
+            exact = ("        int64_t r = (int64_t)o.data[i] + (int64_t)s1 * w1.data[i] + (int64_t)s2 * w2.data[i]\n"
+                     "            + (int64_t)s3 * w3.data[i];\n")
+            bad, low = f"r < (int64_t){lo} || r > (int64_t){hi}", "r"
+        else:       # tres productos de i32 y el número pueden pasar de 64 bits
+            exact = ("        scar_i128 r = scar_i128_i64((int64_t)o.data[i] + (int64_t)s1 * w1.data[i]);\n"
+                     "        r = scar_i128_add(r, scar_i128_i64((int64_t)s2 * w2.data[i]));\n"
+                     "        r = scar_i128_add(r, scar_i128_i64((int64_t)s3 * w3.data[i]));\n")
+            low = "scar_i128_low(r)"
+            bad = f"!scar_i128_fits_i64(r) || (int64_t){low} < {lo} || (int64_t){low} > {hi}"
         u = "uint16_t" if inner.name == "i16" else "uint32_t"
         slow = (
             f"static __attribute__((unused)) void scar_vec_accumulate_from_slow_{name_part}({c_name} d, {c_name} o, "
             f"{c_row} w1, {t} s1, {c_row} w2, {t} s2, {c_row} w3, {t} s3) {{\n"
             f"    for (int32_t i = 0; i < d.len; i++) {{\n"
-            f"        {width} r = ({width})o.data[i] + ({width})s1 * w1.data[i] + ({width})s2 * w2.data[i]\n"
-            f"            + ({width})s3 * w3.data[i];\n"
+            + exact +
             f"#ifndef SCAR_FAST\n"
-            f"        if (__builtin_expect(r < ({width}){lo} || r > ({width}){hi}, 0)) {{\n"
+            f"        if (__builtin_expect({bad}, 0)) {{\n"
             f'            {pnc}(SCAR_TR("accumulate_from: the result does not fit in {inner.name} (position %d)", "accumulate_from: el resultado no cabe en {inner.name} (posición %d)"), i);\n'
             f"        }}\n"
             f"#endif\n"
-            f"        d.data[i] = ({t})({u})r;\n"
+            f"        d.data[i] = ({t})({u}){low};\n"
             f"    }}\n"
             f"}}\n\n"
         )
@@ -896,7 +922,7 @@ class Templates:
         cada cuenta se redondea al tipo, sin FMA (-ffp-contract=off). Los 16
         carriles son independientes, así que el compilador los hace con SIMD sin
         cambiar el resultado: el intérprete hace las mismas cuentas en el mismo
-        orden. Enteros: la suma exacta en 128 bits y panic si no cabe en el tipo
+        orden. Enteros: la suma exacta y panic si no cabe en el tipo
         (el orden no importa); en i64.punto, también si una suma parcial pasa de
         128 bits. Mismos mensajes que el intérprete."""
         if inner.name not in NUMERIC_TYPES:
@@ -941,44 +967,51 @@ class Templates:
             return (chunk + accumulate + lanes("sum", f"{c_name} v", ("v.len", "v.data[{j}]"))
                     + lanes("dot", f"{c_name} a, {c_name} b", ("a.len", "a.data[{j}] * b.data[{j}]"), long))
         lo, hi = C_LIMITS[inner.name]
-        def fits(name):
+
+        def reduction(name, params, wide, step, before=""):
+            """La suma exacta de `step` (el elemento i) en `wide`, y panic si no cabe en el tipo."""
+            if wide == "int64_t":
+                start, bad, low = "0", f"s < (int64_t){lo} || s > (int64_t){hi}", "s"
+            else:
+                start, low = "scar_i128_i64(0)", "scar_i128_low(s)"
+                if inner.name in ("i64", "u64"):
+                    bad = f"!scar_i128_fits_{inner.name}(s)"
+                else:
+                    bad = f"!scar_i128_fits_i64(s) || (int64_t){low} < {lo} || (int64_t){low} > {hi}"
             return (
-                f"    if (s < (__int128){lo} || s > (__int128){hi}) {{\n"
+                f"static __attribute__((unused)) {t} scar_vec_{name}_{name_part}({params}) {{\n"
+                + before +
+                f"    {wide} s = {start};\n"
+                + step +
+                f"    if ({bad}) {{\n"
                 f'        {pnc}(SCAR_TR("{name}: the result does not fit in {inner.name}", "{name}: el resultado no cabe en {inner.name}"));\n'
                 f"    }}\n"
-                f"    return ({t})s;\n"
+                f"    return ({t}){low};\n"
+                f"}}\n\n"
             )
-        total = (
-            f"static __attribute__((unused)) {t} scar_vec_sum_{name_part}({c_name} v) {{\n"
-            f"    __int128 s = 0;\n"
-            f"    for (int32_t i = 0; i < v.len; i++) s += v.data[i];\n"
-            + fits("sum") + f"}}\n\n"
-        )
-        if C_EXACT_WIDTH[inner.name] == "int64_t":
-            # cada producto cabe en 64 bits, y la suma de 2**31 de ellos en 128
-            body = f"    for (int32_t i = 0; i < a.len; i++) s += (int64_t)a.data[i] * b.data[i];\n"
-        elif inner.name == "u64":
-            # el producto de dos u64 cabe en unsigned __int128 pero no siempre en
-            # __int128: la suma revisa que el resultado exacto quepa (tarea 3.5)
-            body = (
-                f"    for (int32_t i = 0; i < a.len; i++) {{\n"
-                f"        if (__builtin_add_overflow(s, (unsigned __int128)a.data[i] * b.data[i], &s)) {{\n"
-                f'            {pnc}(SCAR_TR("dot: the sum does not fit in 128 bits", "dot: la suma no fits en 128 bits"));\n'
-                f"        }}\n"
-                f"    }}\n"
-            )
+        # Lo que cabe en 64 bits va en 64 (un Vec tiene menos de 2**31 elementos): la suma de todos los
+        # tipos de hasta 32 bits, y los productos de los de hasta 16. Lo demás, en 128 (int128.c).
+        over_v, over_a = ("    for (int32_t i = 0; i < v.len; i++) ", "    for (int32_t i = 0; i < a.len; i++) ")
+        if inner.name in ("i64", "u64"):
+            total = reduction("sum", f"{c_name} v", "scar_i128",
+                              over_v + f"s = scar_i128_add(s, scar_i128_{inner.name}(v.data[i]));\n")
+            # los productos de dos de 64 bits pueden pasar de 128 al sumarse: también es un panic
+            mul = "scar_i128_add_mul" if inner.name == "i64" else "scar_i128_add_umul"
+            step = (over_a + "{\n"
+                    f"        if ({mul}(&s, a.data[i], b.data[i])) {{\n"
+                    f'            {pnc}(SCAR_TR("dot: the sum does not fit in 128 bits", "dot: la suma no fits en 128 bits"));\n'
+                    f"        }}\n"
+                    f"    }}\n")
+            wide = "scar_i128"
         else:
-            body = (
-                f"    for (int32_t i = 0; i < a.len; i++) {{\n"
-                f"        if (__builtin_add_overflow(s, (__int128)a.data[i] * b.data[i], &s)) {{\n"
-                f'            {pnc}(SCAR_TR("dot: the sum does not fit in 128 bits", "dot: la suma no fits en 128 bits"));\n'
-                f"        }}\n"
-                f"    }}\n"
-            )
-        dot = (
-            f"static __attribute__((unused)) {t} scar_vec_dot_{name_part}({c_name} a, {c_name} b) {{\n"
-            + long + f"    __int128 s = 0;\n" + body + fits("dot") + f"}}\n\n"
-        )
+            total = reduction("sum", f"{c_name} v", "int64_t", over_v + "s += v.data[i];\n")
+            if inner.name in ("i32", "u32"):
+                one, ext = ("int64_t", "i64") if inner.name == "i32" else ("uint64_t", "u64")
+                wide = "scar_i128"
+                step = over_a + f"s = scar_i128_add(s, scar_i128_{ext}(({one})a.data[i] * b.data[i]));\n"
+            else:
+                wide, step = "int64_t", over_a + "s += (int64_t)a.data[i] * b.data[i];\n"
+        dot = reduction("dot", f"{c_name} a, {c_name} b", wide, step, long)
         return chunk + total + dot
 
     def _vec_c_get_pop(self, opt_c_name, c_name, name_part, inner, inner_is_struct,

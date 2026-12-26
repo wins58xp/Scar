@@ -36,7 +36,7 @@ import sys
 import urllib.parse
 
 from lexer import LexError, KEYWORDS
-from parser import parse, ParseError, StructDecl, FnDecl, EnumDecl
+from parser import parse, ParseError, ConstDecl, StructDecl, FnDecl, EnumDecl
 from modules import load_program, ModuleError
 from version import VERSION
 from type_checker import check
@@ -54,6 +54,7 @@ _KIND_KEYWORD = 14
 _KIND_FUNCTION = 3
 _KIND_STRUCT = 22
 _KIND_VARIABLE = 6
+_KIND_CONSTANT = 21
 _KIND_FIELD = 5
 _KIND_METHOD = 2
 
@@ -308,8 +309,9 @@ class LSPServer:
         prefix = line_text[: pos["character"]]
         chain = extract_dot_chain(prefix)
 
-        own_items = [it for it in program.items if not getattr(it, "from_prelude", False)] \
-            if program is not None else []
+        own_items = [it for it in program.items if not getattr(it, "from_prelude", False)
+                     and getattr(it, "array", None) is None] \
+            + list(getattr(program, "constants", ())) if program is not None else []
         if chain is not None and program is not None and len(chain) == 1 \
                 and any(getattr(it, "name", "").startswith(chain[0] + ".") for it in own_items):
             # módulos: `gui.` -> lo público del módulo (sin lo que empieza con _)
@@ -319,7 +321,8 @@ class LSPServer:
                 item_name = getattr(it, "name", "")
                 if not item_name.startswith(pre) or item_name[len(pre):].startswith("_"):
                     continue
-                kind = _KIND_STRUCT if isinstance(it, (StructDecl, EnumDecl)) else _KIND_FUNCTION
+                kind = (_KIND_STRUCT if isinstance(it, (StructDecl, EnumDecl)) else
+                        _KIND_CONSTANT if isinstance(it, ConstDecl) else _KIND_FUNCTION)
                 res.append({"label": item_name[len(pre):], "kind": kind})
                 if isinstance(it, EnumDecl):
                     res.extend({"label": v.name[len(pre):], "kind": _KIND_FUNCTION} for v in it.variants)
@@ -350,7 +353,9 @@ class LSPServer:
             for item in own_items:
                 if getattr(item, "method_of", None) is not None:
                     continue  # a method is written after a '.', not on its own
-                if isinstance(item, FnDecl):
+                if isinstance(item, ConstDecl):
+                    items.append({"label": item.name, "kind": _KIND_CONSTANT})
+                elif isinstance(item, FnDecl):
                     items.append({"label": item.name, "kind": _KIND_FUNCTION})
                 elif isinstance(item, StructDecl):
                     items.append({"label": item.name, "kind": _KIND_STRUCT})

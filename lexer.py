@@ -2,11 +2,11 @@
 
 from i18n import tr
 KEYWORDS = {
-    "fn", "task", "spawn", "let", "mut", "return", "if", "else", "while",
+    "fn", "task", "spawn", "lend", "let", "mut", "return", "if", "else", "while",
     "for", "in", "struct", "true", "false", "and", "or", "not",
     "Result", "Chan", "print", "eprint",
     "extern", "from", "type", "own", "accepts", "break", "enum", "match", "use",
-    "export", "continue", "impl",
+    "export", "continue", "impl", "const",
 }
 # Some, None, Ok y Err no son palabras reservadas (Pieza 5, Paso 7b): son las
 # variantes de Option y Result, nombres como los de cualquier enum.
@@ -18,6 +18,8 @@ KEYWORDS = {
 # 'break': sale del loop más interno.
 # 'export': `export fn` marca una fn que una librería de SCAR (cli.py
 # build --lib) deja llamar desde otro lenguaje.
+# 'const': `const LADO = 8`, un valor con nombre que se conoce al compilar
+# (constants.py).
 # 'use' (módulos): `use "gui"` al principio de un archivo.
 # 'enum' y 'match': tipos con variantes y su análisis por casos.
 # 'accepts': cláusula opcional en la firma de una 'task' que declara qué

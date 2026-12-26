@@ -4,6 +4,7 @@
 // the interpreter's loop. To go fast, a tile of 4 rows x 2W columns of c stays in registers
 // while p runs, over a strip of b copied contiguously that stays in the L2 cache. The vectors are GCC/clang's (32 bytes):
 // with AVX they fit in one ymm register, and without AVX the compiler splits them in two.
+#if !defined(__TINYC__)
 typedef @@T@@ scar_vp_@@NP@@ __attribute__((vector_size(32)));
 static inline __attribute__((always_inline)) scar_vp_@@NP@@ scar_vp_cargar_@@NP@@(const @@T@@ *p) {
     scar_vp_@@NP@@ v;
@@ -13,6 +14,7 @@ static inline __attribute__((always_inline)) scar_vp_@@NP@@ scar_vp_cargar_@@NP@
 static inline __attribute__((always_inline)) void scar_vp_save_@@NP@@(@@T@@ *p, scar_vp_@@NP@@ v) {
     memcpy(p, &v, sizeof v);
 }
+#endif
 static __attribute__((unused)) void scar_vec_accumulate_product_@@NP@@(@@VEC@@ c, @@VEC@@ a, @@VEC@@ b,
                                                                      int32_t m, int32_t k, int32_t n) {
     if (m < 0 || k < 0 || n < 0)
@@ -26,6 +28,11 @@ static __attribute__((unused)) void scar_vec_accumulate_product_@@NP@@(@@VEC@@ c
     @@T@@ *restrict C = c.data;
     const @@T@@ *A = a.data;
     const @@T@@ *B = b.data;
+#if defined(__TINYC__)
+    // tcc takes vector_size and ignores it (a "vector" of one number): everything through the plain
+    // loop below, which gives the same bits
+    int32_t m4 = 0, n2 = 0;
+#else
     enum { W = 32 / sizeof(@@T@@) };
     int32_t m4 = m - m % 4, n2 = n - n % (2 * W);
     // The strip of b, 2W columns wide, copied contiguously (k x 2W): each round of p reads 64
@@ -57,6 +64,7 @@ static __attribute__((unused)) void scar_vec_accumulate_product_@@NP@@(@@VEC@@ c
         }
     }
     scar_free(strip);
+#endif
     // the columns left over from the rows in groups of 4: each element with its k products, in order
     for (int32_t i = 0; i < m4; i++) {
         for (int32_t j = n2; j < n; j++) {

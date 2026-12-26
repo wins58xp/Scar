@@ -97,12 +97,13 @@ if __name__ == "__main__":
             # formato que el resto de los errores de este runner.
             if verbose:
                 print(tr(f"===== type-checking: {path} =====", f"===== verificando tipos: {path} ====="))
-            print(f"{'  ' if verbose else path + ': '}{error_messages.syntax_label()}: {e}")
+            print(f"{'  ' if verbose else path + ': '}{error_messages.load_label(e)}: {e}")
             ctx = source_context(getattr(e, "source_file", None) or path,
                                  getattr(e, "line", None), getattr(e, "col", None))
             if ctx:
                 print(ctx)
-            print(tr("----- syntax error. Not run. -----\n", "----- error de sintaxis. No se ejecuta. -----\n"))
+            if not getattr(e, "about_file", False):
+                print(tr("----- syntax error. Not run. -----\n", "----- error de sintaxis. No se ejecuta. -----\n"))
             sys.exit(1)
 
     from big_stack import with_big_stack

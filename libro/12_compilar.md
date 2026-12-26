@@ -96,6 +96,7 @@ Y estas se le dan al binario, al correrlo:
 |------------------------|----------|
 | `SCAR_TASKS=threads`    | cada tarea en su propio hilo del sistema, como antes de 0.2.0 |
 | `SCAR_TASK_THREADS=n`  | cuántos hilos se reparten las tareas (por omisión, uno por núcleo) |
+| `SCAR_GPU_THREADS=n`   | cuántos hilos se reparten un `launch` sin tarjeta (por omisión, uno por núcleo) |
 | `SCAR_STACK_KB=n`       | el tamaño de la pila de `main` y de cada tarea, en kB (por omisión 8 MB, o `ulimit -s` si es más) |
 
 Los nombres anteriores en español (`SCAR_TAREAS`, `SCAR_TAREAS_HILOS`, `SCAR_PILA_KB`)

@@ -35,11 +35,11 @@ import os
 
 from lexer import LexError
 from parser import (
-    Block, Call, EnumDecl, ExternFnDecl, ExternLibDecl, ExternTypeDecl, FnDecl,
+    Block, Call, ConstDecl, EnumDecl, ExternFnDecl, ExternLibDecl, ExternTypeDecl, FnDecl,
     ForStmt, Ident, LetStmt, MatchExpr, Node, ParseError, Pattern, Program,
     StructDecl, StructLit, WhileLetStmt, parse,
 )
-from types_ import FN_MARK, COMP_MARK, GPU_MARK, GPUVEC_MARK, PRIMITIVE_NAMES, TypeAnn
+from types_ import ARRAY_MARK, FN_MARK, COMP_MARK, GPU_MARK, GPUVEC_MARK, PRIMITIVE_NAMES, TypeAnn
 
 SCAR_ROOT = os.path.dirname(os.path.abspath(__file__))
 LIB_DIR = os.path.join(SCAR_ROOT, "lib")
@@ -47,7 +47,7 @@ LIB_DIR = os.path.join(SCAR_ROOT, "lib")
 # Tipos del lenguaje (no se prefijan en un módulo).
 LANGUAGE_TYPES = frozenset(PRIMITIVE_NAMES) | {
     "Option", "Result", "Task", "Chan", "Vec", "Map", "Pipe", "File", "Socket",
-    "Listener", FN_MARK,
+    "Listener", FN_MARK, ARRAY_MARK,
     # sin esto, un `tt: Shared` dentro de un módulo pasaba a ser un tipo
     # del módulo (modu.Shared) y t.get() quedaba como i32 (ajedrez-scar)
     COMP_MARK,
@@ -74,11 +74,38 @@ class ModuleError(Exception):
             f"{msg} (línea {line})") if line else msg)
 
 
+class FileError(ModuleError):
+    """Un archivo que no se puede leer o escribir (no existe, es una carpeta, sin permiso).
+    No es un error de sintaxis: se muestra como ERROR, sin línea (error_messages.load_label)."""
+    about_file = True
+
+
+def file_error(path, e, file=None):
+    """El FileError de un OSError `e` al abrir `path`, con la ruta completa: quien corre `scar`
+    en otra carpeta ve en cuál buscó."""
+    full = os.path.abspath(path)
+    if isinstance(e, FileNotFoundError):
+        msg = tr(f"the file does not exist: {full}", f"no existe el archivo: {full}")
+        if not path.endswith(".scar") and os.path.isfile(path + ".scar"):
+            name = os.path.basename(path)
+            msg += tr(f" (there is a {name}.scar)", f" (hay un {name}.scar)")
+    elif isinstance(e, IsADirectoryError) or os.path.isdir(path):
+        msg = tr(f"it is a folder, not a file: {full}", f"es una carpeta, no un archivo: {full}")
+    elif isinstance(e, PermissionError):
+        msg = tr(f"no permission to open it: {full}", f"sin permiso para abrirlo: {full}")
+    else:
+        msg = tr(f"cannot open it ({e.strerror}): {full}", f"no se puede abrir ({e.strerror}): {full}")
+    return FileError(msg, file)
+
+
 def read_source(path, file=None):
-    """El texto de un .scar. Un byte que no es
-    UTF-8 daba un traceback de Python; ahora es un error con la línea."""
-    with open(path, "rb") as f:
-        raw = f.read()
+    """El texto de un .scar. Un archivo que no se puede leer o un byte que no es
+    UTF-8 daban un traceback de Python; son un error que dice qué pasa (y la línea)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise file_error(path, e, file) from None
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as e:
@@ -272,7 +299,7 @@ def _check_module_names(prog, modules, file):
     stack = list(prog.items)
     while stack:
         n = stack.pop()
-        if isinstance(n, (FnDecl, StructDecl, EnumDecl, ExternFnDecl, ExternTypeDecl)):
+        if isinstance(n, (FnDecl, StructDecl, EnumDecl, ExternFnDecl, ExternTypeDecl, ConstDecl)):
             clashes(n.name, n)
         if isinstance(n, FnDecl):
             for p in n.params:
@@ -328,6 +355,10 @@ class _Prefixer:
                     v.name = self._prefix(v.name)
                     for t in v.types:
                         self.rename_type(t)
+            elif isinstance(it, ConstDecl):
+                it.name = self._prefix(it.name)
+                self.rename_type(it.declared_type)     # `Array<i32, LADO>`
+                self.rename_node(it.expr)
             elif isinstance(it, FnDecl):
                 it.name = self._prefix(it.name)
                 if getattr(it, "method_of", None) is not None:
@@ -366,6 +397,8 @@ class _Prefixer:
             return
         self.seen_set.add(id(t))
         n = t.name
+        if not isinstance(n, str):
+            return      # el largo de un Array<T, 6>
         if ("." not in n and n not in LANGUAGE_TYPES and n not in self.external_types
                 and n not in self.param_types_list):
             t.name = self._prefix(n)

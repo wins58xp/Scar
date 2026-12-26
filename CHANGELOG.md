@@ -1,5 +1,106 @@
 # Cambios
 
+## 0.7.0
+
+Lo nuevo sobre la 0.6.0: escribir tu propia cuenta para la tarjeta gráfica (`gpu fn`), prestar un dato a varias
+tareas sin copiarlo (`lend`), constantes y arreglos de largo fijo.
+
+### Cambios que piden tocar programas viejos
+
+- **Nombres nuevos del lenguaje:** `const` y `lend` son palabras reservadas, y `Array`, `array_new` y `gpu_open_cpu`, nombres del
+  lenguaje. Una variable, función o struct que se llame así hay que renombrarla.
+- **La `Gpu` da errores en vez de `panic`.** Quedarse sin memoria o que
+  falle la tarjeta no es un error del programa: `zeros`, `upload`, `download`, `upload_into`,
+  `download_into` y `wait` dan un `Result`, como un `File` (`let x: GpuVec<f32> = g.zeros(n)?`).
+  Si falla la tarjeta, el programa cierra esa `Gpu`, abre otra (que calcula en la CPU, con los
+  mismos bits) y sigue. Libro §17.6.
+- **Las funciones matemáticas conservan el `f32`.** `sqrt`, `floor`, `exp`, `ln`, `sin`, `cos`, `tan`, `atan`,
+  `log10` y `pow` de un `f32` dan un `f32` (antes, un `f64`), como `abs`, `min` y `max`: `to_f32(sqrt(x))`
+  pasa a ser `sqrt(x)`, y las dos formas valen. **Cambia el tipo** de `let y = sqrt(x)` con `x: f32`; para
+  la cuenta en `f64`, `sqrt(to_f64(x))`. Las seis primeras dan el `f32` más cercano al valor exacto en
+  todos los `f32` que hay, sin depender de la libm, y corren en una `gpu fn`. `pow` también.
+- **`==` y `!=` entre structs, `Vec`, `Option` y otros compuestos es un error al compilar.** Antes
+  pasaba: `scar run` decía `false` aunque fueran iguales y `scar build` no compilaba el C. Ahora el
+  error dice cómo comparar (los campos, los elementos o con `match`). Un `T` genérico se compara si
+  es `Numeric`. Libro §2.
+
+### El lenguaje
+
+- **Constantes: `const LADO = 8`.** Un valor con nombre, fuera de las funciones, que se calcula al
+  compilar: números, textos, `bool` y cuentas entre ellos y otras constantes. Se usan sin
+  paréntesis, también desde otro módulo (`piezas.ALFIL`). `const` pasa a ser palabra reservada:
+  una variable que se llame así hay que renombrarla. Libro §2.9.
+- **Arreglos de largo fijo: `Array<f32, 6>`.** El largo es parte del tipo (un número o una constante) y
+  el arreglo vive entero en su lugar, sin pedir memoria: `let v: Array<i32, 64> = array_new()` (todo en
+  cero) o `[a, b, c]`. Tiene `v[i]`, `v[i] = x`, `v.len()` y `for x in v`; puede ir en un campo, un
+  `Vec`, un `Option` o un canal, y se mueve y se presta como un struct. Guarda números, `bool` o
+  structs de solo números y `bool`, hasta 16 KB. Un índice conocido fuera de rango no compila.
+  `Array` y `array_new` pasan a ser nombres del lenguaje. Libro §6.6.
+- **Tablas constantes: `const VECINOS: Array<i32, 4> = [-1, 1, -8, 8]`.** De números o `bool`, con los
+  elementos calculados al compilar. `V[i]`, `V.len()` y `for x in V` leen la tabla directamente, sin
+  armar nada; guardarla o pasarla a una función da una copia, así que nadie la puede cambiar. También
+  desde otro módulo (`piezas.SALTOS`). Libro §6.6.
+- **`lend v { ... }`: prestar un valor a varias tareas a la vez, sin copiarlo.** Adentro del bloque es de solo
+  lectura para todos, y el bloque espera a sus tareas antes de seguir, también si algo falla. Cambiarlo o
+  guardarlo, aunque sea en una fn de otro módulo, no compila. `lend` pasa a ser palabra reservada: una
+  variable que se llame así hay que renombrarla. Libro §9.9.
+- **`?` se pega a la llamada, antes que `+ - * /` y que las comparaciones:** `1 + f()?` ya no necesita
+  paréntesis, y `f()?.campo` y `f()?.metodo()` compilan. Todo lo que compilaba sigue igual. Libro §5.7.
+- Un `Shared` y un `GpuVec` pueden ir en un `Option` y en un `Result`.
+- Pasarle un parámetro `Vec` a `g.upload(v)`, `g.download_into(x, v)`, `f.write_f32(v)` o
+  `f.write_bytes(v)` ya no cuenta como quedárselo: quien llamó lo sigue usando.
+
+### La tarjeta gráfica
+
+- **`gpu fn`: tu propia cuenta en la tarjeta.** `gpu fn f(i: i32, v: GpuVec<f32>, ...)` corre una vez
+  por cada `i` con `g.launch(f, n, ...)`. Adentro, enteros, `f32`, `bool`, structs y `Array` de esos,
+  `if`, `for`, `while`, otras `gpu fn`, y `v[x]` para leer y escribir un `GpuVec`. Si el resultado
+  pudiera depender del orden (lo que una `i` escribe lo lee o escribe otra), es un `panic` que dice la
+  `gpu fn`, la línea y la `i`, igual que un índice fuera de rango o un desborde. Los mismos bits en el
+  intérprete, en el binario y en la tarjeta, también en la división, que Vulkan no promete exacta. `gpu` y `launch` siguen
+  sirviendo como nombres. Libro §17.6.
+- **Un `launch` sin tarjeta se reparte entre los núcleos**, con los mismos bits y los mismos errores que en
+  orden, y revisar los choques cuesta por lo que se toca y no por el largo de los `GpuVec` (nada, donde el
+  compilador ve que no puede haberlos: cada i su posición, o su fila entera).
+  `SCAR_GPU_THREADS` dice cuántos hilos. Con `--fast`, que no los revisa, un choque da un resultado que
+  cambia de una corrida a otra, como en la tarjeta. Libro §17.6.
+- **`gpu_open_cpu()`:** la misma `Gpu`, que calcula en la CPU aunque haya tarjeta, para seguir cuando a la tarjeta
+  no le alcanza la memoria. Es un nombre del lenguaje: una fn propia que se llame así hay que renombrarla. Libro §17.6.
+- **`g.close()`: una dueña a la vez.** Antes `gpu_open()` servía una sola vez por proceso.
+- `SCAR_GPU_FAIL=n` y `SCAR_GPU_FAIL=memory:n` hacen fallar la n-ésima operación de la `Gpu`,
+  para probar qué hace un programa cuando eso pasa.
+
+### Errores corregidos
+
+- **Arreglado: un elemento seguido de un `if` como argumento** (`f(d.capas[i], if c { 1 } else { 2 })`) le llegaba
+  a la fn como una copia en el binario: lo que ella cambiaba se perdía, y en el intérprete no.
+- **`floor(-0.0)` da `-0.0` también en el intérprete** (daba `0.0`; el binario ya lo hacía).
+
+### Memoria (binario)
+
+- **Lanzar tareas en un bucle ya no hace crecer la memoria.** Lo que ocupa una tarea se devuelve al hacer
+  `join`, y el de una lanzada sin guardar su manija (`spawn avisar(c)`), cuando termina; antes, recién al terminar
+  quien la lanzó. Una tarea con manija a la que nadie le hace `join` sigue esperando a que termine quien la lanzó.
+- **Lo que devuelve `h.join()` usado directamente ya no pierde memoria** (`len(h.join())`, `h.join().len()`).
+- Un `Chan`, un `Shared` y un `GpuVec` siguen una sola regla: cada variable, campo o dato cuenta
+  su propia referencia. Antes el intercambio de dos (`let t = s.a`,
+  `s.a = s.b`, `s.b = t`) leía memoria ya soltada, un `Chan` que devolvía una fn no se soltaba
+  nunca, y una tarea cancelada no soltaba el `Shared` o el `GpuVec` que había recibido.
+
+### Herramientas
+
+- Un archivo que no existe, una carpeta en vez de un archivo o una carpeta de salida
+  que no está (`scar build a.scar -o sale/a`) dan un error de una línea, con la ruta
+  completa donde se buscó, en vez de un traceback de Python. Si falta el `.scar` del
+  nombre, lo dice. Vale para `run`, `check`, `build` y `fmt`.
+- Si un valor está adentro de un `Result` o un `Option`, el error de tipo dice cómo sacarlo.
+- `scar check` y `scar build` tardan mucho menos en programas con muchos `if` que dan un valor
+  (un archivo del ajedrez pasó de 101 a 11 segundos). El C que se genera es el mismo.
+- **El C generado se compila con tcc** (el compilador de adentro de Stigma OS). Ya no pide `__int128`
+  ni ensamblador que tcc no sabe, y trae sus propias revisiones de desborde para cada entero. Los
+  resultados y los `panic` son los mismos. Con gcc, `sum` de enteros de hasta 32 bits usa 64 bits y ya
+  no 128.
+
 ## 0.6.0
 
 Lo nuevo sobre la 0.5.2: SCAR en inglés, enums completos, métodos, valores por

@@ -17,6 +17,8 @@ nombre y un guion bajo.
     S   structs                                                     S4_FILE
     E   enums                                                       E4_Expr
     c   campos de struct                                            c3_int
+    k   tablas constantes                                           k7_VECINOS
+    A   arreglos de largo fijo: el largo y el nombre del elemento   A6_f32
     g   fn genéricas                                                g6_memcpy
     G   structs genéricos                                           G4_Caja
 
@@ -44,12 +46,13 @@ import copy
 import re
 
 from parser import (
-    Block, Call, ExternFnDecl, FieldAccess, FnDecl, ForStmt, Ident, LetStmt,
+    Block, Call, ConstDecl, ConstTable, ExternFnDecl, FieldAccess, FnDecl, ForStmt, Ident, LetStmt,
     Node, Param, StructDecl, StructLit, EnumDecl, EnumNew, EnumTag, EnumPayload,
 )
 from type_checker import BUILTIN_NAMES
 from types_ import TypeAnn
 
+ARRAY, TABLE = "A", "k"
 VAR, FN, STRUCT, CAMPO, FN_GENERICA, STRUCT_GENERICO, ENUM = "v", "f", "S", "c", "g", "G", "E"
 
 # fn que el codegen reconoce por su nombre: no se renombra.
@@ -86,7 +89,12 @@ class CNames:
         del usuario; None si no."""
         # `f5_boton`, `f3mgui_5_boton` or `f3mgeo_5mPunto_5_largo` (see c_name_of):
         # parts `<length>m<part>_` and then the last one, `<length>_<part>`
-        if not w or w[0] not in "vfScgGE":
+        if w and w[0] == ARRAY:
+            # `A4_S5_Punto`: el nombre conocido más largo con el que empieza
+            base = max((n for n in self.originals if n[0] == ARRAY and (w == n or w.startswith(n + "_"))),
+                       key=len, default=None)
+            return None if base is None else (self.originals[base], w[len(base):])
+        if not w or w[0] not in "vfScgGEk":
             return None
         pos = 1
         while True:
@@ -136,6 +144,7 @@ def protect(program):
            if isinstance(it, FnDecl) and it.name not in _FN_NO_PREFIX}
     externs = {it.name for it in prog.items if isinstance(it, ExternFnDecl)}
     r = _Renamer(names, structs, fns, externs)
+    r.arrays = {it.name: it.array for it in prog.items if isinstance(it, StructDecl) and it.array is not None}
     for item in prog.items:
         r.item(item)
     return prog, names
@@ -147,6 +156,7 @@ class _Renamer:
         self.structs = structs
         self.fns = fns
         self.externs = externs
+        self.arrays = {}           # nombre de cada Array<T, N> -> (elemento, largo)
         self.seen_set = set()      # id() de TypeAnn ya renombrados (pueden estar compartidos)
         self.scopes = []
 
@@ -163,6 +173,10 @@ class _Renamer:
         return self._c(self.fns[name], name)
 
     def struct(self, name):
+        if name in self.arrays:
+            elem, n = self.arrays[name]
+            c_elem = self.struct(elem.name) if elem.name in self.structs else elem.name
+            return self.n.record(f"{ARRAY}{n}_{c_elem}", name)
         return self._c(self.structs[name], name)
 
     def field_c(self, name):
@@ -222,8 +236,15 @@ class _Renamer:
 
     # -- recorrido --
     def item(self, item):
+        if isinstance(item, ConstDecl):
+            item.name = self._c(TABLE, item.name)
+            self.rename_type(item.declared_type)
+            return
         if isinstance(item, StructDecl):
             item.name = self.struct(item.name)
+            if item.array is not None:
+                elem, n = item.array
+                item.array = (TypeAnn(self.struct(elem.name) if elem.name in self.structs else elem.name), n)
             new = []
             for fname, fty in item.fields:
                 self.rename_type(fty)
@@ -289,7 +310,9 @@ class _Renamer:
             self.generic(st)
 
     def expr(self, e):
-        if isinstance(e, Ident):
+        if isinstance(e, ConstTable):
+            e.name = self._c(TABLE, e.name)
+        elif isinstance(e, Ident):
             self.ident(e)
         elif isinstance(e, StructLit):
             if e.name in self.structs:

@@ -1,4 +1,4 @@
-# espera: recorre un Vec, y 'n' es i32
+# espera: recorre un Vec o un Array, y 'n' es i32
 fn main() {
     let n = 3
     for x in n {

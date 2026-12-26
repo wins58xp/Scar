@@ -1,0 +1,6 @@
+# espera: un valor de tipo Vec<i32> no se compara con '!='
+fn main() {
+    let a: Vec<i32> = [1, 2]
+    let b: Vec<i32> = [1, 2]
+    print(a != b)
+}

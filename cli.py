@@ -23,7 +23,7 @@ from main import run_file
 from interpreter import utf8_output
 from codegen import compile_file, CodegenError
 from fmt import format_source
-from modules import load_program, ModuleError
+from modules import load_program, read_source, file_error, ModuleError
 from source_context import source_context
 import error_messages
 from big_stack import with_big_stack
@@ -40,7 +40,7 @@ def _source_context(path, line, col, context_lines=1):
 def _print_syntax_error(path, e):
     # módulos: un error dentro de un módulo se muestra en ese archivo
     path = getattr(e, "source_file", None) or path
-    print(f"{path}: {error_messages.syntax_label()}: {e}")
+    print(f"{path}: {error_messages.load_label(e)}: {e}")
     ctx = _source_context(path, getattr(e, "line", None), getattr(e, "col", None))
     if ctx:
         print(ctx)
@@ -143,8 +143,13 @@ def cmd_fmt(args):
     y sale con 1 si el archivo no está ya formateado (para CI)."""
     exit_code = 0
     for path in args.files:
-        with open(path, encoding="utf-8") as f:
-            src = f.read()
+        try:
+            # los fines de línea de Windows quedan en \n, como al abrir en modo texto
+            src = read_source(path).replace("\r\n", "\n").replace("\r", "\n")
+        except ModuleError as e:
+            _print_syntax_error(path, e)
+            exit_code = 1
+            continue
         formatted = format_source(src)
 
         if args.check:
@@ -156,8 +161,13 @@ def cmd_fmt(args):
 
         if args.write:
             if formatted != src:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(formatted)
+                try:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(formatted)
+                except OSError as e:
+                    _print_syntax_error(path, file_error(path, e))
+                    exit_code = 1
+                    continue
                 print(tr(f"{path}: formatted", f"{path}: formateado"))
             else:
                 print(tr(f"{path}: already formatted", f"{path}: ya estaba formateado"))

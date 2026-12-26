@@ -1038,7 +1038,100 @@ Para recorrer todas las claves de un `Map`, ordenar listas y otras
 colecciones (pila, cola, conjunto), está la librería `collections` (capítulo
 10).
 
-## 6.6 Ejercicios
+## 6.6 `Array<T, N>`: un largo que no cambia
+
+Una caja tiene seis lados, un color cuatro partes, un tablero 64 casillas. Cuando el largo se sabe al
+escribir el programa, un `Array` lo dice en su tipo:
+
+```scar
+const CASILLAS = 9
+
+struct Punto {
+    x: f32
+    y: f32
+}
+
+struct Caja {
+    lados: Array<f32, 6>
+    nombre: str
+}
+
+fn suma(v: Array<i32, CASILLAS>) -> i32 {
+    let mut total = 0
+    for x in v { total = total + x }
+    return total
+}
+
+fn main() {
+    let c = Caja { lados: [0.0, 0.0, 0.0, 1.0, 1.0, 2.5], nombre: "mesa" }
+    print(c.lados[5], c.lados.len())
+
+    let tablero: Array<i32, CASILLAS> = array_new()    # todo en cero
+    tablero[4] = 7
+    tablero[8] = tablero[4] * 2
+    print(tablero, suma(tablero))
+
+    let puntas: Array<Punto, 2> = [Punto { x: 0.0, y: 1.0 }, Punto { x: 2.0, y: 3.0 }]
+    puntas[1].x = 9.0
+    for p in puntas { print(p.x + p.y) }
+}
+```
+
+```
+2.5 6
+[0, 0, 0, 0, 7, 0, 0, 0, 14] 21
+1.0
+12.0
+```
+
+- Se arma con `[a, b, c]`, con todos sus elementos, o con `array_new()`, que lo deja en cero. El tipo
+  se escribe siempre: `[1, 2, 3]` sin nada al lado sigue siendo un `Vec`.
+- Tiene `v[i]`, `v[i] = x`, `v.len()` y `for x in v`. No tiene `push` ni `pop`: su largo es parte del
+  tipo, y una función que recibe un `Array<f32, 6>` no acepta uno de cinco.
+- No pide memoria aparte: vive entero en la variable, en el campo o en el elemento donde está. Armar
+  uno en cada vuelta de un loop no cuesta casi nada; con un `Vec` se pide y se suelta una lista por
+  vuelta.
+- Se mueve y se presta como un struct (capítulo 4).
+- Guarda números, `bool` o structs con solo números y `bool`. Para textos, listas u otra cosa, un `Vec`.
+- Ocupa como máximo 16 KB (4096 `i32`), porque vive en la pila. Si es más grande, el error lo dice, y
+  lo que corresponde es un `Vec`.
+
+Una tabla que no cambia nunca va afuera de las funciones, como cualquier constante (§2.9):
+
+```scar
+const SALTOS: Array<i32, 4> = [-1, 1, -8, 8]
+
+fn main() {
+    for s in SALTOS { print(20 + s) }
+    let mut mios = SALTOS      # una copia
+    mios[0] = 0
+    print(mios, SALTOS)
+}
+```
+
+```
+19
+21
+12
+28
+[0, 1, -8, 8] [-1, 1, -8, 8]
+```
+
+Leerla (`SALTOS[i]`, `SALTOS.len()`, `for`) no arma nada. Guardarla en una variable o pasarla a una
+función da una copia, así que la tabla vale siempre lo mismo. Sus elementos son números o `bool`.
+
+Un índice que se conoce al escribirlo se revisa antes de correr:
+
+```scar-error
+fn main() {
+    let v: Array<i32, 3> = [1, 2, 3]
+    print(v[3])
+}
+```
+
+Uno que se calcula al correr y cae afuera es un `panic`, como en un `Vec`.
+
+## 6.7 Ejercicios
 
 1. Escribe `fn maximo(v: Vec<i32>) -> Option<i32>` que dé `None` para una
    lista vacía.

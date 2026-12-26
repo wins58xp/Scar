@@ -49,6 +49,7 @@ import re
 import prelude
 
 from parser import StructDecl
+from types_ import ARRAY_MARK, is_array_name
 
 # Misma tabla de métodos por marca de tipo que type_checker.py usa en el
 # bloque de MethodCall (_infer) -- copiada a mano en vez de importada
@@ -61,7 +62,7 @@ BUILTIN_METHODS = {
     "Chan": ["send", "recv", "try_recv", "close", "sender", "receiver"],
     "Pipe": ["read_fd", "write_fd"],
     "Shared": ["get", "set", "prefetch", "set_pair", "find_pair", "len", "clone"],
-    "Gpu": ["device_name", "on_gpu", "zeros", "upload", "upload_into", "download", "download_into", "wait", "accumulate_product",
+    "Gpu": ["device_name", "on_gpu", "zeros", "upload", "upload_into", "download", "download_into", "wait", "close", "accumulate_product",
             "accumulate_product_strided"],
     "GpuVec": ["len"],
     "File": ["read_all", "read_bytes", "read_u8", "read_f32", "write", "write_bytes", "write_f32", "close"],
@@ -140,6 +141,8 @@ def resolve_dot_completions(program, symbols, chain):
     # those of Option and Result, which the prelude writes in SCAR (6c.4)
     impl_methods = [(it.method_name, "method") for it in list(program.items) + prelude.PRELUDE_METHODS
                     if getattr(it, "method_of", None) == ty.name]
+    if ty.name == ARRAY_MARK or is_array_name(ty):
+        return [("len", "method")]     # antes o después de arrays.py; lo demás de un Array no son métodos
     if ty.name in struct_fields:
         return [(name, "field") for name in struct_fields[ty.name]] + impl_methods
     if ty.name in BUILTIN_METHODS:

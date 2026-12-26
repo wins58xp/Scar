@@ -15,7 +15,7 @@ from .common import (
     CHAN_MARK, CodegenError, FILE_MARK, FN_MARK, GENERIC_NAMES, LISTENER_MARK,
     MAP_MARK, PIPE_MARK, SOCKET_MARK, TASK_MARK, VEC_MARK,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 
 class Printing:
@@ -124,10 +124,10 @@ class Printing:
             self._printed_fns = True
             return "<fn %s>", f"scar_fn_name((ScarAnyFn)({code}))"
         if ty.name == TASK_MARK:
-            # "<task cuadrado>": el nombre lo lleva el handle (ctx->name), como en
+            # "<task cuadrado>": el nombre lo lleva el handle, como en
             # el intérprete, porque el tipo de C de una Task no lo tiene (todas
             # las Task<T, t> con el mismo T comparten Option_Task_T, Vec_Task_T...)
-            return "<task %s>", f"({code}).ctx->name"
+            return "<task %s>", f"({code}).name"
         if ty.name in (VEC_MARK, MAP_MARK):
             # un Vec o un Map dentro de un Option/Result/struct/Vec
             c_name = self._ensure_fmt_helper(ty)
@@ -161,6 +161,11 @@ class Printing:
         if self._is_recursive(name):
             # 2.7: sin recursión, con una pila de pedazos (recursive.py)
             return self._fmt_struct_recursive(name)
+        if name in self.arrays:
+            # se imprime como un Vec: `[1, 2, 3]`
+            elem, n = self.arrays[name]
+            self.fmt_protos.append(f"static char* scar_fmt_{name}({name} v);")
+            return self._vec_fmt_helper(TypeAnn(VEC_MARK, [elem]), name, str(n))
         fields = self.structs[name]
         field_fmts = []
         field_exprs = []
@@ -291,7 +296,7 @@ class Printing:
         self.fmt_defs.append("\n".join(body))
         return c_name
 
-    def _vec_fmt_helper(self, ty: TypeAnn, c_name: str) -> str:
+    def _vec_fmt_helper(self, ty: TypeAnn, c_name: str, length: str = "v.len") -> str:
         """scar_fmt_Vec_<T>, como ScarVec.__repr__ del intérprete: `[e1, e2]`, cada
         elemento con _value_fmt. Arma el texto en un ScarSb, que crece (un Vec no
         tiene largo máximo). Los structs están por valor en data[] y su
@@ -311,7 +316,7 @@ class Printing:
             f"static char* scar_fmt_{c_name}({c_name} v) {{",
             "    ScarSb sb = {0};",
             '    scar_sb_add(&sb, "[");',
-            "    for (int32_t __scar_i = 0; __scar_i < v.len; __scar_i++) {",
+            "    for (int32_t __scar_i = 0; __scar_i < " + length + "; __scar_i++) {",
             '        if (__scar_i > 0) scar_sb_add(&sb, ", ");',
         ]
         body += [f"        {line}" for line in pre]
@@ -402,7 +407,7 @@ class Printing:
         if ty.name == GPU_MARK:
             return '"<gpu>"', None
         if ty.name == TASK_MARK:
-            return f"({code}).ctx->name", None  # ver print_fmt
+            return f"({code}).name", None  # ver print_fmt
         if ty.name == FN_MARK:
             self._printed_fns = True
             return f"scar_fn_name((ScarAnyFn)({code}))", None

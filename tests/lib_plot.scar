@@ -126,7 +126,10 @@ fn correr(t: testing.Test) -> Result<i32> {
     let lh = plot.draw(h)
     let cx = (plot.px(dh, 4.0) + plot.px(dh, 5.0)) / 2
     testing.check_eq_i32(t, canvas.get(lh, cx, (dh.y0 + dh.y1) / 2 + 3), canvas.green(), "la caja más alta tiene color")
-    let bytes = plot.save_png(h, "/tmp/scar_prueba_grafico.png")?
+    # un gráfico chico: acá se prueba que save_png lo dibuja y lo guarda; el PNG en sí, en lib_image_png
+    let chico = plot.new(48, 36, "")
+    plot.histogram(chico, "", los_datos(), 4, canvas.green())
+    let bytes = plot.save_png(chico, "/tmp/scar_prueba_grafico.png")?
     testing.check(t, bytes > 100, "el PNG se guardó")
 
     return Ok(testing.finish(t))

@@ -3,6 +3,7 @@ plantillas por tipo (Vec, Map, Chan, Option/Result, fn), los genéricos
 monomorfizados y qué tipo soporta el backend.
 """
 
+from arrays import MAX_VALUE_BYTES, too_big_text
 from i18n import tr
 import copy
 
@@ -20,7 +21,7 @@ from .common import (
     C_TYPE, CHAN_MARK, CodegenError, FILE_MARK, FN_MARK, GENERIC_NAMES, LISTENER_MARK,
     MAP_MARK, PIPE_MARK, SOCKET_MARK, TASK_MARK, VEC_MARK, COMP_MARK,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 
 
@@ -144,8 +145,8 @@ class CTypes:
             inner = ty.args[0] if ty.args else T_I32
             if inner.name in C_TYPE or self._is_known_struct(inner.name):
                 return True
-            if inner.name in (FILE_MARK, SOCKET_MARK, LISTENER_MARK, PIPE_MARK, GPU_MARK):
-                # Option<Pipe>
+            if inner.name in (FILE_MARK, SOCKET_MARK, LISTENER_MARK, PIPE_MARK, GPU_MARK, *RC_MARKS):
+                # Option<Pipe>, Result<GpuVec<f32>>
                 return True
             if inner.name in GENERIC_NAMES:
                 return self._type_supported(inner)
@@ -308,7 +309,7 @@ class CTypes:
         # (a cualquier profundidad), Chan, Vec o Map. Todos se guardan por valor en
         # el campo `value`; el typedef interno se genera antes que el externo
         # (c_type(inner) lo agrega a generic_defs primero).
-        _SIMPLE_MARKS = (FILE_MARK, SOCKET_MARK, LISTENER_MARK, PIPE_MARK, GPU_MARK)
+        _SIMPLE_MARKS = (FILE_MARK, SOCKET_MARK, LISTENER_MARK, PIPE_MARK, GPU_MARK, *RC_MARKS)
         # Con Chan<U> adentro, el Option no libera nada (un Chan es una
         # referencia compartida). Con Vec/Map, struct o str adentro, ver
         # {c_name}_free más abajo.
@@ -524,7 +525,7 @@ class CTypes:
                 f"struct {impl_name};\n"
                 f"typedef struct {impl_name} {impl_name};\n"
                 f"typedef {impl_name}* {c_name};\n"
-                f"static void scar_chan_incref_{suf}({c_name} c);\n"
+                f"static {c_name} scar_chan_incref_{suf}({c_name} c);\n"
                 f"static void scar_chan_decref_{suf}({c_name} c);"
             )
             self.chan_struct_defs.append(
@@ -1328,7 +1329,16 @@ class CTypes:
         finally:
             self._tbind = prev_b
         self.structs[mangled] = fields
+        self._check_instance_size(struct_name, mangled)
         return mangled
+
+    def _check_instance_size(self, name, mangled):
+        """Una instancia de algo genérico con Arrays adentro tiene el tope de cualquier valor
+        (arrays.py ya lo revisó en lo que no es genérico)."""
+        if self.arrays:
+            size, _, has = self._value_layout(TypeAnn(mangled))
+            if has and size > MAX_VALUE_BYTES:
+                raise CodegenError(too_big_text(self.c_names_map.display(name), size))
 
     def _ensure_generic_enum_instance(self, enum_name, concrete_args):
         """Como _ensure_generic_struct_instance, para un enum genérico (pieza 3):
@@ -1366,6 +1376,7 @@ class CTypes:
         finally:
             self._tbind = prev_b
         self.enums[mangled] = variants
+        self._check_instance_size(enum_name, mangled)
         return mangled
 
     @staticmethod
@@ -1500,6 +1511,7 @@ class CTypes:
             is_task=is_task_fn, return_type=None,
             accepts=getattr(decl, "accepts", None) if is_task_fn else None, type_params=[],
         )
+        mangled_decl.lent_params = decl.lent_params
         self.generic_fn_decls[mangled] = mangled_decl
         if is_task_fn:
             self.task_decls[mangled] = mangled_decl

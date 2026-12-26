@@ -25,6 +25,12 @@ def syntax_label():
     return tr(SYNTAX_EN, SYNTAX_ES)
 
 
+def load_label(e):
+    """El encabezado de un error al cargar el programa: el de sintaxis, salvo que no se haya
+    podido leer el archivo (modules.FileError), que no dice nada del programa."""
+    return "ERROR" if getattr(e, "about_file", False) else syntax_label()
+
+
 def type_label():
     return tr(TYPE_EN, TYPE_ES)
 

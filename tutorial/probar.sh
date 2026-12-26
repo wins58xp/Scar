@@ -11,6 +11,8 @@
 # ventana, unos pocos cuadros.
 
 set -u
+# los avisos que este script busca están en español; SCAR los da en inglés si no se le dice
+export SCAR_LANG=es
 aca=$(dirname "$(readlink -f "$0")")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

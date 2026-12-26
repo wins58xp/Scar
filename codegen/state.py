@@ -4,9 +4,10 @@ comentario de qué es.
 """
 
 from i18n import tr
-from parser import FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, StructDecl, EnumDecl
+from parser import ConstDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, StructDecl, EnumDecl
 from types_ import T_I32, T_VOID, ffi_type_ok
 import c_names
+import lend
 
 from .common import _CONTINUES, CodegenError, FFI_SUPPORTED_TYPES
 
@@ -33,6 +34,7 @@ class State:
         """El programa, los structs y enums, los genéricos (plantillas e
         instancias) y las fn como valor."""
         self.program = program
+        self.has_lend = lend.mark(program.items)   # hay algún `lend`: lend.c
         self._reassignments = None   # ver _alcanza_lugar
         self.structs = {}       # nombre -> {campo: TypeAnn}, en orden de declaración
         self.struct_names = set()  # todos los struct no genéricos del programa (2.7)
@@ -49,6 +51,8 @@ class State:
         # Struct genérico ('struct Caja<T>'): acá va la plantilla cruda, con T sin
         # sustituir. self.structs solo tiene structs concretos ('Caja_i32'): cada
         # instancia se monomorfiza al primer uso (_ensure_generic_struct_instance).
+        self.tables = {}        # las tablas constantes: nombre -> ConstDecl
+        self.arrays = {}        # de esos, los Array<T, N>: nombre -> (tipo del elemento, largo)
         self.generic_structs = {}  # nombre -> {"type_params": [str,...], "fields": {campo: TypeAnn}}
         # Enum genérico ('enum Arbol<T>', pieza 3 de la 2.7): la plantilla cruda;
         # cada instancia ('Arbol_i32') va a self.enums al primer uso
@@ -95,6 +99,7 @@ class State:
         self.needs_arg = False  # arg(i) -> scar_arg(), main(argc, argv)
         self.needs_option_str_free = False  # Option_str_free usa scar_free
         self.needs_rand = False  # rand(): scar_rand() y la siembra de main
+        self.needs_math_f32 = False  # exp, ln, sin y cos de f32 (native/runtime/math_f32.c)
         self.needs_exp_ln = False  # exp/ln: scar_exp y scar_ln (native/runtime/exp_ln.c)
         self.needs_now = False   # now(): scar_now(), propio (no depende de si hay tasks)
         self.needs_core = False   # pin_core(k): scar_pin_core (core.c)
@@ -108,6 +113,13 @@ class State:
         self.cur_fn_name = None  # nombre de la fn/task que se está generando (ver ReturnStmt, copia de StrLit fresca)
         self.task_sigs = {}     # como fn_sigs; una task solo se llama con spawn
         self.task_decls = {}    # nombre -> FnDecl, para emitir su wrapper de pthread
+        self.gpu_fns = {}       # nombre -> FnDecl de cada `gpu fn` (gpu_launch.c)
+        self._gpu_writes = None  # qué GpuVec escribe cada gpu fn (gpu_fn.written_params), al primer launch
+        self._gpu_shaders = {}   # gpu fn que se lanza -> su Shader, o por qué no corre en la tarjeta
+        self._lends = []        # los `lend` abiertos: el nombre en C de cada uno
+        self._gpu_divs = 0      # cuántas / y % de i32 hay en las gpu fn (_gpu_div_c)
+        self._gpu_bodies = {}   # gpu fn que se lanza -> su lazo en C (_gpu_body, gpu_launch.c)
+        self._gpu_now = False   # se genera una gpu fn: cada sentencia anota su línea
 
     def _init_emission(self):
         """Lo que el programa usa (tasks, canales, builtins: los needs_*) y lo que
@@ -159,7 +171,6 @@ class State:
         self._infer_cache = None
         self._live_pub = {}
         self._live_hist = {}
-        self._live_exclude = set()
         self.pending_expr_temps = []  # temporales de la sentencia en curso (ver _flush_pending_expr_temps)
         self.chan_types = {}     # (Chan, T) -> nombre de tipo C (ej. "Chan_i32")
         self.chan_defs = []      # funciones de Chan<T> (primitivo/str), en orden de primer uso
@@ -392,6 +403,9 @@ class State:
     def _register_struct(self, item):
         """Un struct: su plantilla si es genérico, o sus campos (con el chequeo de
         tipos soportados) y, si viene de un enum, sus variantes."""
+        if isinstance(item, ConstDecl):
+            self.tables[item.name] = item
+            return
         if isinstance(item, StructDecl):
             if item.type_params:
                 # Un campo cuyo tipo es un T (o lleva un T adentro, como Vec<T>) se
@@ -432,6 +446,8 @@ class State:
                     )
                 fields[f_name] = f_ty
             self.structs[item.name] = fields
+            if item.array is not None:
+                self.arrays[item.name] = item.array
             return
         if isinstance(item, EnumDecl):
             if item.type_params:
@@ -474,6 +490,8 @@ class State:
         """Una fn (o su plantilla genérica) con su firma, o una extern fn con sus
         chequeos de frontera."""
         if isinstance(item, FnDecl):
+            if item.is_gpu:
+                self.gpu_fns[item.name] = item
             if item.type_params:
                 # Fn genérica: los tipos con T se validan con
                 # _type_supported_generic_field y la fn no entra en fn_sigs (cada

@@ -20,7 +20,7 @@ como está y el checker da el error.
 """
 
 from parser import (
-    AssignStmt, Block, BoolLit, ContinueStmt, ForStmt, Ident, IfStmt, LetStmt, Node,
+    AssignStmt, Block, BoolLit, ContinueStmt, ForStmt, Ident, IfStmt, LendStmt, LetStmt, Node,
     UnaryOp, WhileStmt,
 )
 
@@ -80,6 +80,8 @@ def _flag_state(stmts):
             then_ = st.then_block.stmts
             else_ = st.else_block.stmts if st.else_block is not None else []
             e_then, e_else = _flag_state(then_), _flag_state(else_)
+            if isinstance(st, LendStmt):   # siempre se entra
+                return e_then
             if e_then == SIEMPRE and e_else == SIEMPRE:
                 return SIEMPRE
             if e_then == SIEMPRE:
@@ -101,6 +103,8 @@ def _needs_flag(stmts):
             then_ = st.then_block.stmts
             else_ = st.else_block.stmts if st.else_block is not None else []
             e_then, e_else = _flag_state(then_), _flag_state(else_)
+            if isinstance(st, LendStmt):
+                return e_then != SIEMPRE or _needs_flag(then_)
             if e_then == SIEMPRE and e_else == SIEMPRE:
                 return False
             if e_then == SIEMPRE:
@@ -150,6 +154,11 @@ class _Lowering:
             new = [decl] + new
         loop.body.stmts = new
 
+    def _unless(self, st, rest):
+        """`if not bandera { rest }`: lo que sigue a `st`, si adentro no se saltó a la vuelta siguiente."""
+        cond = _pos(UnaryOp("not", _pos(Ident(self.bandera), st)), st)
+        return _pos(IfStmt(cond, _pos(Block(self.lower_list(rest)), st), None), st)
+
     def lower_list(self, stmts):
         """Las mismas sentencias sin `continue` (cada una aparece una sola vez:
         lo que sigue a un if va a una sola rama, o detrás de la bandera)."""
@@ -167,7 +176,13 @@ class _Lowering:
             then_orig = st.then_block.stmts
             else_orig = st.else_block.stmts if st.else_block is not None else []
             e_then, e_else = _flag_state(then_orig), _flag_state(else_orig)
-            if e_then == SIEMPRE and e_else == SIEMPRE:
+            if isinstance(st, LendStmt):
+                # lo que sigue no entra al bloque: lo prestado ya volvió a su dueño
+                st.then_block.stmts = self.lower_list(then_orig)
+                out.append(st)
+                if e_then != SIEMPRE and rest:
+                    out.append(self._unless(st, rest))
+            elif e_then == SIEMPRE and e_else == SIEMPRE:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig)))
             elif e_then == SIEMPRE:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig + rest)))
@@ -176,8 +191,7 @@ class _Lowering:
             else:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig)))
                 if rest:
-                    cond = _pos(UnaryOp("not", _pos(Ident(self.bandera), st)), st)
-                    out.append(_pos(IfStmt(cond, _pos(Block(self.lower_list(rest)), st), None), st))
+                    out.append(self._unless(st, rest))
             return out
         return out
 

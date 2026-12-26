@@ -3,10 +3,10 @@
     atomic_init(&__scar_root.panicked, 0);
     atomic_init(&__scar_root.joined, 0);
     atomic_init(&__scar_root.completed, 0);
-    __scar_root.parent = NULL;
-    __scar_root.children = NULL;
+    atomic_init(&__scar_root.parent, NULL);
+    __scar_root.first_child = __scar_root.last_child = NULL;
     __scar_root.n_children = 0;
-    __scar_root.cap_children = 0;
+    __scar_root.sweep_at = SCAR_SWEEP_MIN;
     pthread_mutex_init(&__scar_root.children_mu, NULL);
     pthread_mutex_init(&__scar_root.wait_lock, NULL);
     __scar_root.wait_mu = NULL;

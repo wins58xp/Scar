@@ -202,6 +202,8 @@ def default_value(t, src, structs, enums, enum_type_params, depth=0, path=frozen
     if n in structs and not t.args and not structs[n].type_params:
         if n in path:
             return None
+        if structs[n].array is not None:
+            return _pos(Call(_pos(Ident("array_new"), src), []), src)
         fields = {}
         for fname, ftype in structs[n].fields:
             d = default_value(ftype, src, structs, enums, enum_type_params, depth + 1, path | {n})

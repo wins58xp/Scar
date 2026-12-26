@@ -22,17 +22,33 @@ LISTENER_MARK = "Listener"  # tcp_listen(port): solo accept() y close()
 # El único tipo compartido a propósito; solo guarda números, así que no puede
 # dejar a nadie con memoria liberada. Se lee y escribe con atómicos relajados.
 COMP_MARK = "Shared"
-# La GPU. Gpu: la tarjeta, una sola por proceso (gpu_open());
+LEND_MARK = "__Lend"      # las tareas de un `lend`, solo en el generador de C (lend.c)
+# La GPU. Gpu: la tarjeta, con una dueña a la vez (gpu_open(), g.close());
 # un handle como Socket: se mueve, no se copia, así solo una tarea la tiene. GpuVec: números
 # f32 en la memoria de la tarjeta; como Shared, una referencia contada que se suelta sola al
-# salir de su alcance (puede ir en un campo de struct, no adentro de otro tipo).
+# salir de su alcance (puede ir en un campo de struct, un Option o un Result; no en un Vec, un
+# Map, un Chan o una Task).
 GPU_MARK = "Gpu"
 GPUVEC_MARK = "GpuVec"
-# Las referencias contadas (Shared y GpuVec): copiar una es contar una más, la última suelta el
-# bloque. El backend de C las trata igual; cambia el tipo de C y el prefijo de sus funciones
-# (scar_shared_incref, scar_gpuvec_decref...).
-RC_MARKS = (COMP_MARK, GPUVEC_MARK)
-RC_C = {COMP_MARK: ("ScarShared*", "scar_shared"), GPUVEC_MARK: ("ScarGpuVec*", "scar_gpuvec")}
+# Las referencias contadas (Chan, Shared y GpuVec): copiar una es contar una más, la última suelta
+# lo que hay detrás. Una sola regla para las tres: cada variable, campo o dato es dueño de una
+# referencia. El backend de C las trata igual; cambian los nombres de C (_rc_c, codegen/ownership.py).
+RC_MARKS = (CHAN_MARK, COMP_MARK, GPUVEC_MARK)
+# Array<T, N>: un arreglo de largo fijo, por valor. arrays.py convierte cada uno en un struct con el
+# nombre de array_type_name(): el resto del compilador no ve esta marca.
+ARRAY_MARK = "Array"
+
+
+def array_type_name(elem, length):
+    """El nombre del struct de un `Array<T, N>`: como se escribe."""
+    return f"{ARRAY_MARK}<{elem.name}, {length}>"
+
+
+def is_array_name(ty):
+    """¿`ty` (o None) es un Array<T, N> ya convertido en struct? (antes de los nombres de C)"""
+    return ty is not None and ty.name.startswith(ARRAY_MARK + "<")
+
+
 # 'fn(T1, T2) -> U': args = [tipos de parámetro..., tipo de retorno]
 FN_MARK = "__Fn"
 
@@ -152,6 +168,21 @@ VEC_READ_ARGS = {
 def vec_arg_is_read(method_name, j):
     """¿El argumento j de v.metodo(...) es otro Vec que el método solo lee?"""
     return j in VEC_READ_ARGS.get(method_name, ())
+
+
+# Los métodos de otras cosas (la Gpu, un File, un Socket) que usan un Vec mientras dura la llamada:
+# lo leen o le cambian los números, no se quedan con él ni le cambian el largo.
+VEC_LENT_ARGS = {"upload": (0,), "upload_into": (1,), "download_into": (1,),
+                 "accumulate_product_strided": (3,), "write_bytes": (0,), "write_f32": (0,)}
+
+
+def vec_arg_is_lent(method_name, j):
+    """¿El argumento j de x.metodo(...) es un Vec que el método solo usa en la llamada? (los que
+    lee otro Vec, y los de la Gpu, un File o un Socket). La fn que le pasa así un parámetro suyo no
+    se queda con él."""
+    return vec_arg_is_read(method_name, j) or j in VEC_LENT_ARGS.get(method_name, ())
+
+
 SCALAR_TYPES = NUMERIC_TYPES + ("bool",)      # se copian: sin dueño ni memoria aparte
 SCALAR_TYPES_STR = SCALAR_TYPES + ("str",)
 
@@ -215,6 +246,11 @@ def int_literal_type(v):
     if 0 <= v <= U64_MAX:
         return T_U64
     return None
+
+
+# Las funciones de la matemática conservan el tipo decimal de lo que reciben: de un f32 dan un f32 (de
+# cualquier otro número, un f64). exp, ln, sin, cos, sqrt y floor dan el más cercano al valor exacto.
+MATH_F32 = ("sqrt", "floor", "exp", "ln", "sin", "cos", "tan", "atan", "log10", "pow")
 
 
 def numeric_result(l, r):

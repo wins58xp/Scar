@@ -7,7 +7,7 @@ import re
 from i18n import tr
 from parser import (is_enum_new, mark_generic_new,
     NumLit, StrLit, BoolLit, Ident, BinOp, UnaryOp, Call, FieldAccess, IndexExpr, SliceExpr,
-    StructLit, ArrayLit, SpawnExpr,
+    StructLit, ArrayLit, SpawnExpr, ConstTable,
     MethodCall, Parser, EnumNew, EnumTag, EnumPayload,
 )
 from types_ import INTEGER_TYPES, SCALAR_TYPES, SCALAR_TYPES_STR, NUMERIC_TYPES  # familias de tipos (types_.py)
@@ -25,7 +25,7 @@ from .common import (
     COMPARISON_OPS, FILE_MARK, FN_MARK, _LIBM_C, LISTENER_MARK, literal_c, MAP_MARK,
     PIPE_MARK, SOCKET_MARK, TASK_MARK, VEC_MARK, C_TYPE,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 # to_u8, to_u32: la conversión a cada entero sin signo
 _TO_UNSIGNED = {f"to_{t}": t for t in UNSIGNED_TYPES + SMALL_SIGNED_TYPES}  # (y to_i16)
@@ -58,6 +58,7 @@ class Expressions:
         StrLit: "_infer_str_lit",
         BoolLit: "_infer_bool_lit",
         Ident: "_infer_ident",
+        ConstTable: "_infer_const_table",
         UnaryOp: "_infer_unary_op",
         BinOp: "_infer_bin_op",
         Call: "_infer_call",
@@ -82,6 +83,8 @@ class Expressions:
         return getattr(self, method_name)(expr, env, expected_ty)
 
     def _infer_num_lit(self, expr, env, expected_ty):
+        if expr.const_ty is not None:
+            return expr.const_ty
         if expr.lit_f32 is not None:
             return T_F32  # un literal que el checker marcó como f32
         if isinstance(expr.value, float):
@@ -107,7 +110,18 @@ class Expressions:
                 f"variable no declarada: {expr.name}"))
         return env[expr.name]
 
+    def _infer_const_table(self, expr, env, expected_ty):
+        return self.tables[expr.name].declared_type
+
+    def _gen_const_table(self, expr, env, out, pad, expected_ty):
+        # el `static const` de la tabla (_const_tables_c). El checker solo deja leerla: el cast saca el
+        # const para las funciones que sirven también para un arreglo que cambia ({A}_at, un pedazo)
+        name = self.tables[expr.name].declared_type.name
+        return f"(*({name}*)&{expr.name})"
+
     def _infer_unary_op(self, expr, env, expected_ty):
+        if expr.const_ty is not None:
+            return expr.const_ty
         if expr.lit_f32 is not None:
             return T_F32
         if expr.folded_literal is not None:
@@ -163,6 +177,8 @@ class Expressions:
             # el tipo sin signo de la cuenta lo anotó el checker (u8, u32...)
             return TypeAnn(expr.int_type)
         if isinstance(expr.callee, Ident) and expr.callee.name in BUILTIN_SIGS:
+            if expr.math_f32:
+                return T_F32
             return BUILTIN_SIGS[expr.callee.name][1]
         if isinstance(expr.callee, Ident) and expr.callee.name in self.extern_sigs:
             return self.extern_sigs[expr.callee.name][1]
@@ -178,6 +194,8 @@ class Expressions:
         return self.fn_sigs[expr.callee.name][1]
 
     def _infer_array_lit(self, expr, env, expected_ty):
+        if getattr(expr, "array_type", None) is not None:
+            return expr.array_type      # un Array<T, N>
         # adentro de una fn genérica, el tipo de los elementos puede nombrar su T
         return TypeAnn(VEC_MARK, [self._canon(expr.elem_type)])
 
@@ -219,6 +237,10 @@ class Expressions:
         if obj_ty.name == VEC_MARK:
             # v[i] de un Vec de números o bool: el tipo del elemento
             return obj_ty.args[0] if obj_ty.args else T_I32
+        if obj_ty.name in self.arrays:
+            return self.arrays[obj_ty.name][0]
+        if obj_ty.name == GPUVEC_MARK:
+            return obj_ty.args[0]   # v[i] en una gpu fn (el checker no lo deja afuera)
         if obj_ty != T_STR:
             raise CodegenError(
                 tr(f"'[...]' on a value of type {obj_ty!r}, which is not a str",
@@ -227,8 +249,11 @@ class Expressions:
         return T_STR
 
     def _infer_slice_expr(self, expr, env, expected_ty):
-        # v[a..b]: el mismo tipo que el Vec
-        return self.infer(expr.obj, env)
+        # v[a..b]: el mismo tipo que el Vec; el que mira el `for` de un Array, el de un Vec
+        obj_ty = self.infer(expr.obj, env)
+        if obj_ty.name in self.arrays:
+            return TypeAnn(VEC_MARK, [self.arrays[obj_ty.name][0]])
+        return obj_ty
 
     def _infer_spawn_expr(self, expr, env, expected_ty):
         call = expr.call
@@ -340,6 +365,8 @@ class Expressions:
                 return T_I32
             raise CodegenError(tr(f"Vec has no method '.{expr.method}()' in the C backend",
                 f"Vec no tiene método '.{expr.method}()' en el backend de C"))
+        if obj_ty.name in self.arrays:
+            return T_VOID if expr.method == "set" else T_I32
         if obj_ty.name == MAP_MARK:
             key_ty = obj_ty.args[0] if obj_ty.args else T_I32
             val_ty = obj_ty.args[1] if len(obj_ty.args) > 1 else T_I32
@@ -482,6 +509,7 @@ class Expressions:
         StrLit: "_gen_str_lit",
         BoolLit: "_gen_bool_lit",
         Ident: "_gen_ident",
+        ConstTable: "_gen_const_table",
         UnaryOp: "_gen_unary_op",
         BinOp: "_gen_bin_op",
         Call: "_gen_call",
@@ -507,6 +535,9 @@ class Expressions:
     def _gen_num_lit(self, expr, env, out, pad, expected_ty):
         if expr.lit_f32 is not None:
             return self._literal_f32_c(expr.lit_f32)
+        if expr.const_ty is not None and expr.const_ty.name not in ("i32", "f64"):
+            # sin adaptarse a nada: el C tiene que ver el tipo de la constante
+            return f"(({C_TYPE[expr.const_ty.name]}){self._int_literal_c(expr.value)})"
         return self._int_literal_c(expr.value) if not isinstance(expr.value, float) else repr(expr.value)
 
     def _gen_str_lit(self, expr, env, out, pad, expected_ty):
@@ -539,9 +570,11 @@ class Expressions:
             # `-N` con N literal es un literal negativo con su tipo, como en el
             # checker. INT32_MIN/INT64_MIN se escriben con la macro: en C,
             # `-2147483648` es el long 2147483648 negado.
+            if expr.const_ty is not None:
+                return f"(({C_TYPE[expr.const_ty.name]}){self._int_literal_c(expr.folded_literal)})"
             return f"({self._int_literal_c(expr.folded_literal)})"
         code = self.gen_expr(expr.expr, env, out, pad)
-        if expr.op == "-" and not isinstance(expr.expr, NumLit):
+        if expr.op == "-" and not (isinstance(expr.expr, NumLit) and expr.expr.const_ty is None):
             neg_ty = self.infer(expr.expr, env).name
             if neg_ty in INTEGER_TYPES:
                 # -INT32_MIN no entra en un i32 (UB en C), ni -INT64_MIN en un i64: panic
@@ -690,11 +723,15 @@ class Expressions:
             # dividir por cero es UB en C: scar_idiv lo vuelve un panic, como el
             # intérprete
             self.needs_idiv = True
+            if self._gpu_now and not isinstance(expr.right, NumLit):
+                return self._gpu_div_c("div", l, r)
             return f"scar_idiv({l}, {r})"
         if expr.op == "%" and self.infer(expr, env).name == "i32":
             # lo mismo con %: el % de C ya trunca hacia cero (el signo del
             # dividendo), como _scar_mod del intérprete; solo falta el panic por cero
             self.needs_imod = True
+            if self._gpu_now and not isinstance(expr.right, NumLit):
+                return self._gpu_div_c("mod", l, r)
             return f"scar_imod({l}, {r})"
         if expr.op == "%" and self.infer(expr, env).name == "f64":
             # f64 % f64: fmod(), como math.fmod del intérprete (el % de C no acepta
@@ -718,6 +755,13 @@ class Expressions:
             return f"(scar_str_cmp_own({l}, {r}, {fa}, {fb}) {expr.op} 0)"
         c_op = C_BOOL_OP.get(expr.op, expr.op)
         return f"({l} {c_op} {r})"
+
+    def _gpu_div_c(self, op, left, right):
+        """a / b o a % b de i32 en una gpu fn, con b que no se conoce al compilar: su lugar guarda el inverso
+        de b mientras no cambie (gpu_launch.c)."""
+        k = self._gpu_divs
+        self._gpu_divs += 1
+        return f"scar_gpul_{op}({left}, {right}, &scar_gpul_inv[{k}], scar_i{op})"
 
     def _gen_call(self, expr, env, out, pad, expected_ty):
         """Una llamada: a un builtin, a una extern fn o a una fn del usuario (
@@ -766,7 +810,7 @@ class Expressions:
                 # argumento es de su propio tipo, que es lo que llega a la cuenta
                 param_tys = [self.infer(a, env) for a in expr.args]
             elif name in BUILTIN_SIGS:
-                param_tys = BUILTIN_SIGS[name][0]
+                param_tys = [T_F32] * len(expr.args) if expr.math_f32 else BUILTIN_SIGS[name][0]
             elif name in self.generic_fns:
                 concrete_args = self._generic_fn_concrete_args(expr, env)
                 mangled_call_name = self._ensure_generic_fn_instance(name, concrete_args)
@@ -858,6 +902,14 @@ class Expressions:
             if name == "abs":
                 return f"scar_abs_{ty}({args_code[0]})"
             return f"scar_{name}_{ty}({args_code[0]}, {args_code[1]})"
+        if expr.math_f32:
+            # de un f32, un f32 (types_.MATH_F32)
+            if name in ("exp", "ln", "sin", "cos", "pow"):
+                self.needs_math_f32 = True
+                return f"scar_{name}_f32({', '.join(args_code)})"
+            if name in ("sqrt", "floor"):
+                return f"{name}f({args_code[0]})"
+            return f"((float){_LIBM_C[name]}(" + ", ".join(f"(double)({a})" for a in args_code) + "))"
         if name == "sqrt":
             return f"sqrt({args_code[0]})"
         if name in ("bits_f32", "f32_from_bits", "bits_f64", "f64_from_bits"):
@@ -1039,9 +1091,9 @@ class Expressions:
         if name == "pipe_new":
             self.c_type(TypeAnn(PIPE_MARK))  # fuerza el typedef de ScarPipe
             return "scar_pipe_new()"
-        if name == "gpu_open":
+        if name in ("gpu_open", "gpu_open_cpu"):
             self.c_type(TypeAnn(GPU_MARK))  # trae gpu.c y Result_Gpu
-            return "scar_gpu_m_open()"
+            return f"scar_gpu_m_open({int(name == 'gpu_open_cpu')})"
         if name == "shared_new":
             self.c_type(TypeAnn(COMP_MARK))  # trae shared.c
             return f"scar_shared_new({args_code[0]})"
@@ -1258,6 +1310,13 @@ class Expressions:
                 return f"(*scar_vec_place_{np}({obj_code}, {idx_code}))"
             return self._place_value_c(self._compound_name(elem),
                                        f"scar_vec_place_{np}({obj_code}, {idx_code})")
+        if obj_ty.name in self.arrays:
+            return self._array_place_c(expr.obj, obj_ty, expr.index, env, out, pad)
+        if obj_ty.name == GPUVEC_MARK:
+            # v[i] en una gpu fn: el rango y los choques (gpu_launch.c)
+            obj_code = self.gen_expr(expr.obj, env, out, pad)
+            idx_code = self.gen_expr(expr.index, env, out, pad)
+            return f"scar_gpul_get_{obj_ty.args[0].name}({obj_code}, {idx_code})"
         # s[i] -> scar_str_index(obj, i): un str nuevo de un carácter, panic fuera
         # de rango. Si el objeto es a su vez un str fresco (`(a + b)[0]`), va antes
         # a un temporal.
@@ -1277,6 +1336,11 @@ class Expressions:
         # lado de suma/punto, que lo leen por valor y no lo guardan: nadie lo
         # libera (no es fresco) y el buffer de v no se mueve mientras tanto.
         obj_ty = self.infer(expr.obj, env)
+        if obj_ty.name in self.arrays:
+            # `for x in v` de un Array: la cabecera de un Vec que mira el arreglo mismo
+            elem, n = self.arrays[obj_ty.name]
+            return (f"(({self.c_type(TypeAnn(VEC_MARK, [elem]))})"
+                    f"{{ .data = ({self.gen_expr(expr.obj, env, out, pad)}).data, .len = {n}, .cap = {n} }})")
         elem = obj_ty.args[0] if obj_ty.args else T_I32
         obj_code = self.gen_expr(expr.obj, env, out, pad)
         start_from = self.gen_expr(expr.from_pos, env, out, pad)
@@ -1423,6 +1487,8 @@ class Expressions:
         """[a, b, c]: un Vec nuevo en un temporal y un push por elemento, por el
         mismo camino que v.push(x). El temporal queda sin dueña, como el de
         vec_new(): quien lo use lo trata como fresco."""
+        if getattr(expr, "array_type", None) is not None:
+            return self._gen_array_value(expr, env, out, pad)
         elem = self._canon(expr.elem_type)   # el T de la instancia, si es genérica
         ty = TypeAnn(VEC_MARK, [elem])
         c_ty = self.c_type(ty)
@@ -1438,6 +1504,36 @@ class Expressions:
             if code not in ("((void)0)", ""):
                 out.append(f"{pad}{code};")
         return tmp
+
+    # -- Array<T, N> (arrays.py): un struct de C con el arreglo adentro --
+    def _gen_array_value(self, expr, env, out, pad) -> str:
+        """`[a, b, c]` o `array_new()` donde va un Array: el valor entero, en un temporal. Los
+        elementos se evalúan en orden, como los campos de un struct literal."""
+        name = expr.array_type.name
+        elem = self.arrays[name][0]
+        if getattr(expr, "array_zero", False):
+            values = "0"
+        else:
+            bufs = [[] for _ in expr.elems]
+            done = [self._payload_to_store(e, elem, env, b, pad, built=expr) for e, b in zip(expr.elems, bufs)]
+            tys = [elem] * len(done)
+            codes = self._sequence(expr.elems, [d[0] for d in done], env, out, pad, tys=tys, bufs=bufs)
+            self._deliver_payloads(expr.elems, tys, done)
+            values = "{ " + ", ".join(codes) + " }"
+        tmp = self._new_tmp()
+        out.append(f"{pad}{name} {tmp} = {{ {values} }};")
+        return tmp
+
+    def _array_place_c(self, obj, obj_ty, index, env, out, pad, idx_code=None):
+        """El lugar `v[i]` de un Array, como lvalue. Con un índice conocido, que el checker ya vio
+        adentro, directo; si no, {A}_at revisa el rango."""
+        name = obj_ty.name
+        obj_code = self.gen_expr(obj, env, out, pad)
+        if isinstance(index, NumLit):
+            return f"({obj_code}).data[{index.value}]"
+        if idx_code is None:
+            idx_code = self.gen_expr(index, env, out, pad)
+        return f"(*{name}_at(&({obj_code}), {idx_code}))"
 
     def _iarith_helper(self) -> str:
         """+, -, * y negación de i32 con panic por overflow, como el intérprete

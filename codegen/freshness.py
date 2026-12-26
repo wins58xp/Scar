@@ -15,7 +15,7 @@ from fresh_owned import (
 )
 
 from .common import BUILTIN_SIGS
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 from .common import (
     CHAN_MARK, CodegenError, FILE_MARK, FN_MARK, LISTENER_MARK, MAP_MARK, SOCKET_MARK,
     TASK_MARK, VEC_MARK,
@@ -27,6 +27,7 @@ class Freshness:
     # str propio (scar_malloc), nunca memoria estática.
     RESULT_FRESH_BUILTINS = frozenset({
         "int", "int64", "read_pipe", "file_open", "tcp_connect", "tcp_listen", "gpu_open",
+        "gpu_open_cpu",
     })
 
     # ---- Contrato único de str ----
@@ -70,6 +71,9 @@ class Freshness:
                 return True
             if obj_ty.name == LISTENER_MARK and expr.method == "accept":
                 return True
+            if obj_ty.name == GPU_MARK:
+                # zeros, upload, download...: el Result se arma en la llamada
+                return self.infer(expr, env).name == "Result"
         return False
 
     def _is_fresh_extern_call(self, expr) -> bool:
@@ -97,7 +101,8 @@ class Freshness:
             # r.err(): el único método `err` es el de Result, y devuelve una copia
             # del mensaje
             return True
-        if isinstance(expr, MethodCall) and expr.method == "replace":
+        if isinstance(expr, MethodCall) and expr.method in ("replace", "join"):
+            # v.replace(i, x): el viejo, que salió del Vec; h.join(): lo que devolvió la tarea
             t = getattr(expr, "replace_type", None)
             if t is not None:
                 return self._canon(t) == T_STR
@@ -180,8 +185,6 @@ class Freshness:
             except CodegenError:
                 return False
             return obj_ty.name == TASK_MARK
-        if isinstance(expr, MethodCall) and getattr(expr, "gpu_call", False) and expr.method == "download":
-            return ret_ty.name == VEC_MARK  # g.download(x): un Vec<f32> nuevo
         if self._is_vec_replace(expr, types_env):
             # `return v.replace(i, x)` devuelve el viejo, propio
             try:
@@ -275,7 +278,7 @@ class Freshness:
         dos veces lo mismo. El `return` entrega siempre un valor propio: lo que
         es de la fn tal cual, lo prestado como copia (_retorno_propio)."""
         if ty is not None and ty.name in RC_MARKS:
-            # un Shared/GpuVec: quien llama recibe siempre una referencia contada
+            # una referencia contada: quien llama recibe siempre una referencia contada
             # (_comp_fresca); una prestada (un parámetro, un alias, un campo) sale
             # con incref (_clone_value_expr)
             return True
@@ -283,7 +286,7 @@ class Freshness:
             return False
         if self._is_nested(ty):
             return True
-        return ty.name == "Option" and bool(ty.args) and ty.args[0].name in ("str", CHAN_MARK)
+        return ty.name == "Option" and bool(ty.args) and ty.args[0].name == "str"
 
     def _owned_return(self, expr, ty, env) -> bool:
         """True si `return expr` (de un tipo con contrato) ya entrega algo que es
@@ -434,8 +437,8 @@ class Freshness:
         path = self._field_path_c(root_ty, tr, path_of)
         tv = self._new_tmp()
         field_c = self.c_type(field_ty)
-        if field_ty.name == CHAN_MARK:
-            # un Chan se comparte: el valor sacado cuenta su propia referencia y la
+        if field_ty.name in RC_MARKS:
+            # se comparte: el valor sacado cuenta su propia referencia y la
             # raíz suelta la suya (nunca queda un NULL para su decref)
             out.append(f"{pad}{field_c} {tv} = {self._clone_value_expr(field_ty, path)};")
             out.append(f"{pad}{free_fn}({tr});")
@@ -611,7 +614,7 @@ class Freshness:
                 if isinstance(obj, TypeAnn):
                     return obj.name in RC_MARKS or any(looks(a) for a in obj.args)
                 if isinstance(obj, Ident):
-                    return obj.name in ("shared_new", "gpu_open")
+                    return obj.name in ("shared_new", "gpu_open", "gpu_open_cpu", "chan_new", "accept_chan")
                 if isinstance(obj, (list, tuple)):
                     return any(looks(x) for x in obj)
                 if isinstance(obj, dict):
@@ -625,50 +628,67 @@ class Freshness:
         return uses
 
     def _comp_fresh(self, expr, env) -> bool:
-        """True si `expr` entrega una referencia contada nueva a un Shared:
-        shared_new(n), t.clone(), o una fn que devuelve una (siempre da una
+        """True si `expr` entrega una referencia contada nueva a un Chan, un Shared o un
+        GpuVec: chan_new(n), shared_new(n), t.clone(), o una fn que devuelve una (siempre da una
         contada: ver _gen_return). Lo demás (una variable, un parámetro, un campo)
         es una referencia de otro."""
         if not self._program_uses_shared():
             return False   # el programa no usa ninguna: nada que preguntar
         try:
+            if isinstance(expr, FieldAccess):
+                # `mk().c`: el campo sale del struct temporal con su referencia (_take_temp_field)
+                return self.infer(expr, env).name in RC_MARKS and self._temp_field(expr, env) is not None
             if isinstance(expr, Call) and isinstance(expr.callee, Ident):
-                if expr.callee.name == "shared_new":
+                if expr.callee.name in ("shared_new", "chan_new"):
                     return True
                 if expr.callee.name in BUILTIN_SIGS:
                     return False
                 return self.infer(expr, env).name in RC_MARKS
-            if isinstance(expr, MethodCall) and getattr(expr, "gpu_call", False):
-                # g.zeros(n), g.upload(v): un GpuVec nuevo
-                return expr.method in ("zeros", "upload")
             if isinstance(expr, MethodCall) and expr.method == "clone":
                 return self.infer(expr.obj, env).name == COMP_MARK
+            if isinstance(expr, MethodCall) and expr.method == "join":
+                return self.infer(expr, env).name in RC_MARKS   # lo que devuelve una task
+            if self._is_vec_replace(expr, env):
+                return self.infer(expr, env).name in RC_MARKS   # el elemento viejo sale propio
         except CodegenError:
             return False
         return False
 
     def _comp_owned(self, expr, code, env, out, pad):
-        """Una referencia propia a el Shared de `expr`: la nueva tal cual, la de
+        """Una referencia propia a lo que da `expr`: la nueva tal cual, la de
         otro con incref (el C de la expresión se evalúa una sola vez)."""
         if self._comp_fresh(expr, env):
             return code
-        ctype, prefix = RC_C[self.infer(expr, env).name]
+        ctype, incref, _ = self._rc_c(self.infer(expr, env))
         if not self._RE_C_IDENT.fullmatch(code) and not self._expr_simple(expr):
             tmp = self._new_tmp()
             out.append(f"{pad}{ctype} {tmp} = {code};")
             code = tmp
-        return f"{prefix}_incref({code})"
+        return f"{incref}({code})"
 
     def _capture_fresh_comp_arg(self, expr, code, env, out, pad):
         """`f(shared_new(n))`, `f(t.clone())`: nadie es dueño de esa
         referencia, así que va a un temporal que se suelta al terminar la
-        sentencia (la fn la usa prestada; si la devuelve, devuelve una suya)."""
-        if not self._comp_fresh(expr, env):
+        sentencia (la fn la usa prestada; si la devuelve, devuelve una suya).
+
+        `f(s, s.c)`: la fn puede poner otra en `s.c` mientras usa la que recibió, así que la
+        sentencia cuenta la suya hasta que termina. Una variable no hace falta contarla: solo
+        quien llama puede reasignarla."""
+        if not self._program_uses_shared():
             return code
+        if not self._comp_fresh(expr, env):
+            if isinstance(expr, Ident):
+                return code
+            try:
+                if self.infer(expr, env).name not in RC_MARKS:
+                    return code
+            except CodegenError:
+                return code
+            code = self._comp_owned(expr, code, env, out, pad)
         ty = self.infer(expr, env)
         tmp = self._new_tmp()
-        out.append(f"{pad}{RC_C[ty.name][0]} {tmp} = {code};")
-        drop = self._live_drop_fn(TypeAnn(ty.name), "comp")
+        out.append(f"{pad}{self.c_type(ty)} {tmp} = {code};")
+        drop = self._live_drop_fn(ty, "comp")
         self.pending_expr_temps.append(f"dropfree:{drop}:{tmp}")
         return tmp
 
@@ -683,7 +703,7 @@ class Freshness:
         que puede devolver un alias) no es fresco: la variable no queda dueña
         (sin double free). Tiene que coincidir con el checker
         (_is_fresh_str_concat) sobre quién es dueño de qué."""
-        if new_mark in (VEC_MARK, MAP_MARK, CHAN_MARK) or isinstance(expr, (StructLit, ArrayLit)) or is_enum_new(expr):
+        if new_mark in (VEC_MARK, MAP_MARK) or isinstance(expr, (StructLit, ArrayLit)) or is_enum_new(expr):
             return True
         if isinstance(expr, Call) and isinstance(expr.callee, Ident) and expr.callee.name == "accept_chan":
             # the reference that inject_chan() already counted, taken out of its
@@ -692,8 +712,6 @@ class Freshness:
             return True
         if self._comp_fresh(expr, env):
             return True
-        if isinstance(expr, MethodCall) and getattr(expr, "gpu_call", False) and expr.method == "download":
-            return True  # g.download(x): un Vec<f32> nuevo
         if isinstance(expr, FieldAccess) and self._temp_field(expr, env) is not None:
             return True  # campo sacado de un struct temporal
         if isinstance(expr, MethodCall) and expr.method == "join":
@@ -760,7 +778,7 @@ class Freshness:
         #107), or an Option/Result with an owner inside. The one list for those
         three and for `let` (before it was written five times, and the Chan was
         missing in some)."""
-        return (self._is_compound(ty.name) or ty.name in ("str", VEC_MARK, MAP_MARK, CHAN_MARK)
+        return (self._is_compound(ty.name) or ty.name in ("str", VEC_MARK, MAP_MARK, *RC_MARKS)
                 or (ty.name in ("Option", "Result") and self._owned_compound_field(ty)))
 
     def _is_fresh_vec_pop(self, expr, env) -> bool:

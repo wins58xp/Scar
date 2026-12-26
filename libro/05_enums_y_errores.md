@@ -480,6 +480,9 @@ ochenta -> error: no se pudo convertir 'ochenta' a entero
 99999 -> error: puerto fuera de rango
 ```
 
+`?` se pega a la llamada que tiene a la izquierda, antes que cualquier cuenta: `1 + int(a)? * 2` no necesita
+paréntesis, y a lo que da se le puede seguir pidiendo algo (`leer(ruta)?.len()`).
+
 `int(texto)` convierte un texto a número y devuelve `Result<i32>`. `?` solo
 se puede usar en una función que también devuelve `Result`, porque el error
 tiene que tener adónde ir. `main` puede devolver `Result<i32>`: un `Err` ahí

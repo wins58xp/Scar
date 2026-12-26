@@ -5,10 +5,10 @@ aceptación de canales.
 
 from i18n import tr
 from parser import FnDecl, FieldAccess, StrLit
-from types_ import TypeAnn, T_I32, T_VOID, COMP_MARK
+from types_ import TypeAnn, T_I32, T_VOID, COMP_MARK, SCALAR_TYPES_STR
 
 from .common import CHAN_MARK, CodegenError, MAP_MARK, TASK_MARK, VEC_MARK
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS
 
 
 class Tasks:
@@ -19,8 +19,8 @@ class Tasks:
         la hija podría hacer panic antes de estar en la lista de su madre), y
         recién ahí la lanza (scar_task_spawn: un hilo del sistema, o una fibra
         del planificador con SCAR_TASKS=light) con el envoltorio de la tarea. El
-        TaskHandle solo guarda el puntero al TaskContext; el tipo de retorno se
-        recupera en .join()."""
+        TaskHandle no es la tarea: sigue sirviendo cuando ella ya no está
+        (task_context_struct.c). El tipo de retorno se recupera en .join()."""
         call = expr.call
         name = call.callee.name
         params, ret = self.task_sigs[name]
@@ -83,27 +83,26 @@ class Tasks:
         # cada argumento cruza a la hija como en el checker (_move_if_needed): si
         # su raíz era dueña acá, deja de serlo
         self._capture_args_reading_moved_fields(call.args, params, args_code, env, out, pad)
+        lent = {j for j in expr.lent if self._lendable(params[j])}
         for j, (arg_expr, arg_ty) in enumerate(zip(call.args, params)):
-            if j in copied:
+            if j in copied or j in lent:   # lo prestado (lend.py) sigue siendo de acá: va su valor, sin moverlo
                 continue
             if self._is_moved_container_type(arg_ty):
                 args_code[j] = self._move_arg_out(arg_expr, arg_ty, args_code[j], env, out, pad)
             else:
                 self._note_owner_transfer(arg_expr, arg_ty)
-        # cada Chan que cruza es una copia más del puntero: incref (quien lanza
-        # sigue siendo dueño de la suya; _note_owner_transfer no toca un Chan)
         for j, (arg_expr, code, arg_ty) in enumerate(zip(call.args, args_code, params)):
-            if arg_ty.name == CHAN_MARK:
-                inner = arg_ty.args[0] if arg_ty.args else T_I32
-                out.append(f"{pad}scar_chan_incref_{self._mangled_name(inner)}({code});")
-            elif arg_ty.name in RC_MARKS:
-                # la tarea recibe su propia referencia a la MISMA tabla: la de
-                # `t.clone()` tal cual; la de otro (t, m.tt), con incref
+            if arg_ty.name in RC_MARKS:
+                # la tarea recibe su propia referencia a lo mismo: una nueva (`chan_new(1)`,
+                # `t.clone()`) tal cual; la de otro (t, m.tt), con incref
                 args_code[j] = self._comp_owned(arg_expr, code, env, out, pad)
         tmp_args = self._new_tmp()
         out.append(f"{pad}{args_struct}* {tmp_args} = malloc(sizeof({args_struct}));")
         for p_name, code in zip(arg_names, args_code):
             out.append(f"{pad}{tmp_args}->{p_name} = {code};")
+        for j, p in enumerate(decl.params):
+            if self._lent_param(decl, j, params[j]):
+                str_owned[p.name] = "false" if j in lent else "true"
         for p_name, owned in str_owned.items():
             flag = self._str_owned_flag_name(p_name)
             out.append(f"{pad}{tmp_args}->{flag} = {owned};")
@@ -112,6 +111,10 @@ class Tasks:
             f'{pad}TaskContext* {tmp_ctx} = scar_ctx_new("{self.c_names_map.display(name)}", __scar_ctx);'
         )
         out.append(f"{pad}scar_ctx_add_child(__scar_ctx, {tmp_ctx});")
+        if expr.alone:
+            out.append(f"{pad}{tmp_ctx}->alone = 1;")
+        if expr.in_lend:
+            out.append(f"{pad}scar_lend_add(&{self._lends[-1]}, {tmp_ctx});")
         if decl.accepts:
             # el struct InjectedSlots_<task> se reserva antes de lanzarla, en
             # cero (cada slot NULL): la hija puede llegar a accept_chan() enseguida
@@ -135,8 +138,7 @@ class Tasks:
             out.append(f"{pad}{tmp_ctx}->free_retval = free;")
         out.append(f"{pad}{tmp_args}->__scar_child_ctx = {tmp_ctx};")
         tmp_handle = self._new_tmp()
-        out.append(f"{pad}TaskHandle {tmp_handle};")
-        out.append(f"{pad}{tmp_handle}.ctx = {tmp_ctx};")
+        out.append(f"{pad}TaskHandle {tmp_handle} = scar_task_handle({tmp_ctx});")
         out.append(f"{pad}/*SCAR_STRC*/")
         out.append(f"{pad}atomic_fetch_add(&scar_threads_live, 1);")
         out.append(
@@ -191,11 +193,12 @@ class Tasks:
         field = slot_map[self._mangled_name(inner)]
         result_c = self.c_type(TypeAnn("Result", [T_VOID]))  # registra Result_void
         handle_code, chan_code = args_code[0], args_code[1]
-        ctx_code = f"({handle_code}).ctx"
+        ctx_code = self._new_tmp()   # NULL: ya terminó y la soltaron
         tmp_result = self._new_tmp()
         tmp_slots = self._new_tmp()
         out.append(f"{pad}{result_c} {tmp_result};")
-        out.append(f"{pad}if (atomic_load(&{ctx_code}->finished)) {{")
+        out.append(f"{pad}TaskContext *{ctx_code} = scar_task_pin({handle_code});")
+        out.append(f"{pad}if (!{ctx_code} || atomic_load(&{ctx_code}->finished)) {{")
         out.append(
             f"{pad}    // (a) the target task already ended\n"
             f'{pad}    {tmp_result} = {result_c}_Err(SCAR_TR("the task \'{self.c_names_map.display(task_name)}\' '
@@ -253,6 +256,7 @@ class Tasks:
         out.append(f"{pad}    }}")  # cierra el 'else' del recheck de 'finished' bajo el lock
         out.append(f"{pad}    pthread_mutex_unlock(&{ctx_code}->injected_lock);")
         out.append(f"{pad}}}")
+        out.append(f"{pad}if ({ctx_code}) scar_task_unpin({ctx_code});")
         return tmp_result
 
     def _gen_inject_chan_unnamed(self, expr, args_code, env, out, pad) -> str:
@@ -269,11 +273,11 @@ class Tasks:
         ctx = self._new_tmp()
         r = self._new_tmp()
         k = self._new_tmp()
-        ended = (f"scar_text_pinned(SCAR_TR(\"the task '\", \"la task '\"), {ctx}->name, "
+        ended = (f"scar_text_pinned(SCAR_TR(\"the task '\", \"la task '\"), ({handle_code}).name, "
                    f"SCAR_TR(\"' already finished, it cannot be injected\", \"' ya terminó, no se puede inyectar\"))")
         out.append(f"{pad}{result_c} {r};")
-        out.append(f"{pad}TaskContext *{ctx} = ({handle_code}).ctx;")
-        out.append(f"{pad}if (atomic_load(&{ctx}->finished)) {{")
+        out.append(f"{pad}TaskContext *{ctx} = scar_task_pin({handle_code});")
+        out.append(f"{pad}if (!{ctx} || atomic_load(&{ctx}->finished)) {{")
         out.append(f"{pad}    {r} = {result_c}_Err({ended});")
         out.append(f"{pad}}} else {{")
         out.append(f"{pad}    pthread_mutex_lock(&{ctx}->injected_lock);")
@@ -291,6 +295,7 @@ class Tasks:
         out.append(f"{pad}    }}")
         out.append(f"{pad}    pthread_mutex_unlock(&{ctx}->injected_lock);")
         out.append(f"{pad}}}")
+        out.append(f"{pad}if ({ctx}) scar_task_unpin({ctx});")
         return r
 
     def _gen_accept_chan(self, expr: "Call", declared_ty: "TypeAnn", env, out, pad) -> str:
@@ -356,18 +361,28 @@ class Tasks:
     def _task_thread_fn_name(self, name: str) -> str:
         return f"__scar_thread_{name}"
 
-    def _task_str_params(self, decl, params):
-        """Los parámetros str de una task."""
+    def _lendable(self, ty):
+        """¿Un argumento de este tipo se presta de verdad? Un número o un texto se copia, y un canal, un
+        Shared o un GpuVec cuenta una referencia más, como en cualquier spawn."""
+        return ty.name not in SCALAR_TYPES_STR and ty.name not in RC_MARKS
+
+    def _lent_param(self, decl, j, ty):
+        """¿A la task le llega prestado el parámetro j en algún `lend`? Entonces un bool dice en cada spawn si es
+        suya (lo suelta al terminar) o prestada, como con un str."""
+        return decl.is_task and j in decl.lent_params and self._lendable(ty)
+
+    def _task_flag_params(self, decl, params):
+        """Los parámetros de una task que llevan un bool que dice si son suyos: los str y los que se prestan."""
         if not decl.is_task:
             return []
-        return [p for p, t in zip(decl.params, params) if t.name == "str"]
+        return [p for j, (p, t) in enumerate(zip(decl.params, params)) if t.name == "str" or self._lent_param(decl, j, t)]
 
     def _task_c_param_list(self, decl, params) -> str:
         """Firma de C de una task: sus parámetros más un bool oculto por cada
         parámetro str (_str_owned_flag_name), al final. La usan gen_fn, el
         prototipo de la task y _gen_task_support: tienen que coincidir."""
         parts = [f"{self.c_type(t)} {p.name}" for p, t in zip(decl.params, params)]
-        parts += [f"bool {self._str_owned_flag_name(p.name)}" for p in self._task_str_params(decl, params)]
+        parts += [f"bool {self._str_owned_flag_name(p.name)}" for p in self._task_flag_params(decl, params)]
         return ", ".join(parts) or "void"
 
     def _gen_injected_slots_struct(self, decl: FnDecl):
@@ -431,22 +446,20 @@ class Tasks:
         cancelación (scar_cancel_check en un safepoint). En los tres casos, y
         en el retorno normal, cancela a las hijas sin join. Empaqueta el
         resultado para `.join()`."""
-        params, ret, args_struct, str_params, typedef_args = self._task_struct_args(decl)
-        chan_params, hoisted_decls, unpack_lines, run_body = self._task_unpack(
-            decl, params, ret, str_params)
-        (cancel_decref_block, untaken_args_block, hoisted_block,
-         finished_block) = self._task_cancel_cleanup(
-            decl, params, str_params, chan_params, hoisted_decls)
+        params, ret, args_struct, flag_params, typedef_args = self._task_struct_args(decl)
+        unpack_lines, run_body = self._task_unpack(
+            decl, params, ret, flag_params)
+        untaken_args_block, finished_block, lent_block = self._task_cancel_cleanup(decl, params, flag_params)
         return self._task_wrapper(
-            decl, args_struct, typedef_args, unpack_lines, run_body, cancel_decref_block,
-            untaken_args_block, hoisted_block, finished_block)
+            decl, args_struct, typedef_args, unpack_lines, run_body, untaken_args_block,
+            finished_block, lent_block)
 
     def _task_struct_args(self, decl):
         """El struct de argumentos de la task y sus parámetros str (con su bool
         de dueño)."""
         params, ret = self.task_sigs[decl.name]
         args_struct = self._task_args_struct_name(decl.name)
-        str_params = self._task_str_params(decl, params)
+        flag_params = self._task_flag_params(decl, params)
         if params:
             field_lines = "\n".join(
                 f"    {self.c_type(t)} {p.name};" for p, t in zip(decl.params, params)
@@ -457,9 +470,9 @@ class Tasks:
             field_lines = "    int __scar_unused;"
         # Un bool oculto por cada parámetro str: si esa llamada movió un str
         # propio (lo calcula _gen_spawn, ver _str_owned_flag_name).
-        if str_params:
+        if flag_params:
             field_lines += "\n" + "\n".join(
-                f"    bool {self._str_owned_flag_name(p.name)};" for p in str_params
+                f"    bool {self._str_owned_flag_name(p.name)};" for p in flag_params
             )
         typedef_args = (
             f"typedef struct {{\n"
@@ -467,43 +480,24 @@ class Tasks:
             f"{field_lines}\n"
             f"}} {args_struct};"
         )
-        return params, ret, args_struct, str_params, typedef_args
+        return params, ret, args_struct, flag_params, typedef_args
 
-    def _task_unpack(self, decl, params, ret, str_params):
-        """Los parámetros Chan declarados fuera del sigsetjmp, el desempaquetado
-        de __scar_args y la llamada al cuerpo con su valor de retorno."""
+    def _task_unpack(self, decl, params, ret, flag_params):
+        """El desempaquetado de __scar_args y la llamada al cuerpo con su valor de retorno."""
         # (C8) se asignan solo en algunas ramas y la pasada las devuelve siempre
         run_body = None
-        # Si la task se cancela, el siglongjmp salta el decref de sus
-        # parámetros Chan que emite el cuerpo: se declaran acá, fuera del bloque
-        # sigsetjmp, y se decrementan abajo solo si hubo salto (jmp_rc != 0).
-        # Son `volatile`: se escriben entre sigsetjmp y siglongjmp, y sin
-        # volatile su valor al volver es indeterminado (con -O2 volvía NULL y el
-        # Chan no se liberaba).
-        chan_params = [
-            (p, t) for p, t in zip(decl.params, params) if t.name == CHAN_MARK
-        ]
-        chan_param_names = {p.name for p, _t in chan_params}
-        hoisted_decls = "\n".join(
-            f"    {self.c_type(t)} volatile {p.name} = NULL;" for p, t in chan_params
-        )
-
         unpack_lines = "\n".join(
-            (
-                f"    {p.name} = __scar_args->{p.name};"
-                if p.name in chan_param_names
-                else f"    {self.c_type(t)} {p.name} = __scar_args->{p.name};"
-            )
+            f"    {self.c_type(t)} {p.name} = __scar_args->{p.name};"
             for p, t in zip(decl.params, params)
         )
-        if str_params:
+        if flag_params:
             unpack_lines += "\n" + "\n".join(
                 f"    bool {self._str_owned_flag_name(p.name)} = "
                 f"__scar_args->{self._str_owned_flag_name(p.name)};"
-                for p in str_params
+                for p in flag_params
             )
         call_args_list = [p.name for p in decl.params] + [
-            self._str_owned_flag_name(p.name) for p in str_params
+            self._str_owned_flag_name(p.name) for p in flag_params
         ]
         call_args = ", ".join(call_args_list)
         if ret.name == "void":
@@ -537,36 +531,23 @@ class Tasks:
                 f"    *__scar_boxed = {ret_expr};\n"
                 f"    __scar_result = (void*)__scar_boxed;"
             )
-        return chan_params, hoisted_decls, unpack_lines, run_body
+        return unpack_lines, run_body
 
-    def _task_cancel_cleanup(self, decl, params, str_params, chan_params,
-                                   hoisted_decls):
-        """Lo que se suelta si la task se cancela: el decref de sus Chan, los
-        argumentos que el cuerpo no llegó a tomar y los slots de accept_chan."""
-        # (C8) se asignan solo en algunas ramas y la pasada las devuelve siempre
+    def _task_cancel_cleanup(self, decl, params, flag_params):
+        """Lo que se suelta si la task se cancela: los argumentos que el cuerpo no llegó
+        a tomar (los que tomó son suyos: los suelta el registro de vivas) y los slots de
+        accept_chan."""
+        # (C8) se asigna solo en algunas ramas y la pasada lo devuelve siempre
         finished_block = None
-        cancel_decref_block = ""
-        if chan_params:
-            cancel_decref_lines = "\n".join(
-                f"        if ({p.name}) scar_chan_decref_"
-                f"{self._mangled_name(t.args[0] if t.args else T_I32)}({p.name});"
-                for p, t in chan_params
-            )
-            cancel_decref_block = (
-                f"    if (__scar_jmp_rc != 0) {{\n"
-                f"        // cancellation/panic: the body never got to its\n"
-                f"        // own decref (see the comment further above)\n"
-                f"{cancel_decref_lines}\n"
-                f"    }}\n"
-            )
         # __scar_args es dueño de los argumentos hasta que el cuerpo los
         # recibe. El safepoint de prólogo va primero: si cancela antes, se
         # liberan desde __scar_args (antes se perdían, p. ej. en la
         # fire-and-forget que main cancela al salir).
-        str_param_names = {p.name for p in str_params}
-        untaken_lines = []
-        for p, t in zip(decl.params, params):
+        flag_param_names = {p.name for p in flag_params}
+        untaken_lines, lent_lines = [], []
+        for j, (p, t) in enumerate(zip(decl.params, params)):
             src = f"__scar_args->{p.name}"
+            before = len(untaken_lines)
             if t.name == VEC_MARK:
                 inner = t.args[0] if t.args else T_I32
                 untaken_lines.append(f"        scar_vec_free_{self._mangled_name(inner)}({src});")
@@ -574,24 +555,33 @@ class Tasks:
                 k_ty = t.args[0] if t.args else T_I32
                 v_ty = t.args[1] if len(t.args) > 1 else T_I32
                 untaken_lines.append(f"        scar_map_free_{k_ty.name}_{self._mangled_name(v_ty)}({src});")
-            elif t.name == CHAN_MARK:
-                inner = t.args[0] if t.args else T_I32
-                untaken_lines.append(f"        if ({src}) scar_chan_decref_{self._mangled_name(inner)}({src});")
-            elif t.name == "str" and p.name in str_param_names:
+            elif t.name in RC_MARKS:
+                untaken_lines.append(f"        {self._rc_c(t)[2]}({src});")
+            elif t.name == "str" and p.name in flag_param_names:
                 flag = self._str_owned_flag_name(p.name)
                 untaken_lines.append(f"        if (__scar_args->{flag}) scar_free((char*){src});")
             elif self._is_compound(t.name):
                 untaken_lines.append(f"        {t.name}_free({src});")
             elif self._is_option_struct(t):
                 untaken_lines.append(f"        {self._generic_c_type(t)}_free({src});")
+            if self._lent_param(decl, j, t):
+                flag = self._str_owned_flag_name(p.name)
+                lent_lines += [f"    if (__scar_args->{flag}) {l.strip()}\n" for l in untaken_lines[before:]]
+                del untaken_lines[before:]
+        lends = any(self._lent_param(decl, j, t) for j, t in enumerate(params))
+        free_args = "" if lends else "        free(__scar_args);\n"
         untaken_args_block = (
             f"    if (__scar_jmp_rc != 0 && !__scar_args_taken) {{\n"
             f"        // cancelled before the body took its arguments\n"
             + "".join(l + "\n" for l in untaken_lines)
-            + f"        free(__scar_args);\n"
-            f"    }}\n"
+            + free_args
+            + f"    }}\n"
         )
-        hoisted_block = f"{hoisted_decls}\n" if hoisted_decls else ""
+        # lo que puede llegar prestado se queda en __scar_args hasta el final (y las hijas de esta tarea, que lo
+        # pueden estar leyendo, ya terminaron): se suelta si era suyo
+        lent_block = "" if not lends else (
+            "    // what may come lent (lend.py) goes here, if this task owns it\n" + "".join(lent_lines)
+            + "    free(__scar_args);\n")
         # Un inject_chan() que llegó a escribir un slot que la task nunca
         # consumió con accept_chan() deja una referencia extra: se drena acá,
         # en los tres finales (retorno, panic, cancelación). Drenar y marcar
@@ -630,14 +620,15 @@ class Tasks:
                 "    scar_ctx_mark_done(__scar_task_ctx);\n"
                 "    scar_watchdog_handoff();\n"
             )
-        return cancel_decref_block, untaken_args_block, hoisted_block, finished_block
+        return untaken_args_block, finished_block, lent_block
 
     def _task_wrapper(self, decl, args_struct, typedef_args, unpack_lines, run_body,
-                         cancel_decref_block, untaken_args_block, hoisted_block,
-                         finished_block):
+                         untaken_args_block, finished_block, lent_block):
         """El envoltorio del thread (sigsetjmp, safepoint, cuerpo, limpieza) y
         su prototipo."""
         thread_fn_name = self._task_thread_fn_name(decl.name)
+        frame_check = ("        SCAR_STACK_CHECK_FRAME();\n"
+                       if self._revisar_pila and self._array_frame_bytes(f"{unpack_lines}\n{run_body}") else "")
         def_wrapper = (
             f"static void* {thread_fn_name}(void* __scar_arg) {{\n"
             f"    {args_struct}* __scar_args = ({args_struct}*)__scar_arg;\n"
@@ -645,22 +636,22 @@ class Tasks:
             f"    __scar_ctx = __scar_task_ctx;\n"
             f"    SCAR_RAND_THREAD(__scar_task_ctx->rand_seed);\n"
             f"    void* __scar_result = NULL;\n"
-            f"{hoisted_block}"
             f"    volatile int __scar_args_taken = 0;\n"
             f"    int __scar_jmp_rc = sigsetjmp(__scar_task_ctx->panic_env, 1);\n"
             f"    if (__scar_jmp_rc == 0) {{\n"
             f"        scar_safepoint();  // prologue safepoint\n"
+            f"{frame_check}"
             f"{unpack_lines}\n"
-            f"        free(__scar_args);\n"
+            f"{'' if lent_block else '        free(__scar_args);' + chr(10)}"
             f"        __scar_args_taken = 1;\n"
             f"{run_body}\n"
             f"        atomic_store(&__scar_task_ctx->completed, 1);\n"
             f"    }}\n"
             f"{untaken_args_block}"
-            f"{cancel_decref_block}"
             f"    // own panic, panic propagated from a child via .join(), or\n"
             f"    // cancellation: in all three cases, cascade to own children.\n"
             f"    scar_cancel_children(__scar_task_ctx);\n"
+            f"{lent_block}"
             f"    // single release point of THIS task's arena:\n"
             f"    // normal return, panic and cancellation all three go through here. If\n"
             f"    // the return value was a struct, it was already copied out of the arena above,\n"

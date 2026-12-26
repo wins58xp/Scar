@@ -1,0 +1,7 @@
+# espera: un valor de tipo P no se compara con '==': compara sus campos
+struct P { x: i32  y: i32 }
+fn main() {
+    let a = P { x: 1, y: 2 }
+    let b = P { x: 1, y: 2 }
+    print(a == b)
+}

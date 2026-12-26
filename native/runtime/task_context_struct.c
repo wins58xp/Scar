@@ -33,11 +33,16 @@ typedef struct TaskContext {
     // task does not accept that type, 2 there is already one not picked up. NULL: accepts nothing.
     int (*inject)(struct TaskContext *ctx, const char *type_name, void *chan);
     char *panic_msg;  // on the heap, owned by this ctx; scar_ctx_free frees it
-    struct TaskContext *parent;
-    struct TaskContext **children;
+    _Atomic(struct TaskContext *) parent;   // NULL when it let go of it
+    // The children launched and not let go yet, in the order of the launches (scar_ctx_add_child)
+    struct TaskContext *first_child, *last_child;
     int n_children;
-    int cap_children;
+    int sweep_at;        // with this many children, a spawn lets go of the ones that ended (scar_ctx_sweep)
     pthread_mutex_t children_mu;
+    struct TaskContext *prev, *next;   // its siblings
+    struct ScarTaskSeat *seat;         // what its handles point to
+    int alone;           // `spawn f()` as a statement: nobody has its handle
+    int lent;            // of a 'lend', which lets go of it (lend.c)
     // Record of which Chan<T> condvar/mutex THIS thread is blocked on right now,
     // if it is. NULL/NULL when it is not blocked on any chan. It is
     // written by the thread itself (under `wait_lock`, see scar_chan_send_*/recv_*)
@@ -78,8 +83,20 @@ typedef struct TaskContext {
     atomic_int fiber_finished;
 } TaskContext;
 
-typedef struct {
+// A handle is a number that anyone copies: it may be used after the join, or by another task. So it does not
+// point to the TaskContext, that goes at the join, but to a seat and the turn it had: the seat is used again
+// for other tasks and never goes, and with another turn the task of this handle is already gone.
+// state: the turn (the high 32 bits) and how many are using ctx now (the low ones); the task itself is one.
+typedef struct ScarTaskSeat {
+    _Atomic uint64_t state;
     TaskContext *ctx;
+    struct ScarTaskSeat *next;   // in the list of free ones
+} ScarTaskSeat;
+
+typedef struct {
+    ScarTaskSeat *seat;
+    const char *name;
+    uint32_t turn;
 } TaskHandle;
 
 // __scar_ctx: in ScarThread (tls.c)

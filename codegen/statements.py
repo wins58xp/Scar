@@ -3,22 +3,25 @@ sentencia de SCAR a C, el cuerpo de cada fn, y las preguntas sobre un bloque
 (si siempre retorna, si es recto, qué reasigna).
 """
 
+from arrays import value_layout
 from i18n import tr
 import copy
+import os
+import re
 
 from parser import (mark_generic_new,
-    FnDecl, LetStmt, ReturnStmt, ExprStmt, IfStmt, StrLit, Ident, Call, PrintExpr,
+    FnDecl, LendStmt, LetStmt, SpawnExpr, ReturnStmt, ExprStmt, IfStmt, StrLit, Ident, Call, PrintExpr,
     WhileStmt, ForStmt, AssignStmt, FieldAccess, IndexExpr, MethodCall, block_always_returns,
     BreakStmt, block_never_falls_through, EnumPayload,
 )
-from types_ import T_I32, numeric_result, COMP_MARK
+from types_ import T_I32, TypeAnn, numeric_result, COMP_MARK, LEND_MARK
 
 from .common import (
     CHAN_MARK, CodegenError, _expr_mentions_name, MAP_MARK, _root_end_c,
     _root_start_c, SCAR_MALLOPT_PROLOGUE, SCAR_RAND_SEED_LINE, _ShadowSubBlock,
     VEC_MARK, _field_path, _live_truncate_returns, strip_outer_parens,
 )
-from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, RC_C
+from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, literal_c
 
 
 class Statements:
@@ -120,14 +123,13 @@ class Statements:
 
     def _emit_main_root_epilogue(self, out, pad):
         """Las líneas que cierran el TaskContext __scar_root de main: cancelar a
-        las hijas sin join, destruir el mutex de children, liberar el arreglo
-        children y la arena raíz. Las emite cada `return` de main (con
+        las hijas sin join, destruir el mutex de children y liberar la
+        arena raíz. Las emite cada `return` de main (con
         in_main_root_scope) y el final del cuerpo, para el camino que no
         retorna."""
         out.append(f"{pad}scar_cancel_children(&__scar_root);")
         out.append(f"{pad}pthread_mutex_destroy(&__scar_root.children_mu);")
         out.append(f"{pad}pthread_mutex_destroy(&__scar_root.wait_lock);")
-        out.append(f"{pad}free(__scar_root.children);")
         out.append(f"{pad}free(__scar_root.panic_msg);")
         out.append(f"{pad}scar_arena_free(&__scar_root.arena);")
 
@@ -142,6 +144,8 @@ class Statements:
         self._pending_takes = []
         prev_vo = self._live_out
         self._live_out = (out, "    " * indent)
+        if self._gpu_now:
+            out.append(f"{'    ' * indent}{self._gpu_line_c(stmt)}")
         # El AST de una fn genérica es compartido por todas sus instancias: el
         # tipo anotado de un `let` se canoniza para esta.
         decl_ty = getattr(stmt, "declared_type", None) if isinstance(stmt, LetStmt) else None
@@ -170,6 +174,7 @@ class Statements:
         ReturnStmt: "_gen_return_stmt",
         ExprStmt: "_gen_expr_stmt",
         IfStmt: "_gen_if_stmt",
+        LendStmt: "_gen_lend_stmt",
         AssignStmt: "_gen_assign_stmt",
         WhileStmt: "_gen_while_stmt",
         ForStmt: "_gen_for_stmt",
@@ -259,9 +264,6 @@ class Statements:
             # ya validó (Option<Chan<T>> con T en el `accepts` de la task).
             ty = stmt.declared_type
             code = self._gen_accept_chan(stmt.expr, ty, env, out, pad)
-            # Se recuerda la variable para que un `while let Some(x) = <ella>` la
-            # trate como dueña de la referencia (ver _while_let_binds_chan_owner).
-            self._accept_chan_vars.add(stmt.name)
         else:
             # declared_type es el tipo esperado de un None sin anotación propia
             # (`let x: Option<str> = None`).
@@ -309,20 +311,13 @@ class Statements:
         if self._is_ownable_type(ty) and (
                 self._let_creates_fresh_owner(stmt.expr, new_mark, env)):
             code = self._let_fresh_value(stmt, env, ty, code)
-        elif ty.name == CHAN_MARK and self._let_creates_fresh_owner(stmt.expr, new_mark, env):
-            # Chan no está en _is_ownable_type (es refcount): solo `chan_new()`
-            # crea una referencia propia (refcount=1). Un `let ch2 = ch1` no
-            # incrementa, así que tampoco decrementa.
-            self._mark_owner(stmt.name, "chan")
-        elif ty.name in RC_MARKS and self._comp_fresh(stmt.expr, env):
-            # Shared: lo mismo que un Chan. Solo una referencia nueva
-            # (shared_new(), .clone(), una fn que devuelve una) hace dueña a
-            # la variable; `let t2 = t` es un alias, sin contar ni soltar nada.
-            self._mark_owner(stmt.name, "comp")
         elif ty.name in RC_MARKS and self.owner_stack:
-            # un alias: sin dueña, pero con su frame anotado (si después recibe
-            # una tabla nueva, pasa a ser dueña ahí: _asignar_compartida)
-            self._decl_frame[stmt.name] = len(self.owner_stack) - 1
+            # Chan/Shared/GpuVec: cada variable cuenta su propia referencia, venga nueva
+            # (chan_new(), shared_new(), .clone(), una fn que devuelve una) o de otro lugar (`let t = s.c`,
+            # `let t = u`). Sin contarla, `t` quedaba apuntando a memoria soltada en cuanto ese
+            # lugar recibía otra: el intercambio `let t = q.a; q.a = q.b; q.b = t`.
+            code = self._comp_owned(stmt.expr, code, env, out, pad)
+            self._mark_owner(stmt.name, "comp")
         elif self._is_ownable_type(ty) and self._let_from_param_returning_call(stmt, ty):
             # `let r = f(..., a, ...)` con f que devuelve siempre su parámetro k:
             # r es el objeto a (lo resuelve el helper).
@@ -635,6 +630,8 @@ class Statements:
             # gen_print ya usó cada argumento: sus temporales se pueden liberar.
             self._flush_pending_expr_temps(out, pad)
             return
+        if isinstance(stmt.expr, SpawnExpr):
+            stmt.expr.alone = True
         code = self.gen_expr(stmt.expr, env, out, pad)
         # Una llamada suelta que devuelve un str fresco: se captura para
         # liberarlo (nadie más tiene el puntero).
@@ -650,7 +647,7 @@ class Statements:
         if disc_ty is not None and disc_ty.name in RC_MARKS and self._comp_fresh(stmt.expr, env):
             # `t.clone()` o `crear()` sueltos: esa referencia nueva no la guarda
             # nadie (si no, la tabla no se liberaba nunca)
-            out.append(f"{pad}{RC_C[disc_ty.name][1]}_decref({code});")
+            out.append(f"{pad}{self._rc_c(disc_ty)[2]}({code});")
             self._flush_pending_expr_temps(out, pad)
             return
         # Métodos cuyo valor es fresco, y una llamada a fn que devuelve un
@@ -681,6 +678,26 @@ class Statements:
         out.append(f"{pad}(void)({code});")
         self._flush_pending_expr_temps(out, pad)
         return
+
+    def _gen_lend_stmt(self, stmt, env, out, indent, rest, pad):
+        """`lend v { ... }`: el bloque, con las tareas que lanza anotadas en una dueña más (lend.c). Se suelta antes
+        que cualquier otra en cada salida (_emit_owner_frees), y soltarla es esperar a las tareas."""
+        name = f"{self._new_tmp()}_lend{len(self._lends):03d}"
+        out.append(f"{pad}{{")
+        self._push_owner_scope()
+        inner = dict(env)
+        inner[name] = TypeAnn(LEND_MARK)
+        out.append(f"{pad}    ScarLend {name} = {{ 0 }};")
+        self._mark_owner(name, "plain")
+        self._live_sync(inner, out, pad + "    ")
+        self._lends.append(name)
+        self._gen_if_stmt(stmt, inner, out, indent + 1, rest, pad + "    ")
+        self._lends.pop()
+        owners = self._pop_owner_scope()
+        if not block_never_falls_through(stmt.then_block):
+            self._emit_owner_frees(owners, inner, out, pad + "    ")
+        self._live_close(owners, out, pad + "    ")
+        out.append(f"{pad}}}")
 
     def _gen_if_stmt(self, stmt, env, out, indent, rest, pad):
         """La sentencia if: condición, cada rama en su scope, lo que consume una
@@ -909,39 +926,18 @@ class Statements:
             self._if_simple = None
         return
 
-    def _assign_to_owning_chan(self, stmt, ty, target_code, expr_code, env, out, pad):
-        """`ch = otro` con ch dueña de su referencia a un Chan. El valor nuevo
-        pasa a ser una referencia propia: uno nuevo (`chan_new()`) se toma tal
-        cual y uno de alguien (otra variable, la ligada de un `get()`, un
-        parámetro, un campo) se incrementa. Recién después se suelta la
-        referencia vieja, así `ch = ch` no libera nada."""
-        inner = ty.args[0] if ty.args else T_I32
-        code = self._chan_for_container(stmt.expr, inner, expr_code, env, out, pad)
-        tmp = self._new_tmp()
-        out.append(f"{pad}{self.c_type(ty)} {tmp} = {code};")
-        self._flush_pending_expr_temps(out, pad)
-        out.append(f"{pad}scar_chan_decref_{self._mangled_name(inner)}({target_code});")
-        out.append(f"{pad}{target_code} = {tmp};")
-
     def _assign_shared(self, stmt, name, target_code, expr_code, env, out, pad):
-        """`t = otra` con t una variable Shared. Si t es dueña de su referencia,
-        el valor nuevo pasa a ser propio (_comp_propia) y recién después se suelta
-        la vieja (así `t = t` no libera nada). Si t era un alias o un parámetro
-        prestado, no tiene nada que soltar: con un valor nuevo pasa a ser dueña;
-        con el de otro, sigue siendo un alias."""
-        if self._owner_origin(name) == "comp":
-            ctype, prefix = RC_C[self.infer(stmt.target, env).name]
-            code = self._comp_owned(stmt.expr, expr_code, env, out, pad)
-            tmp = self._new_tmp()
-            out.append(f"{pad}{ctype} {tmp} = {code};")
-            self._flush_pending_expr_temps(out, pad)
-            out.append(f"{pad}{prefix}_decref({target_code});")
-            out.append(f"{pad}{target_code} = {tmp};")
-            return
-        out.append(f"{pad}{target_code} = {expr_code};")
+        """`t = otra` con t una variable Chan/Shared/GpuVec, siempre dueña de su referencia (la contó
+        su let; un parámetro no se reasigna): el valor
+        nuevo pasa a ser propio (_comp_owned) y recién después se suelta la vieja (así `t = t`
+        no libera nada)."""
+        ctype, _, decref = self._rc_c(self.infer(stmt.target, env))
+        code = self._comp_owned(stmt.expr, expr_code, env, out, pad)
+        tmp = self._new_tmp()
+        out.append(f"{pad}{ctype} {tmp} = {code};")
         self._flush_pending_expr_temps(out, pad)
-        if self._comp_fresh(stmt.expr, env):
-            self._mark_owner_in_its_frame(name, "comp")
+        out.append(f"{pad}{decref}({target_code});")
+        out.append(f"{pad}{target_code} = {tmp};")
 
     def _gen_assign_stmt(self, stmt, env, out, indent, rest, pad):
         """`X.f = valor`: mientras se genera, X.f cuenta como un lugar que se
@@ -1001,13 +997,6 @@ class Statements:
         # se vuelve a marcar: la entrada ya está en el frame del let, y
         # marcarla acá la ataría al frame de un loop/if anidado.
         root_ty = env.get(root.name)
-        if (
-            isinstance(stmt.target, Ident)
-            and root_ty is not None
-            and root_ty.name == CHAN_MARK
-            and self._owner_origin(root.name) == "chan"
-        ):
-            return self._assign_to_owning_chan(stmt, root_ty, target_code, expr_code, env, out, pad)
         if (
             isinstance(stmt.target, Ident)
             and root_ty is not None
@@ -1285,8 +1274,8 @@ class Statements:
         self._loop_frames.append({"idx": len(out), "pad": pad, "out": out, "flags": {},
                                  "depth": len(self.owner_stack), "duenas": self._current_owners()})
         self._owners_with_flag(stmt)
-        sp_tmp = self._new_tmp() if self.has_tasks else None
-        if self.has_tasks:
+        sp_tmp = self._new_tmp() if self.has_tasks and not self._gpu_now else None
+        if sp_tmp:
             out.append(f"{pad}uint32_t {sp_tmp} = 0;")
         # La condición se genera aparte. Si necesita sentencias previas
         # (temporales de get(), str frescos...), no pueden ir antes del
@@ -1294,6 +1283,9 @@ class Statements:
         # previas; bool c = cond; liberar; if (!c) break; ... }`, y `continue`
         # recalcula la condición.
         cond_pre = []
+        if self._gpu_now:
+            # la condición corre otra vez después del cuerpo: su error es de esta sentencia
+            cond_pre.append(f"{pad}    {self._gpu_line_c(stmt)}")
         self._can_capture_arg_temps = True
         cond_code = strip_outer_parens(self.gen_expr(stmt.cond, env, cond_pre, pad + "    "))
         self._can_capture_arg_temps = False
@@ -1307,7 +1299,7 @@ class Statements:
         else:
             out.append(f"{pad}while ({cond_code}) {{")
         body_out = []
-        if self.has_tasks:
+        if self.has_tasks and not self._gpu_now:   # una gpu fn no es de ninguna tarea: corre en los hilos del launch
             body_out.append(
                 f"{pad}    if (({sp_tmp}++ & 0xFFu) == 0) scar_safepoint();"
             )
@@ -1357,7 +1349,7 @@ class Statements:
         inner_env = dict(env)
         inner_env[var] = var_ty
         body_out = []
-        if self.has_tasks:
+        if self.has_tasks and not self._gpu_now:   # una gpu fn no es de ninguna tarea: corre en los hilos del launch
             body_out.append(
                 f"{pad}    if (({var} & 0xFF) == 0) scar_safepoint();"
             )
@@ -1616,7 +1608,21 @@ class Statements:
                 "keys", "values", "trim", "split", "starts_with", "ends_with", "find", "replace",
                 "to_upper", "to_lower", "is_empty", "slice", "chars", "bytes", "byte_at"}
 
+    def _gpu_line_c(self, stmt):
+        """En una gpu fn, la sentencia que corre: lo que dice un panic de un launch (gpu_launch.c),
+        como el intérprete (la de más adentro, y su archivo si no es el principal)."""
+        file = getattr(stmt, "source_file", None)
+        file_c = literal_c(os.path.basename(file)) if file else "NULL"
+        return f"scar_gpul.line = {getattr(stmt, 'line', 0) or 0}; scar_gpul.file = {file_c};"
+
     def gen_fn(self, decl: FnDecl):
+        prev_gpu, self._gpu_now = self._gpu_now, decl.is_gpu
+        try:
+            return self._gen_fn(decl)
+        finally:
+            self._gpu_now = prev_gpu
+
+    def _gen_fn(self, decl: FnDecl):
         (params, ret, env, param_list, out, prev_tbind, prev_ret_ty, prev_tmp,
          prev_fn_name, prev_live, live_used) = self._fn_prologue(
             decl)
@@ -1666,17 +1672,11 @@ class Statements:
         self._flags_de_fn = []  # flags de loop, declarados al principio
         self._flag_var = {}     # flag -> variable de la que dice si es dueña
         self._cond_base = {}    # flag -> origen que tenía la variable antes del break
-        self._accept_chan_vars = set()  # leak accept_chan(): idem, no arrastrar entre funciones
-        # Registro de vivas, por función. Los Chan parámetro de una task no se
-        # registran: su wrapper ya los decrementa al cancelar.
-        prev_live = (self._live_fn_on, self._live_pub, self._live_hist, self._live_exclude)
+        # Registro de vivas, por función.
+        prev_live = (self._live_fn_on, self._live_pub, self._live_hist)
         self._live_fn_on = True  # también sin tasks (panic de main)
         self._live_pub = {}
         self._live_hist = {}
-        self._live_exclude = (
-            {p.name for p, t in zip(decl.params, params) if t.name in (CHAN_MARK, *RC_MARKS)}
-            if decl.is_task else set()
-        )
         live_used = False
         self._push_owner_scope()  # Scope raíz de la función/task
         return (params, ret, env, param_list, out, prev_tbind, prev_ret_ty, prev_tmp,
@@ -1699,6 +1699,10 @@ class Statements:
             if not decl.is_task and self._borrowed_container(decl.name, j, t):
                 # prestado: es de quien llama, que lo libera
                 pass
+            elif self._lent_param(decl, j, t):
+                # en algún spawn llega prestado (lend.py): el cuerpo solo lo lee, como el de una fn que lo recibe
+                # prestado, y si era suyo lo suelta su envoltorio (_task_wrapper)
+                pass
             elif self._is_moved_container_type(t):
                 # Si este callee no se queda con el Vec/Map, nadie lo libera: quien
                 # llama ya soltó la propiedad (_note_owner_transfer).
@@ -1706,12 +1710,8 @@ class Statements:
             elif decl.is_task and t.name == "str":
                 self._mark_owner(p.name, f"cond:{self._str_owned_flag_name(p.name)}")
                 self.needs_task_str_free = True
-            elif decl.is_task and t.name == CHAN_MARK:
-                # _gen_spawn ya incrementó el refcount: este parámetro decrementa una
-                # vez al cerrar (origen "chan").
-                self._mark_owner(p.name, "chan")
             elif decl.is_task and t.name in RC_MARKS:
-                # lo mismo con un Shared: el spawn le dio su referencia
+                # el spawn le dio su propia referencia: la suelta al terminar
                 self._mark_owner(p.name, "comp")
             elif decl.is_task and (self._is_compound(t.name) or self._is_option_struct(t)):
                 # Un struct (o un Option<Struct>) que llega por spawn llegó movido: la
@@ -1742,7 +1742,7 @@ class Statements:
         # Los parámetros que esta fn posee se registran antes del safepoint
         # (cancelar ahí también tiene que soltarlos).
         self._live_sync(body_env, out, "    ")
-        if self.has_tasks and not decl.is_task and not self._is_leaf(decl):
+        if self.has_tasks and not decl.is_task and not decl.is_gpu and not self._is_leaf(decl):
             out.append("    scar_safepoint();  // fn prologue safepoint\n")
         return body_env
 
@@ -1773,7 +1773,7 @@ class Statements:
                 self._emit_owner_frees(fn_owners, body_env, out, "    ")
             self._live_close(fn_owners, out, "    ")
             live_used = self._live_fn_on and any("scar_live_" in ln for ln in out)
-            (self._live_fn_on, self._live_pub, self._live_hist, self._live_exclude) = prev_live
+            (self._live_fn_on, self._live_pub, self._live_hist) = prev_live
             self._tbind = prev_tbind
             self.cur_ret_ty, self.tmp_counter, self.cur_fn_name = prev_ret_ty, prev_tmp, prev_fn_name
         out = [f"    bool {f} = false;" for f in self._flags_de_fn] + out
@@ -1785,9 +1785,49 @@ class Statements:
             out = [ln for ln in out if "scar_live_" not in ln]
         return out
 
+    # Hasta acá, los arreglos de una fn caben de sobra en SCAR_STACK_MARGIN (también con lo que gcc le
+    # fusione adentro) y no hace falta nada.
+    _SMALL_ARRAY_FRAME = 4096
+
+    def _array_frame_bytes(self, text) -> int:
+        """Una cota de lo que ocupan en la pila los Array (y lo que los lleva adentro) de una fn, desde
+        su texto en C: cada mención de un tipo así y cada llamada que recibe o devuelve uno, por el
+        doble (la variable y su temporal). 0 si son chicos."""
+        if not self.arrays:
+            return 0
+        sizes = self.__dict__.setdefault("_array_sizes", {})
+        for name in list(self.structs) + list(self.enums):
+            if name not in sizes:
+                size, _, has = self._value_layout(TypeAnn(name))
+                sizes[name] = size if has else 0
+        total = sum(2 * size * len(re.findall(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text))
+                    for name, size in sizes.items() if size)
+        for name, (params, ret) in list(self.fn_sigs.items()) + list(self.task_sigs.items()):
+            weight = sum(self._value_layout(t)[0] for t in list(params) + [ret]
+                         if t is not None and self._value_layout(t)[2])
+            if weight:
+                total += 2 * weight * len(re.findall(rf"\b{re.escape(name)}\(", text))
+        return total if total > self._SMALL_ARRAY_FRAME else 0
+
+    def _value_layout(self, ty):
+        """(bytes, alineación, si lleva un Array) de un valor de tipo `ty` (arrays.value_layout)."""
+        def fields_of(name):
+            return list(self.structs[name].values()) if name in self.structs else None
+
+        def variants_of(name):
+            return [kinds for _, kinds in self.enums[name]] if name in self.enums else None
+
+        ty = self._canon(ty)
+        return value_layout(ty, fields_of, self.arrays.get, variants_of)
+
     def _fn_epilogue(self, decl, ret, param_list, out):
         """El final de main, la lista de parámetros de C y la función entera como
         texto."""
+        big = self._array_frame_bytes("\n".join(out) + param_list + self.c_type(ret))
+        if not getattr(self, "_revisar_pila", False):
+            big = 0
+        if big and decl.name == "main":
+            out.insert(0, "    SCAR_STACK_CHECK_FRAME();")
         # main de SCAR devuelve void; en C, int.
         if decl.name == "main":
             if self.has_tasks:
@@ -1862,6 +1902,34 @@ class Statements:
         # llamador (medido: ~4-5% en 53_sensor_advanced_net). Si algún día se
         # compila en varios .c, hay que revisar esto.
         static_kw = "" if decl.name == "main" else "static "
+        if decl.is_gpu:
+            # una gpu fn: su cuerpo, y por fuera la que deja la línea de quien la llamó como estaba
+            # (un panic después de la llamada es de la sentencia de afuera, como en el intérprete)
+            inner = f"{decl.name}_gpu"
+            args = "" if param_list.strip() in ("", "void") else ", ".join(
+                re.search(r"(\w+)\s*$", p).group(1) for p in param_list.split(","))
+            ty = self.c_type(ret)
+            check = f"    SCAR_STACK_CHECK_BIG({big});\n" if big else ""
+            keep = "    int32_t scar_l = scar_gpul.line;\n    const char* scar_f = scar_gpul.file;\n"
+            back = "    scar_gpul.line = scar_l;\n    scar_gpul.file = scar_f;\n"
+            if ret.name == "void":
+                tail = f"    {inner}({args});\n{back}"
+            else:
+                tail = f"    {ty} scar_r = {inner}({args});\n{back}    return scar_r;\n"
+            alone = "__attribute__((noinline)) " if big else ""   # la pila se revisa antes de su marco
+            code = (f"{alone}static {ty} {inner}({param_list}) {{\n{body}\n}}\n"
+                    f"static {ty} {decl.name}({param_list}) {{\n{check}{keep}{tail}}}")
+            return f"{code}\n{self._gpu_free(code)}"
+        if big and decl.name != "main":
+            # arreglos grandes: la pila se revisa antes de reservar el marco (stack.c)
+            inner = f"{decl.name}_big"
+            args = "" if param_list.strip() in ("", "void") else ", ".join(
+                re.search(r"(\w+)\s*$", p).group(1) for p in param_list.split(","))
+            call = f"{inner}({args});"
+            return (f"__attribute__((noinline)) static {self.c_type(ret)} {inner}({param_list}) {{\n{body}\n}}\n"
+                    f"static {self.c_type(ret)} {decl.name}({param_list}) {{\n"
+                    f"    SCAR_STACK_CHECK_BIG({big});\n"
+                    f"    {call if ret.name == 'void' else 'return ' + call}\n}}")
         if decl.name != "main" and getattr(self, "_revisar_pila", False) and not self._is_leaf(decl):
             # ¿queda pila? (stack.c)
             body = "    SCAR_STACK_CHECK();\n" + body

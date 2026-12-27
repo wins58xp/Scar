@@ -52,6 +52,18 @@ def names_declared(block):
     return out
 
 
+def _lend_roots(stmt):
+    """Con `for c in capas { lend c { ... } }`, c es un lugar de adentro de capas: lo que se presta es capas."""
+    named = []
+    for v in stmt.lent_vars:
+        r = v if isinstance(v, Ident) else root_of(v)
+        r = v if r is None else r
+        # (un nombre escrito dos veces lo dice el checker)
+        if r is v or all(getattr(o, "name", None) != r.name for o in named):
+            named.append(r)
+    stmt.lent_vars = named
+
+
 def mark(items):
     """Anota cada spawn que está adentro de un lend (`in_lend`), sus argumentos prestados (`lent`: un lugar que
     empieza en una variable prestada) y los parámetros de cada tarea que alguna vez llegan prestados
@@ -67,6 +79,7 @@ def mark(items):
         lends = lambda r: r is not None and (r.name in lent or (r.name in other and other[r.name] & lent))
         if isinstance(n, LendStmt):
             found = True
+            _lend_roots(n)
             visit(n.then_block, lent | {v.name for v in n.lent_vars}, True)
             return
         if isinstance(n, SpawnExpr) and isinstance(n.call, Call):

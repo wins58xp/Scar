@@ -49,7 +49,7 @@ criterios va inyectado, igual que en `fresh_result_str.py`:
 
 from i18n import tr
 from parser import (is_enum_new, AssignStmt, BinOp, BreakStmt, Call, ExprStmt, ExternFnDecl, FieldAccess, FnDecl, ForStmt, Ident, IfStmt,
-    IndexExpr, LetStmt, MethodCall, PrintExpr, ReturnStmt, SliceExpr, SpawnExpr, StructLit,
+    IndexExpr, LendStmt, LetStmt, MethodCall, PrintExpr, ReturnStmt, SliceExpr, SpawnExpr, StructLit,
     EnumPayload,
     ArrayLit,
     UnaryOp, WhileStmt, child_nodes, Node,
@@ -1070,7 +1070,7 @@ class _BorrowFinder:
                 self._visit(a, False, node)
             return
         if isinstance(node, (PrintExpr, BinOp, UnaryOp, ExprStmt)):
-            for h in child_nodes(node):
+            for h in node.args if isinstance(node, PrintExpr) else child_nodes(node):
                 self._visit(h, True, node)
             return
         if isinstance(node, (IfStmt, WhileStmt)):
@@ -1202,6 +1202,9 @@ class _FixedFinder:
             for j, a in enumerate(node.call.args):
                 self._visit(a, j in node.lent, node.call)
             return
+        if isinstance(node, LendStmt):   # prestar no cambia el largo de nada: solo lo que hace el bloque
+            self._visit(node.then_block, False, node)
+            return
         if isinstance(node, Call):
             if isinstance(node.callee, Ident) and node.callee.name in self.fns:
                 for j, a in enumerate(node.args):
@@ -1212,7 +1215,7 @@ class _FixedFinder:
                 self._visit(a, False, node)
             return
         if isinstance(node, (PrintExpr, BinOp, UnaryOp, ExprStmt)):
-            for h in child_nodes(node):
+            for h in node.args if isinstance(node, PrintExpr) else child_nodes(node):
                 self._visit(h, True, node)
             return
         if not isinstance(node, Node):

@@ -783,6 +783,11 @@ class Checker:
         self.carried = slices.resolve_carried(program.items, self.returned_fns, struct_names, problems)
         for node, msg in problems:
             self._fail(msg, node)
+        for decl, st in slices.tasks_returning_slices(program.items, self.returned_fns, self.carried, struct_names):
+            self._fail(tr(f"task {decl.name}() returns a slice, or something that keeps one: when the task ends, the Vec it looks at is "
+                          f"let go, and the slice would be pointing at nothing. Return a new Vec with those elements",
+                          f"la tarea {decl.name}() devuelve un pedazo, o algo que guarda uno: cuando la tarea termina, el Vec que mira se "
+                          f"suelta, y el pedazo quedaría apuntando a nada. Devuelve un Vec nuevo con esos elementos"), st)
         together = {n: set(f) for n, f in self.returned_fns.items()}
         for n, entries in self.carried.items():
             together.setdefault(n, set()).update((k, suf) for _, k, suf in entries)

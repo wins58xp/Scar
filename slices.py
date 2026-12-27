@@ -1605,6 +1605,20 @@ def resolve_returned(items, problems=None):
     return table
 
 
+def tasks_returning_slices(items, returned, carried, structs):
+    """[(tarea, sentencia)]: los `return` de una task que devuelven un pedazo, o algo que guarda uno. Lo que mira
+    (un parámetro o un Vec suyo) se suelta cuando la task termina, o es de quien se lo prestó: no puede salir."""
+    functions, out = {it.name: it for it in items if isinstance(it, FnDecl)}, []
+    for d in functions.values():
+        kind = getattr(d.return_type, "name", None) if d.is_task else None
+        if kind == "Vec":
+            out += [(d, st) for st, v in _returns_of(d, returned) if v is not None]
+        if kind in set(structs) | {"Vec"}:
+            rev = SliceChecker(functions, {}, {}, {}, {}, {}, lambda *a, **k: None, returned=returned, carried=carried)
+            out += [(d, st) for st, entries in rev.collect(d) if entries]
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Parámetros mirados por un pedazo
 # ---------------------------------------------------------------------------

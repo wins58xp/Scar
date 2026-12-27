@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.7.1
+
+Arreglos sobre la 0.7.0. El primero es de memoria: conviene actualizar.
+
+- **Una tarea que devolvía un pedazo de lo que recibió** (`return v[0..2]`), o un struct que guarda uno, dejaba a quien le
+  hacía `join` leyendo memoria ya soltada, en el binario. Ahora no compila, y el error dice qué hacer: devolver un `Vec` nuevo con
+  esos elementos. **Un programa que hacía esto hay que tocarlo.**
+- `lend c` adentro de `for c in capas` terminaba en un error interno del compilador.
+- Una fn que presta su parámetro (`lend v { ... }`) no aceptaba un pedazo (`f(v[1..3])`), y una que lo imprime con `print(v)` se
+  quedaba con lo que le pasaban.
+
 ## 0.7.0
 
 Lo nuevo sobre la 0.6.0: escribir tu propia cuenta para la tarjeta gráfica (`gpu fn`), prestar un dato a varias

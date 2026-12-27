@@ -1,0 +1,6 @@
+# espera: la tarea da() devuelve un pedazo, o algo que guarda uno
+task da(v: Vec<i32>) -> Vec<i32> { return v[0..2] }
+fn main() {
+    let t = spawn da([1, 2, 3])
+    print(t.join())
+}

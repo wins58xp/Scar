@@ -355,6 +355,7 @@ BUILTIN_SIGS = {
     "now": ([], T_F64),
     "pin_core": ([T_I32], T_VOID),
     "pin_free_core": ([], T_I32),
+    "cpu_count": ([], T_I32),
     # arg(i): el str es prestado de argv (vive todo el proceso, como un
     # literal): no tiene dueño y nada lo libera.
     "arg": ([T_I32], TypeAnn("Option", [T_STR])),
@@ -471,7 +472,7 @@ def _tls_runtime_c(by_thread, library, with_guard):
                + "\n#elif defined(__aarch64__) && !defined(_WIN32) && !defined(__APPLE__)\n"
                + _TLS_ARM64 + "\n#else\n" + _TLS_SLOW + "\n#endif")
     return runtime_c.template_text("tls", TLS=tls,
-                           GUARD_TIPOS=_GUARD_C_TYPES if with_guard else "",
+                           GUARD_TYPES=_GUARD_C_TYPES if with_guard else "",
                            GUARD_ENV="    scar_sig_jmp_buf guard_env;" if with_guard else "")
 
 
@@ -503,6 +504,32 @@ def _live_truncate_returns(line):
     """Antepone `scar_n_live = __scar_vbase;` a cada `return` de una línea de C
     (fuera de literales de cadena o carácter), para dar de baja las vivas de la
     función al salir."""
+    return _rewrite_returns(line, lambda ret: "{ scar_n_live = __scar_vbase; " + ret + " }")
+
+
+def _frame_pop_returns(line, ret_c, pop="SCAR_FRAME_POP()"):
+    """Cada `return` de una línea de C saca el ScarFrame de la fn (tls.c) después de
+    calcular lo que devuelve: un panic al calcularlo todavía es de esta fn."""
+    def wrap(ret):
+        value = ret[len("return"):-1].strip()
+        if not value:
+            return f"{{ {pop}; return; }}"
+        if ret_c is None:
+            return f"{{ {value}; {pop}; return; }}"
+        return f"{{ {ret_c} __scar_r = ({value}); {pop}; return __scar_r; }}"
+    unfinished = []
+    out = _rewrite_returns(line, wrap, unfinished)
+    if unfinished:
+        # cada salida tiene que sacar el ScarFrame: un return partido en dos líneas dejaría la cadena
+        # apuntando a una pila que ya no es de nadie
+        raise AssertionError(f"a return that does not end in its line of C: {unfinished[0][:120]!r}")
+    return out
+
+
+def _rewrite_returns(line, wrap, unfinished=None):
+    """Cambia cada `return ...;` de una línea de C (fuera de literales de cadena o
+    carácter) por wrap(el return entero). Un return que no termina en la línea va a
+    `unfinished`, si se pasa."""
     if "return" not in line:
         return line
     out = []
@@ -519,18 +546,24 @@ def _live_truncate_returns(line):
             continue
         if line.startswith("return", i) and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")) \
                 and (i + 6 >= n or not (line[i + 6].isalnum() or line[i + 6] == "_")):
-            j = i
-            while j < n and line[j] != ";":
+            j, depth = i, 0
+            while j < n and (line[j] != ";" or depth > 0):
                 if line[j] in "\"'":
                     q = line[j]
                     j += 1
                     while j < n and line[j] != q:
                         j += 2 if line[j] == "\\" else 1
+                elif line[j] in "([{":
+                    depth += 1      # `return ({ a; b; });`: el `;` de adentro no termina el return
+                elif line[j] in ")]}":
+                    depth -= 1
                 j += 1
             if j >= n:
+                if unfinished is not None:
+                    unfinished.append(line[i:])
                 out.append(line[i:])
                 break
-            out.append("{ scar_n_live = __scar_vbase; " + line[i:j + 1] + " }")
+            out.append(wrap(line[i:j + 1]))
             change = True
             i = j + 1
             continue
@@ -586,7 +619,7 @@ def _expr_mentions_path(node, path):
 def _root_start_c(name):
     return runtime_c.template_text(
         "root_start",
-        NOMBRE=str(name),
+        NAME=str(name),
     )
 
 

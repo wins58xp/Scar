@@ -8,7 +8,7 @@ from i18n import tr
 from parser import (is_enum_new, mark_generic_new,
     NumLit, StrLit, BoolLit, Ident, BinOp, UnaryOp, Call, FieldAccess, IndexExpr, SliceExpr,
     StructLit, ArrayLit, SpawnExpr, ConstTable,
-    MethodCall, Parser, EnumNew, EnumTag, EnumPayload,
+    MethodCall, Parser, EnumNew, EnumTag, EnumPayload, NoValue,
 )
 from types_ import INTEGER_TYPES, SCALAR_TYPES, SCALAR_TYPES_STR, NUMERIC_TYPES  # familias de tipos (types_.py)
 from types_ import UNSIGNED_TYPES, SMALL_SIGNED_TYPES, INT_BITS, widens_to, CRELU_RESULT  # tasks 3.3 a 3.6
@@ -53,7 +53,7 @@ class Expressions:
     # _infer_impl: tipo de nodo -> el método que lo genera. Ningún nodo
     # hereda de otro, así que buscar type(expr) equivale a la cadena de
     # isinstance que había.
-    _DESPACHO_INFER = {
+    _INFER_DISPATCH = {
         NumLit: "_infer_num_lit",
         StrLit: "_infer_str_lit",
         BoolLit: "_infer_bool_lit",
@@ -70,17 +70,26 @@ class Expressions:
         SpawnExpr: "_infer_spawn_expr",
         MethodCall: "_infer_method_call",
         EnumNew: "_infer_enum_new",
+        NoValue: "_infer_no_value",
         EnumTag: "_infer_enum_tag",
         EnumPayload: "_infer_enum_payload",
     }
 
 
     def _infer_impl(self, expr, env, expected_ty=None):
-        method_name = self._DESPACHO_INFER.get(type(expr))
+        method_name = self._INFER_DISPATCH.get(type(expr))
         if method_name is None:
             raise CodegenError(tr(f"expression not supported by the C backend: {type(expr).__name__}",
                 f"expresión no soportada por el backend de C: {type(expr).__name__}"))
         return getattr(self, method_name)(expr, env, expected_ty)
+
+    def _infer_no_value(self, expr, env, expected_ty):
+        return self._canon(expr.type_ann)
+
+    def _gen_no_value(self, expr, env, out, pad, expected_ty):
+        """Una variable que nace sin valor (parser.NoValue): en cero, así nada de lo que la mire antes de
+        que una rama le dé uno (soltarla en un panic) toca basura. No es dueña de nada."""
+        return f"({self.c_type(self._canon(expr.type_ann))}){{0}}"
 
     def _infer_num_lit(self, expr, env, expected_ty):
         if expr.const_ty is not None:
@@ -521,6 +530,7 @@ class Expressions:
         SpawnExpr: "_gen_spawn_expr",
         MethodCall: "_gen_method_call_expr",
         EnumNew: "_gen_enum_new",
+        NoValue: "_gen_no_value",
         EnumTag: "_gen_enum_tag",
         EnumPayload: "_gen_enum_payload",
     }
@@ -547,8 +557,6 @@ class Expressions:
         return "true" if expr.value else "false"
 
     def _gen_ident(self, expr, env, out, pad, expected_ty):
-        if expr.check_moved_flag:
-            self._check_moved(expr, out, pad)
         # lado derecho de un `let` que sombrea a `expr.name`: en C, dentro de
         # `T x = <rhs>;` la x ya es la nueva (sin inicializar), así que el valor
         # viejo se lee de su temporal
@@ -915,9 +923,9 @@ class Expressions:
         if name in ("bits_f32", "f32_from_bits", "bits_f64", "f64_from_bits"):
             # copiar los bytes (no convertir el número): memcpy de un tamaño fijo,
             # que el compilador baja a un movd/movq
-            de, a = {"bits_f32": ("float", "uint32_t"), "f32_from_bits": ("uint32_t", "float"),
+            source, a = {"bits_f32": ("float", "uint32_t"), "f32_from_bits": ("uint32_t", "float"),
                      "bits_f64": ("double", "uint64_t"), "f64_from_bits": ("uint64_t", "double")}[name]
-            return (f"({{ {de} __bd = ({de})({args_code[0]}); {a} __ba; "
+            return (f"({{ {source} __bd = ({source})({args_code[0]}); {a} __ba; "
                     f"__builtin_memcpy(&__ba, &__bd, sizeof __ba); __ba; }})")
         if name == "count_ones":
             return f"((int32_t)__builtin_popcountll((uint64_t)({args_code[0]})))"
@@ -1022,6 +1030,9 @@ class Expressions:
         if name == "pin_free_core":
             self.needs_core = True
             return "scar_pin_core_free()"
+        if name == "cpu_count":
+            self.needs_cpu_count = True
+            return "scar_cpu_count()"
         if name == "now":
             self.needs_now = True
             return "scar_now()"
@@ -1344,6 +1355,10 @@ class Expressions:
         elem = obj_ty.args[0] if obj_ty.args else T_I32
         obj_code = self.gen_expr(expr.obj, env, out, pad)
         start_from = self.gen_expr(expr.from_pos, env, out, pad)
+        if id(expr) in self._piece_starts:
+            tmp = self._piece_starts[id(expr)] = self._new_tmp()
+            out.append(f"{pad}int32_t {tmp} = {start_from};")
+            start_from = tmp
         until = self.gen_expr(expr.to_pos, env, out, pad)
         np = self._mangled_name(elem)
         if elem.name not in NUMERIC_TYPES and np not in self.vec_chunk_defs:
@@ -1386,7 +1401,7 @@ class Expressions:
         """True si `built` (un struct literal o una variante armada) es lo que
         devuelve el `return` que se está generando, o una capa de adentro de eso
         (`return Some(P { s: c })`)."""
-        ret = getattr(self, "_expr_de_return", None)
+        ret = getattr(self, "_return_expr", None)
         if ret is None or built is None:
             return False
         if built is ret:
@@ -1399,7 +1414,7 @@ class Expressions:
         también se devuelve: sus datos siguen la misma regla."""
         if not (isinstance(f_expr, StructLit) or is_enum_new(f_expr)):
             return
-        ret = self._expr_de_return
+        ret = self._return_expr
         layers = getattr(self, "_return_layers", None)
         if layers is None or layers[0] is not ret:
             layers = self._return_layers = (ret, set())
@@ -1408,7 +1423,7 @@ class Expressions:
     def _return_uses_once(self, name) -> bool:
         """True si `name` aparece una sola vez en la expresión del `return`."""
         found = 0
-        stack, seen = [self._expr_de_return], set()
+        stack, seen = [self._return_expr], set()
         while stack:
             n = stack.pop()
             if id(n) in seen or isinstance(n, TypeAnn):
@@ -1546,5 +1561,5 @@ class Expressions:
             body = '    scar_panic_main(SCAR_TR("i32 overflow: %d %s %d", "desbordamiento de i32: %d %s %d"), a, op, b);\n'
         return runtime_c.template_text(
             "i32_arithmetic",
-            CUERPO=body,
+            BODY=body,
         )

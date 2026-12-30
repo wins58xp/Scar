@@ -1,3 +1,0 @@
-# espera: con <T: Numeric> es un número
-fn igual<T>(a: T, b: T) -> bool { return a == b }
-fn main() { print(igual(1, 1)) }

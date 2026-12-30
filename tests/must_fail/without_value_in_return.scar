@@ -1,0 +1,13 @@
+# espera: 'greets()' no devuelve nada: no se puede usar como valor
+fn greets() {
+    print("hola")
+}
+
+fn twice() {
+    greets()
+    return greets()
+}
+
+fn main() {
+    twice()
+}

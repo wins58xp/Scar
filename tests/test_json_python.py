@@ -82,36 +82,36 @@ def search(v, path_):
     """Lo que lib/json debe encontrar, o lo falso si no hay (existe, valor)."""
     if path_ == "":
         return True, v
-    actual = v
+    current = v
     for sec_ in path_.split("."):
-        if isinstance(actual, dict):
-            if sec_ not in actual:
+        if isinstance(current, dict):
+            if sec_ not in current:
                 return False, None
-            actual = actual[sec_]
-        elif isinstance(actual, list):
+            current = current[sec_]
+        elif isinstance(current, list):
             if not sec_.isascii() or not sec_.isdigit() or (len(sec_) > 1 and sec_[0] == "0") or len(sec_) > 9:
                 return False, None
             i = int(sec_)
-            if i >= len(actual):
+            if i >= len(current):
                 return False, None
-            actual = actual[i]
+            current = current[i]
         else:
             return False, None
-    return True, actual
+    return True, current
 
 
 def type_of(v):
     if v is None:
-        return "nulo"
+        return "null"
     if isinstance(v, bool):
-        return "booleano"
+        return "boolean"
     if isinstance(v, (int, float)):
-        return "numero"
+        return "number"
     if isinstance(v, str):
-        return "texto"
+        return "string"
     if isinstance(v, list):
-        return "arreglo"
-    return "objeto"
+        return "array"
+    return "object"
 
 
 def hexa(s):
@@ -124,23 +124,23 @@ def expected_q(v, path_):
         return "Q  false 0  0 false"
     t = type_of(h)
     length_ = len(h) if isinstance(h, (list, dict)) else 0
-    if t == "texto":
+    if t == "string":
         tx = h
-    elif t == "booleano":
+    elif t == "boolean":
         tx = "true" if h else "false"
-    elif t == "numero":
+    elif t == "number":
         tx = json.dumps(h)
     else:
         tx = ""
     ent = 0
-    if t == "numero":
+    if t == "number":
         if h >= 9.2e18:
             ent = 9223372036854775807
         elif h <= -9.2e18:
             ent = -9223372036854775807
         else:
             ent = int(h)
-    b = "true" if (t == "booleano" and h) else "false"
+    b = "true" if (t == "boolean" and h) else "false"
     return f"Q {t} true {length_} {hexa(tx)} {ent} {b}"
 
 
@@ -217,7 +217,7 @@ def main():
         expected_.append("P " + hexa(json.dumps(v, ensure_ascii=False, indent=2)) if not t.strip().startswith(("-0.5e", "12")) else "P " + hexa(t.strip()))
 
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.txt"), "w", encoding="utf-8", newline="\n") as f:
+        with open(os.path.join(tmp, "cases.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines_) + "\n")
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/json_python.scar", "-o", binary],

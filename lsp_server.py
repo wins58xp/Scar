@@ -353,6 +353,8 @@ class LSPServer:
             for item in own_items:
                 if getattr(item, "method_of", None) is not None:
                     continue  # a method is written after a '.', not on its own
+                if getattr(item, "name", None) in getattr(program, "task_twins", ()):
+                    continue  # the fn that comes from calling a task directly (task_calls.py)
                 if isinstance(item, ConstDecl):
                     items.append({"label": item.name, "kind": _KIND_CONSTANT})
                 elif isinstance(item, FnDecl):
@@ -428,7 +430,7 @@ class LSPServer:
                     self._respond(msg_id, error={"code": -32602, "message": "params debe ser un objeto"})
                 continue
             try:
-                if self._dispatch(method, msg_id, params) == "salir":
+                if self._dispatch(method, msg_id, params) == "quit":
                     return 0 if self.shutdown_received else 1
             except Exception as e:  # un handler que falla no tumba el servidor
                 print(tr(f"[lsp] internal error in {method!r}: {type(e).__name__}: {e}",
@@ -438,7 +440,7 @@ class LSPServer:
 
     def _dispatch(self, method, msg_id, params):
         if method == "exit":
-            return "salir"
+            return "quit"
         if method == "initialize":
             self._handle_initialize(msg_id, params)
             return

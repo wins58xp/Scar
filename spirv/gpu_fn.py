@@ -119,11 +119,11 @@ class _Program:
             self.vecs.append(var)
         self.push = m.push_constants(4)
         gid = m.builtin_input(BUILTIN_GLOBAL_INVOCATION_ID, m.t_vec(self.uint, 3), "gid")
-        self.checked = m.spec_bool(0, "revisa")
-        self.failed = m.global_var(SC_PRIVATE, self.bool, "fallo", m.c_bool(False))
+        self.checked = m.spec_bool(0, "checks")
+        self.failed = m.global_var(SC_PRIVATE, self.bool, "failed", m.c_bool(False))
         self.rel = m.global_var(SC_PRIVATE, self.uint, "rel", m.c_uint(0))
-        self.args_at = m.global_var(SC_PRIVATE, self.uint, "args_en", m.c_uint(0))
-        self.lens = [m.global_var(SC_PRIVATE, self.uint, f"largo{b}", m.c_uint(0)) for b in range(len(vecs))]
+        self.args_at = m.global_var(SC_PRIVATE, self.uint, "args_at", m.c_uint(0))
+        self.lens = [m.global_var(SC_PRIVATE, self.uint, f"len{b}", m.c_uint(0)) for b in range(len(vecs))]
 
         f = Function(m, self.void)
         u = m.c_uint

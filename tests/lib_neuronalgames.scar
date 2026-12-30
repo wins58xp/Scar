@@ -3,7 +3,7 @@
 
 use "neuronalgames"
 
-fn tabla() -> neuronalgames.Dataset {
+fn table() -> neuronalgames.Dataset {
     let d = neuronalgames.dataset(2, 1)
     neuronalgames.example(d, [0.0, 0.0], [0.0])
     neuronalgames.example(d, [0.0, 1.0], [1.0])
@@ -12,7 +12,7 @@ fn tabla() -> neuronalgames.Dataset {
     return d
 }
 
-fn mostrar(r: neuronalgames.Net) {
+fn show(r: neuronalgames.Net) {
     for k in 0..4 {
         let a = to_f64(k / 2)
         let b = to_f64(k % 2)
@@ -23,8 +23,8 @@ fn mostrar(r: neuronalgames.Net) {
     }
 }
 
-fn nueva(semilla: i32) -> neuronalgames.Net {
-    let r = neuronalgames.net(2, semilla)
+fn new(seed_value: i32) -> neuronalgames.Net {
+    let r = neuronalgames.net(2, seed_value)
     neuronalgames.layer(r, 4, neuronalgames.tanh())
     neuronalgames.layer(r, 1, neuronalgames.sigmoid())
     return r
@@ -32,11 +32,11 @@ fn nueva(semilla: i32) -> neuronalgames.Net {
 
 fn main() -> i32 {
     # 1. retropropagación
-    let r = nueva(7)
+    let r = new(7)
     neuronalgames.momentum(r, 0.5)
-    print("error antes de entrenar: " + to_str(neuronalgames.error(r, tabla())))
-    let e = neuronalgames.train(r, tabla(), 2000, 0.3)
+    print("error antes de entrenar: " + to_str(neuronalgames.error(r, table())))
+    let e = neuronalgames.train(r, table(), 2000, 0.3)
     print("error después de 2000 vueltas: " + to_str(e))
-    mostrar(r)
+    show(r)
     return 0
 }

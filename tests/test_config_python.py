@@ -1,9 +1,9 @@
 """lib/config contra configparser y tomllib de Python.
 
-    python3 tests/test_config_python.py            (SCAR_SEMILLA=n para otra)
+    python3 tests/test_config_python.py            (SCAR_TEST_SEED=n para otra)
 
 Python inventa archivos INI y TOML (bien armados, estropeados a mano y unos cuantos casos
-difíciles escritos a mano) y líneas "clave valor", y los escribe en casos.json.
+difíciles escritos a mano) y líneas "clave valor", y los escribe en cases.json.
 tests/config_python.scar los lee con lib/config y escribe lo que sacó, y acá se compara:
 
   - INI: el mismo error o el mismo árbol que RawConfigParser().read_string (secciones, claves
@@ -251,9 +251,9 @@ def toml_table(rng, path_, output, prof):
             continue
         t = rng.random()
         if prof < 3 and t < 0.12:
-            pending.append(("tabla", k))
+            pending.append(("table", k))
         elif prof < 3 and t < 0.2:
-            pending.append(("lista", k))
+            pending.append(("list", k))
         elif t < 0.3:
             # clave con puntos
             parts = [k] + [key_part(rng) for _ in range(rng.randint(1, 2))]
@@ -271,7 +271,7 @@ def toml_table(rng, path_, output, prof):
             output.append("# " + garbage(rng, 8))
     for type_, k in pending:
         sub = path_ + [k]
-        if type_ == "tabla":
+        if type_ == "table":
             output.append("[" + esp(rng) + toml_key(rng, sub) + esp(rng) + "]" + comment_(rng))
             toml_table(rng, sub, output, prof + 1)
         else:
@@ -356,7 +356,7 @@ TOML_BY_HAND = [
 ]
 # Los límites de tomllib salen del límite de recursión de Python (1000 por omisión); los de
 # lib/config son fijos (1000 partes en una clave, 470 niveles), así que solo se prueban con 1000.
-def _lee_o_no(t):
+def _reads_or_not(t):
     try:
         tomllib.loads(t)
         return True
@@ -367,7 +367,7 @@ def _lee_o_no(t):
 if tomllib is not None and sys.getrecursionlimit() == 1000:
     # (tomllib de Python 3.11 no limita las partes de una clave; solo se prueba si lo hace)
     TOML_BY_HAND += ["a = " + "[" * 450 + "]" * 450, "a" + ".b" * 250 + " = 1"]
-    if not _lee_o_no("a" + ".b" * 1005 + " = 1"):
+    if not _reads_or_not("a" + ".b" * 1005 + " = 1"):
         TOML_BY_HAND.append("a" + ".b" * 1005 + " = 1")
 
 # ---------------------------------------------------------------------------
@@ -496,7 +496,7 @@ def py_lines(t):
 # ---------------------------------------------------------------------------
 
 def random_cases(rng):
-    c = {"ini": [], "iniget": [], "toml": [], "lineas": []}
+    c = {"ini": [], "iniget": [], "toml": [], "lines": []}
     # TOML
     c["toml"].extend(TOML_BY_HAND)
     valid = []
@@ -544,7 +544,7 @@ def random_cases(rng):
         ps = py_lines(t)
         key_ = rng.choice(list(ps) + ["nada"]) if ps else "nada"
         r = rng.choice(ps[key_]) if key_ in ps else rng.choice(["a b c", "  x\ty  z ", "", "uno"])
-        c["lineas"].append({"t": t, "c": key_, "r": r})
+        c["lines"].append({"t": t, "c": key_, "r": r})
     return c
 
 
@@ -811,7 +811,7 @@ def compare(cases, got):
                 bad_one(f"INI get {k} GF: {g!r} y lo esperado {expected_!r}; valor {v!r}")
 
     # ---- líneas ----
-    for k, c in enumerate(cases["lineas"]):
+    for k, c in enumerate(cases["lines"]):
         ps = py_lines(c["t"])
         n += 6
         esp_v = "O(" + ";".join(cps(a) + ":A(" + ";".join("S" + cps(x) for x in b) + ")" for a, b in ps.items()) + ")"
@@ -837,10 +837,10 @@ def main():
     if tomllib is None:
         print("OK: lib/config se omite (hace falta Python 3.11 o más nuevo, por tomllib)")
         return 0
-    rng = random.Random(int(os.environ.get("SCAR_SEMILLA", "20")))
+    rng = random.Random(int(os.environ.get("SCAR_TEST_SEED", "20")))
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f, ensure_ascii=False)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/config_python.scar", "-o", binary],

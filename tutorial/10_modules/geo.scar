@@ -2,28 +2,28 @@
 # Todo lo que declara se ve desde afuera (geo.Punto, geo.distancia), salvo lo
 # que empieza con _ (geo._cuadrado no se puede llamar desde program.scar).
 
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
-fn punto(x: f64, y: f64) -> Punto {
-    return Punto { x: x, y: y }
+fn point(x: f64, y: f64) -> Point {
+    return Point { x: x, y: y }
 }
 
-fn distancia(a: Punto, b: Punto) -> f64 {
-    return sqrt(_cuadrado(a.x - b.x) + _cuadrado(a.y - b.y))
+fn distance(a: Point, b: Point) -> f64 {
+    return sqrt(_squared(a.x - b.x) + _squared(a.y - b.y))
 }
 
-fn perimetro(puntos: Vec<Punto>) -> f64 {
+fn perimeter(points: Vec<Point>) -> f64 {
     let mut total = 0.0
-    let n = puntos.len()
+    let n = points.len()
     for i in 0..n {
-        match puntos.get(i) {
+        match points.get(i) {
             Some(a) => {
-                match puntos.get((i + 1) % n) {
+                match points.get((i + 1) % n) {
                     Some(b) => {
-                        total = total + distancia(a, b)
+                        total = total + distance(a, b)
                     }
                     None => {}
                 }
@@ -34,6 +34,6 @@ fn perimetro(puntos: Vec<Punto>) -> f64 {
     return total
 }
 
-fn _cuadrado(x: f64) -> f64 {
+fn _squared(x: f64) -> f64 {
     return x * x
 }

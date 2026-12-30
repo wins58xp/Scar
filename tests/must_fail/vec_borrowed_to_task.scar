@@ -1,0 +1,14 @@
+# espera: launch() se queda con su parámetro 'v' porque se lo pasa a una task con spawn
+# Una fn que manda su Vec a una task se queda con él: quien la llama lo pierde.
+task tally(v: Vec<i32>) -> i32 {
+    return v.len()
+}
+fn launch(v: Vec<i32>) -> i32 {
+    let t = spawn tally(v)
+    return t.join()
+}
+fn main() {
+    let w = [1, 2, 3]
+    print(launch(w))
+    print(w.len())
+}

@@ -18,7 +18,7 @@ fn hex(p: i32) -> str {
     return r
 }
 
-fn volcar(l: canvas.Canvas) -> str {
+fn dump(l: canvas.Canvas) -> str {
     let mut v: Vec<str> = vec_new()
     for y in 0..canvas.height(l) {
         for x in 0..canvas.width(l) {
@@ -53,8 +53,8 @@ fn main() -> i32 {
     }
     let g = math.rng(3)
     for k in 0..24 {
-        let tipo = k % 3                       # 0 cubo, 1 esfera, 2 .obj
-        let modo = (k / 3) % 3                 # plano, gouraud, alambre
+        let kind = k % 3                       # 0 cubo, 1 esfera, 2 .obj
+        let mode = (k / 3) % 3                 # plano, gouraud, alambre
         let w = 48 + math.rng_int(g, 0, 16)
         let h = 32 + math.rng_int(g, 0, 12)
         let ang = math.rng_range(g, 0.0 - 3.0, 3.0)
@@ -63,27 +63,27 @@ fn main() -> i32 {
         let oy = math.rng_range(g, 0.2, 1.0) * dist
         let oz = dist
         # en las últimas, el plano cercano pasa 0,4 antes del centro: corta el modelo
-        let cerca = if k >= 18 { sqrt(ox * ox + oy * oy + oz * oz) - 0.4 } else { 0.1 }
+        let near = if k >= 18 { sqrt(ox * ox + oy * oy + oz * oz) - 0.4 } else { 0.1 }
         let fov = math.rng_range(g, 0.6, 1.2)
         let lx = math.rng_range(g, 0.0 - 1.0, 1.0)
         let ly = 0.0 - 1.0
         let lz = math.rng_range(g, 0.0 - 1.0, 1.0)
         let col = canvas.color(math.rng_int(g, 60, 255), math.rng_int(g, 60, 255), math.rng_int(g, 60, 255))
         let r = engine3d.new(w, h, canvas.color(5, 5, 20))
-        let cam = engine3d.camera(math.v3(ox, oy, oz), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), fov, cerca, 30.0)
-        let luz = engine3d.light(math.v3(lx, ly, lz), 0.15, 0.85)
-        let modelo = math.m4_mul(math.m4_rotation_y(ang), math.m4_rotation_x(ang * 0.5))
-        if tipo == 0 {
-            engine3d.draw(r, engine3d.cube(1.6), modelo, cam, luz, col, modo)
-        } else if tipo == 1 {
-            engine3d.draw(r, engine3d.sphere(1.0, 12, 8), modelo, cam, luz, col, modo)
+        let cam = engine3d.camera(math.v3(ox, oy, oz), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), fov, near, 30.0)
+        let lamp = engine3d.light(math.v3(lx, ly, lz), 0.15, 0.85)
+        let model = math.m4_mul(math.m4_rotation_y(ang), math.m4_rotation_x(ang * 0.5))
+        if kind == 0 {
+            engine3d.draw(r, engine3d.cube(1.6), model, cam, lamp, col, mode)
+        } else if kind == 1 {
+            engine3d.draw(r, engine3d.sphere(1.0, 12, 8), model, cam, lamp, col, mode)
         } else {
             match engine3d.from_obj(obj) {
-                Ok(m) => { engine3d.draw(r, m, modelo, cam, luz, col, modo) }
+                Ok(m) => { engine3d.draw(r, m, model, cam, lamp, col, mode) }
                 Err(e) => { print("ERR obj", e) }
             }
         }
-        print("ESC", k, tipo, modo, w, h, ang, ox, oy, oz, fov, lx, ly, lz, cerca, col, volcar(r.surface))
+        print("ESC", k, kind, mode, w, h, ang, ox, oy, oz, fov, lx, ly, lz, near, col, dump(r.surface))
     }
     # el .obj con errores
     match engine3d.from_obj("v 1 2\nf 1 2 3\n") {

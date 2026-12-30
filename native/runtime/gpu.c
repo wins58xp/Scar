@@ -85,7 +85,7 @@ static int scar_gpum_begin(ScarGpu g, const char *what, const char **err) {
 // What the card answered to a call, with the lock held. Not having memory (for the copy in
 // between) touches nothing: the Gpu goes on.
 static int scar_gpum_answer(int r) {
-    if (r != 0 && r != SCAR_GPU_SIN_MEMORIA) scar_gpum_broken(scar_gpu_error());
+    if (r != 0 && r != SCAR_GPU_NO_MEMORY) scar_gpum_broken(scar_gpu_error());
     return r;
 }
 #endif
@@ -259,7 +259,7 @@ static ScarGpuVec *scar_gpum_new(ScarGpu g, int32_t n, const void *src, const ch
             r = scar_gpu_flush();
             if (r == 0) b = scar_gpu_buffer_new_device(size);
         }
-        if (r == 0) r = b ? scar_gpu_upload(b, from, bytes) : SCAR_GPU_SIN_MEMORIA;
+        if (r == 0) r = b ? scar_gpu_upload(b, from, bytes) : SCAR_GPU_NO_MEMORY;
         r = scar_gpum_answer(r);
         if (r != 0) {
             scar_gpu_buffer_free(b);

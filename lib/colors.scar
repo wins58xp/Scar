@@ -32,7 +32,7 @@
 #   dark2, paired, accent, pastel1, pastel2, y okabe_ito, pensada para daltonismo) y
 #   mapas continuos de 256 pasos (viridis, magma, inferno, plasma, cividis, turbo,
 #   coolwarm, rdbu, spectral, ylgnbu, greys, hot), que dan lo mismo que matplotlib;
-# - degradados entre varios colores y `paleta_n`, n colores bien repartidos.
+# - degradados entre varios colores y `palette_n`, n colores bien repartidos.
 #
 # Las tablas de nombres, paletas y mapas salen de matplotlib.
 # Probada contra colorsys, scikit-image y matplotlib.
@@ -41,7 +41,7 @@ use "text"
 
 # ---------- colores sueltos ----------
 
-fn _tope(x: i32) -> i32 {
+fn _cap(x: i32) -> i32 {
     if x < 0 {
         return 0
     }
@@ -58,7 +58,7 @@ fn rgb(r: i32, g: i32, b: i32) -> i32 {
 
 # Un color con alfa (0 transparente, 255 opaco).
 fn rgba(r: i32, g: i32, b: i32, a: i32) -> i32 {
-    return (_tope(a) << 24) | (_tope(r) << 16) | (_tope(g) << 8) | _tope(b)
+    return (_cap(a) << 24) | (_cap(r) << 16) | (_cap(g) << 8) | _cap(b)
 }
 
 fn red(c: i32) -> i32 {
@@ -87,26 +87,26 @@ fn from_gui(c: i32) -> i32 {
     return (255 << 24) | (c & 16777215)
 }
 
-fn _digito(n: i32) -> str {
+fn _digit(n: i32) -> str {
     let t = "0123456789abcdef"
     return t[n]
 }
 
-fn _dos_hex(n: i32) -> str {
-    return _digito((n >> 4) & 15) + _digito(n & 15)
+fn _two_hex(n: i32) -> str {
+    return _digit((n >> 4) & 15) + _digit(n & 15)
 }
 
 # "#rrggbb" en minúsculas.
 fn to_hex(c: i32) -> str {
-    return "#" + _dos_hex(red(c)) + _dos_hex(green(c)) + _dos_hex(blue(c))
+    return "#" + _two_hex(red(c)) + _two_hex(green(c)) + _two_hex(blue(c))
 }
 
 # "#rrggbbaa" (CSS), con el alfa al final.
 fn to_hex_alpha(c: i32) -> str {
-    return to_hex(c) + _dos_hex(alpha(c))
+    return to_hex(c) + _two_hex(alpha(c))
 }
 
-fn _valor_hex(ch: str) -> i32 {
+fn _value_hex(ch: str) -> i32 {
     let k = ord(ch)
     if k >= 48 and k <= 57 {
         return k - 48
@@ -133,7 +133,7 @@ fn from_hex(s: str) -> Result<i32> {
     }
     let v: Vec<i32> = vec_new()
     for i in 0..n {
-        let d = _valor_hex(t[i])
+        let d = _value_hex(t[i])
         if d < 0 {
             return Err("color: '" + s + "' tiene un carácter que no es hexadecimal")
         }
@@ -170,7 +170,7 @@ fn _cbrt(x: f64) -> f64 {
     return pow(x, 1.0 / 3.0)
 }
 
-fn _uno(x: f64) -> f64 {
+fn _one(x: f64) -> f64 {
     if x < 0.0 {
         return 0.0
     }
@@ -182,7 +182,7 @@ fn _uno(x: f64) -> f64 {
 
 # 0..1 a 0..255, redondeando al más cercano (la mitad hacia arriba).
 fn _a_byte(x: f64) -> i32 {
-    return to_i32(floor(_uno(x) * 255.0 + 0.5))
+    return to_i32(floor(_one(x) * 255.0 + 0.5))
 }
 
 fn _r(c: i32) -> f64 {
@@ -198,7 +198,7 @@ fn _b(c: i32) -> f64 {
 }
 
 # Un color a partir de rojo, verde y azul de 0 a 1 (con el alfa de `a`).
-fn _de_f(r: f64, g: f64, b: f64, a: i32) -> i32 {
+fn _from_f(r: f64, g: f64, b: f64, a: i32) -> i32 {
     return rgba(_a_byte(r), _a_byte(g), _a_byte(b), a)
 }
 
@@ -216,7 +216,7 @@ struct Hsl {
     l: f64
 }
 
-fn _modulo360(h: f64) -> f64 {
+fn _module360(h: f64) -> f64 {
     let mut x = h - 360.0 * floor(h / 360.0)
     if x >= 360.0 {
         x = 0.0
@@ -225,7 +225,7 @@ fn _modulo360(h: f64) -> f64 {
 }
 
 # El tono, en grados, de un color con esos canales (0 a 1), y el máximo y el mínimo.
-fn _tono(r: f64, g: f64, b: f64, mx: f64, mn: f64) -> f64 {
+fn _tone(r: f64, g: f64, b: f64, mx: f64, mn: f64) -> f64 {
     let d = mx - mn
     if d == 0.0 {
         return 0.0
@@ -240,7 +240,7 @@ fn _tono(r: f64, g: f64, b: f64, mx: f64, mn: f64) -> f64 {
             h = 4.0 + (r - g) / d
         }
     }
-    return _modulo360(h * 60.0)
+    return _module360(h * 60.0)
 }
 
 # Tono (0 a 360), saturación y valor (0 a 1), como colorsys.rgb_to_hsv.
@@ -251,7 +251,7 @@ fn to_hsv(c: i32) -> Hsv {
     let mx = max(r, max(g, b))
     let mn = min(r, min(g, b))
     let s = if mx == 0.0 { 0.0 } else { (mx - mn) / mx }
-    return Hsv { h: _tono(r, g, b, mx, mn), s: s, v: mx }
+    return Hsv { h: _tone(r, g, b, mx, mn), s: s, v: mx }
 }
 
 # De tono (en grados, cualquier valor: da la vuelta), saturación y valor (0 a 1) a colores.
@@ -260,9 +260,9 @@ fn from_hsv(h: f64, s: f64, v: f64) -> i32 {
 }
 
 fn from_hsv_alpha(h: f64, s: f64, v: f64, a: i32) -> i32 {
-    let ss = _uno(s)
-    let vv = _uno(v)
-    let hh = _modulo360(h) / 60.0
+    let ss = _one(s)
+    let vv = _one(v)
+    let hh = _module360(h) / 60.0
     let i = floor(hh)
     let f = hh - i
     let p = vv * (1.0 - ss)
@@ -270,21 +270,21 @@ fn from_hsv_alpha(h: f64, s: f64, v: f64, a: i32) -> i32 {
     let t = vv * (1.0 - ss * (1.0 - f))
     let k = to_i32(i) % 6
     if k == 0 {
-        return _de_f(vv, t, p, a)
+        return _from_f(vv, t, p, a)
     }
     if k == 1 {
-        return _de_f(q, vv, p, a)
+        return _from_f(q, vv, p, a)
     }
     if k == 2 {
-        return _de_f(p, vv, t, a)
+        return _from_f(p, vv, t, a)
     }
     if k == 3 {
-        return _de_f(p, q, vv, a)
+        return _from_f(p, q, vv, a)
     }
     if k == 4 {
-        return _de_f(t, p, vv, a)
+        return _from_f(t, p, vv, a)
     }
-    return _de_f(vv, p, q, a)
+    return _from_f(vv, p, q, a)
 }
 
 # Tono (0 a 360), saturación y luz (0 a 1), como colorsys.rgb_to_hls.
@@ -304,10 +304,10 @@ fn to_hsl(c: i32) -> Hsl {
             s = d / (2.0 - mx - mn)
         }
     }
-    return Hsl { h: _tono(r, g, b, mx, mn), s: s, l: l }
+    return Hsl { h: _tone(r, g, b, mx, mn), s: s, l: l }
 }
 
-fn _hsl_valor(m1: f64, m2: f64, h: f64) -> f64 {
+fn _hsl_value(m1: f64, m2: f64, h: f64) -> f64 {
     let x = h - floor(h)
     if x < 1.0 / 6.0 {
         return m1 + (m2 - m1) * x * 6.0
@@ -326,15 +326,15 @@ fn from_hsl(h: f64, s: f64, l: f64) -> i32 {
 }
 
 fn from_hsl_alpha(h: f64, s: f64, l: f64, a: i32) -> i32 {
-    let ss = _uno(s)
-    let ll = _uno(l)
+    let ss = _one(s)
+    let ll = _one(l)
     if ss == 0.0 {
-        return _de_f(ll, ll, ll, a)
+        return _from_f(ll, ll, ll, a)
     }
     let m2 = if ll <= 0.5 { ll * (1.0 + ss) } else { ll + ss - ll * ss }
     let m1 = 2.0 * ll - m2
-    let t = _modulo360(h) / 360.0
-    return _de_f(_hsl_valor(m1, m2, t + 1.0 / 3.0), _hsl_valor(m1, m2, t), _hsl_valor(m1, m2, t - 1.0 / 3.0), a)
+    let t = _module360(h) / 360.0
+    return _from_f(_hsl_value(m1, m2, t + 1.0 / 3.0), _hsl_value(m1, m2, t), _hsl_value(m1, m2, t - 1.0 / 3.0), a)
 }
 
 # ---------- CIE Lab (D65, 2°) ----------
@@ -387,7 +387,7 @@ fn from_lab(l: f64, a: f64, b: f64) -> i32 {
     return from_lab_alpha(l, a, b, 255)
 }
 
-fn from_lab_alpha(l: f64, a: f64, b: f64, alfa: i32) -> i32 {
+fn from_lab_alpha(l: f64, a: f64, b: f64, alpha: i32) -> i32 {
     let fy = (l + 16.0) / 116.0
     let fx = a / 500.0 + fy
     let mut fz = fy - b / 200.0
@@ -400,7 +400,7 @@ fn from_lab_alpha(l: f64, a: f64, b: f64, alfa: i32) -> i32 {
     let r = 3.2404813432005266 * x - 1.5371515162713183 * y - 0.4985363261688878 * z
     let g = 0.0 - 0.9692549499965682 * x + 1.8759900014898907 * y + 0.04155592655829284 * z
     let bb = 0.055646639135177166 * x - 0.20404133836651123 * y + 1.0573110696453443 * z
-    return _de_f(_gam(_uno(r)), _gam(_uno(g)), _gam(_uno(bb)), alfa)
+    return _from_f(_gam(_one(r)), _gam(_one(g)), _gam(_one(bb)), alpha)
 }
 
 # ---------- Oklab ----------
@@ -431,7 +431,7 @@ fn from_oklab(l: f64, a: f64, b: f64) -> i32 {
     return from_oklab_alpha(l, a, b, 255)
 }
 
-fn from_oklab_alpha(l: f64, a: f64, b: f64, alfa: i32) -> i32 {
+fn from_oklab_alpha(l: f64, a: f64, b: f64, alpha: i32) -> i32 {
     let l_ = l + 0.3963377774 * a + 0.2158037573 * b
     let m_ = l - 0.1055613458 * a - 0.0638541728 * b
     let s_ = l - 0.0894841775 * a - 1.291485548 * b
@@ -441,28 +441,28 @@ fn from_oklab_alpha(l: f64, a: f64, b: f64, alfa: i32) -> i32 {
     let r = 4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss
     let g = 0.0 - 1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss
     let bb = 0.0 - 0.0041960863 * ll - 0.7034186147 * mm + 1.707614701 * ss
-    return _de_f(_gam(_uno(r)), _gam(_uno(g)), _gam(_uno(bb)), alfa)
+    return _from_f(_gam(_one(r)), _gam(_one(g)), _gam(_one(bb)), alpha)
 }
 
 # ---------- operaciones ----------
 
-fn _mezcla_byte(a: i32, b: i32, t: f64) -> i32 {
+fn _blend_byte(a: i32, b: i32, t: f64) -> i32 {
     return to_i32(floor(to_f64(a) + (to_f64(b) - to_f64(a)) * t + 0.5))
 }
 
 # Mezcla `a` con `b`: t = 0 da a, t = 1 da b (en sRGB, canal por canal, alfa incluido).
 fn mix(a: i32, b: i32, t: f64) -> i32 {
-    let u = _uno(t)
-    return rgba(_mezcla_byte(red(a), red(b), u), _mezcla_byte(green(a), green(b), u), _mezcla_byte(blue(a), blue(b), u), _mezcla_byte(alpha(a), alpha(b), u))
+    let u = _one(t)
+    return rgba(_blend_byte(red(a), red(b), u), _blend_byte(green(a), green(b), u), _blend_byte(blue(a), blue(b), u), _blend_byte(alpha(a), alpha(b), u))
 }
 
 # Lo mismo en Oklab: el degradado pasa por colores parejos en luz y sin oscurecerse
 # a mitad de camino.
 fn mix_oklab(a: i32, b: i32, t: f64) -> i32 {
-    let u = _uno(t)
+    let u = _one(t)
     let x = to_oklab(a)
     let y = to_oklab(b)
-    return from_oklab_alpha(x.l + (y.l - x.l) * u, x.a + (y.a - x.a) * u, x.b + (y.b - x.b) * u, _mezcla_byte(alpha(a), alpha(b), u))
+    return from_oklab_alpha(x.l + (y.l - x.l) * u, x.a + (y.a - x.a) * u, x.b + (y.b - x.b) * u, _blend_byte(alpha(a), alpha(b), u))
 }
 
 # Mezcla con blanco: t de 0 (igual) a 1 (blanco).
@@ -482,9 +482,9 @@ fn saturate(c: i32, factor: f64) -> i32 {
 }
 
 # Gira el tono esos grados (en HSL).
-fn rotate_hue(c: i32, grados: f64) -> i32 {
+fn rotate_hue(c: i32, degrees: f64) -> i32 {
     let x = to_hsl(c)
-    return from_hsl_alpha(x.h + grados, x.s, x.l, alpha(c))
+    return from_hsl_alpha(x.h + degrees, x.s, x.l, alpha(c))
 }
 
 fn complement(c: i32) -> i32 {
@@ -520,10 +520,10 @@ fn contrast_ratio(a: i32, b: i32) -> f64 {
 }
 
 # Negro o blanco, el que se lee mejor sobre ese fondo.
-fn text_on(fondo: i32) -> i32 {
+fn text_on(background: i32) -> i32 {
     let n = rgb(0, 0, 0)
     let b = rgb(255, 255, 255)
-    if contrast_ratio(fondo, n) >= contrast_ratio(fondo, b) {
+    if contrast_ratio(background, n) >= contrast_ratio(background, b) {
         return n
     }
     return b
@@ -537,12 +537,12 @@ fn pi() -> f64 {
     return 3.141592653589793
 }
 
-fn _grados(r: f64) -> f64 {
+fn _degrees(r: f64) -> f64 {
     return r * 180.0 / pi()
 }
 
 # El ángulo de (b, a) en grados de 0 a 360 (atan2 sale de atan).
-fn _angulo(y: f64, x: f64) -> f64 {
+fn _angle(y: f64, x: f64) -> f64 {
     if x == 0.0 and y == 0.0 {
         return 0.0
     }
@@ -564,7 +564,7 @@ fn _angulo(y: f64, x: f64) -> f64 {
             }
         }
     }
-    let mut g = _grados(r)
+    let mut g = _degrees(r)
     if g < 0.0 {
         g = g + 360.0
     }
@@ -585,8 +585,8 @@ fn delta_e(a: i32, b: i32) -> f64 {
     let a2 = (1.0 + g) * y.a
     let cp1 = sqrt(a1 * a1 + x.b * x.b)
     let cp2 = sqrt(a2 * a2 + y.b * y.b)
-    let hp1 = _angulo(x.b, a1)
-    let hp2 = _angulo(y.b, a2)
+    let hp1 = _angle(x.b, a1)
+    let hp2 = _angle(y.b, a2)
     let dl = y.l - x.l
     let dc = cp2 - cp1
     let mut dh = 0.0
@@ -630,15 +630,15 @@ fn delta_e(a: i32, b: i32) -> f64 {
 # ---------- daltonismo ----------
 
 # Cómo ve el color alguien con esa deficiencia (modelo de Machado, Oliveira y Fernandes
-# 2009, sobre sRGB lineal). `tipo`: "protanopia" (sin rojo), "deuteranopia" (sin verde),
-# "tritanopia" (sin azul) o "acromatopsia" (solo luz). `severidad` de 0 (ve normal) a 1
+# 2009, sobre sRGB lineal). `kind`: "protanopia" (sin rojo), "deuteranopia" (sin verde),
+# "tritanopia" (sin azul) o "achromatopsia" (solo luz). `severity` de 0 (ve normal) a 1
 # (ausencia total); los valores de en medio mezclan las matrices en línea recta. Err si
 # el tipo no existe.
-fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
+fn simulate(c: i32, kind: str, severity: f64) -> Result<i32> {
     let r = _lin(_r(c))
     let g = _lin(_g(c))
     let b = _lin(_b(c))
-    let k = _uno(severidad)
+    let k = _one(severity)
     let mut m00 = 1.0
     let mut m01 = 0.0
     let mut m02 = 0.0
@@ -648,7 +648,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
     let mut m20 = 0.0
     let mut m21 = 0.0
     let mut m22 = 1.0
-    if tipo == "protanopia" {
+    if kind == "protanopia" {
         m00 = 0.152286
         m01 = 1.052583
         m02 = 0.0 - 0.204868
@@ -659,7 +659,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
         m21 = 0.0 - 0.048116
         m22 = 1.051998
     } else {
-        if tipo == "deuteranopia" {
+        if kind == "deuteranopia" {
             m00 = 0.367322
             m01 = 0.860646
             m02 = 0.0 - 0.227968
@@ -670,7 +670,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
             m21 = 0.04294
             m22 = 0.968881
         } else {
-            if tipo == "tritanopia" {
+            if kind == "tritanopia" {
                 m00 = 1.255528
                 m01 = 0.0 - 0.076749
                 m02 = 0.0 - 0.178779
@@ -681,7 +681,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
                 m21 = 0.691367
                 m22 = 0.3039
             } else {
-                if tipo == "acromatopsia" {
+                if kind == "achromatopsia" {
                     m00 = 0.2126
                     m01 = 0.7152
                     m02 = 0.0722
@@ -692,7 +692,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
                     m21 = 0.7152
                     m22 = 0.0722
                 } else {
-                    return Err("color: tipo de daltonismo desconocido '" + tipo + "' (protanopia, deuteranopia, tritanopia o acromatopsia)")
+                    return Err("color: tipo de daltonismo desconocido '" + kind + "' (protanopia, deuteranopia, tritanopia o achromatopsia)")
                 }
             }
         }
@@ -709,7 +709,7 @@ fn simulate(c: i32, tipo: str, severidad: f64) -> Result<i32> {
     let nr = a00 * r + a01 * g + a02 * b
     let ng = a10 * r + a11 * g + a12 * b
     let nb = a20 * r + a21 * g + a22 * b
-    return Ok(_de_f(_gam(_uno(nr)), _gam(_uno(ng)), _gam(_uno(nb)), alpha(c)))
+    return Ok(_from_f(_gam(_one(nr)), _gam(_one(ng)), _gam(_one(nb)), alpha(c)))
 }
 
 # ---------- degradados ----------
@@ -747,7 +747,7 @@ fn gradient(l: List, t: f64, oklab: bool) -> i32 {
     if n == 1 {
         return l.v.get(0).unwrap_or(0)
     }
-    let u = _uno(t) * to_f64(n - 1)
+    let u = _one(t) * to_f64(n - 1)
     let mut i = to_i32(floor(u))
     if i >= n - 1 {
         i = n - 2
@@ -776,10 +776,10 @@ fn palette_n(n: i32, i: i32) -> i32 {
 # ---------- nombres de CSS ----------
 
 # Un color de la tabla de nombres de CSS (148), sin importar mayúsculas. Err si no existe.
-fn named(nombre: str) -> Result<i32> {
-    let v = _css_busca(text.lower(text.trim(nombre)))
+fn named(name: str) -> Result<i32> {
+    let v = _css_finds(text.lower(text.trim(name)))
     if v < 0 {
-        return Err("color: no conozco el color '" + nombre + "'")
+        return Err("color: no conozco el color '" + name + "'")
     }
     return Ok((255 << 24) | v)
 }
@@ -790,25 +790,25 @@ fn name_count() -> i32 {
 
 # El nombre número i (de 0 a 147, en orden alfabético).
 fn name_at(i: i32) -> str {
-    return _css_nombre(i)
+    return _css_name(i)
 }
 
 fn color_at(i: i32) -> i32 {
-    return (255 << 24) | _css_valor(i)
+    return (255 << 24) | _css_value(i)
 }
 
 # El nombre de CSS del color más parecido (la menor diferencia CIEDE2000).
 fn nearest_name(c: i32) -> str {
-    let mut mejor = 0
+    let mut best = 0
     let mut dmin = 1000000.0
     for i in 0..148 {
         let d = delta_e(c, color_at(i))
         if d < dmin {
             dmin = d
-            mejor = i
+            best = i
         }
     }
-    return _css_nombre(mejor)
+    return _css_name(best)
 }
 
 # ---------- paletas y mapas ----------
@@ -823,10 +823,10 @@ struct Colormap {
 
 # Una paleta de colores distintos por nombre: "tab10", "tab20", "set1", "set2", "set3",
 # "dark2", "paired", "accent", "pastel1", "pastel2" u "okabe_ito". Err si no existe.
-fn palette(nombre: str) -> Result<Palette> {
-    let v = _cat(text.lower(nombre))
+fn palette(name: str) -> Result<Palette> {
+    let v = _cat(text.lower(name))
     if v.len() == 0 {
-        return Err("color: no conozco la paleta '" + nombre + "'")
+        return Err("color: no conozco la paleta '" + name + "'")
     }
     return Ok(Palette { v: v })
 }
@@ -853,16 +853,16 @@ fn palette_count() -> i32 {
 }
 
 fn palette_name(i: i32) -> str {
-    return _cat_nombre(i)
+    return _cat_name(i)
 }
 
 # Un mapa de color continuo de 256 pasos por nombre: "viridis", "magma", "inferno",
 # "plasma", "cividis", "turbo", "coolwarm", "rdbu", "spectral", "ylgnbu", "greys" o
 # "hot". Err si no existe.
-fn colormap(nombre: str) -> Result<Colormap> {
-    let v = _lut(text.lower(nombre))
+fn colormap(name: str) -> Result<Colormap> {
+    let v = _lut(text.lower(name))
     if v.len() == 0 {
-        return Err("color: no conozco el mapa de color '" + nombre + "'")
+        return Err("color: no conozco el mapa de color '" + name + "'")
     }
     return Ok(Colormap { v: v })
 }
@@ -874,7 +874,7 @@ fn colormap_at(m: Colormap, t: f64) -> i32 {
     if n == 0 {
         return rgb(0, 0, 0)
     }
-    let mut i = to_i32(floor(_uno(t) * to_f64(n)))
+    let mut i = to_i32(floor(_one(t) * to_f64(n)))
     if i >= n {
         i = n - 1
     }
@@ -886,7 +886,7 @@ fn colormap_count() -> i32 {
 }
 
 fn colormap_name(i: i32) -> str {
-    return _lut_nombre(i)
+    return _lut_name(i)
 }
 
 # ---- TABLAS (generadas por tests/gen_colors_tables.py: no se editan a mano) ----
@@ -894,7 +894,7 @@ fn colormap_name(i: i32) -> str {
 
 # --- nombres de CSS ---
 
-fn _css_nombre(i: i32) -> str {
+fn _css_name(i: i32) -> str {
     if i == 0 {
         return "aliceblue"
     }
@@ -1342,7 +1342,7 @@ fn _css_nombre(i: i32) -> str {
     return ""
 }
 
-fn _css_valores() -> Vec<i32> {
+fn _css_values() -> Vec<i32> {
     let v: Vec<i32> = [
         15792383, 16444375, 65535, 8388564, 15794175, 16119260, 16770244, 0, 16772045, 255, 9055202, 10824234,
         14596231, 6266528, 8388352, 13789470, 16744272, 6591981, 16775388, 14423100, 65535, 139, 35723, 12092939,
@@ -1361,454 +1361,454 @@ fn _css_valores() -> Vec<i32> {
     return v
 }
 
-fn _css_valor(i: i32) -> i32 {
-    let v = _css_valores()
+fn _css_value(i: i32) -> i32 {
+    let v = _css_values()
     return v.get(i).unwrap_or(0)
 }
 
-fn _css_busca(nombre: str) -> i32 {
-    if nombre == "aliceblue" {
+fn _css_finds(name: str) -> i32 {
+    if name == "aliceblue" {
         return 15792383
     }
-    if nombre == "antiquewhite" {
+    if name == "antiquewhite" {
         return 16444375
     }
-    if nombre == "aqua" {
+    if name == "aqua" {
         return 65535
     }
-    if nombre == "aquamarine" {
+    if name == "aquamarine" {
         return 8388564
     }
-    if nombre == "azure" {
+    if name == "azure" {
         return 15794175
     }
-    if nombre == "beige" {
+    if name == "beige" {
         return 16119260
     }
-    if nombre == "bisque" {
+    if name == "bisque" {
         return 16770244
     }
-    if nombre == "black" {
+    if name == "black" {
         return 0
     }
-    if nombre == "blanchedalmond" {
+    if name == "blanchedalmond" {
         return 16772045
     }
-    if nombre == "blue" {
+    if name == "blue" {
         return 255
     }
-    if nombre == "blueviolet" {
+    if name == "blueviolet" {
         return 9055202
     }
-    if nombre == "brown" {
+    if name == "brown" {
         return 10824234
     }
-    if nombre == "burlywood" {
+    if name == "burlywood" {
         return 14596231
     }
-    if nombre == "cadetblue" {
+    if name == "cadetblue" {
         return 6266528
     }
-    if nombre == "chartreuse" {
+    if name == "chartreuse" {
         return 8388352
     }
-    if nombre == "chocolate" {
+    if name == "chocolate" {
         return 13789470
     }
-    if nombre == "coral" {
+    if name == "coral" {
         return 16744272
     }
-    if nombre == "cornflowerblue" {
+    if name == "cornflowerblue" {
         return 6591981
     }
-    if nombre == "cornsilk" {
+    if name == "cornsilk" {
         return 16775388
     }
-    if nombre == "crimson" {
+    if name == "crimson" {
         return 14423100
     }
-    if nombre == "cyan" {
+    if name == "cyan" {
         return 65535
     }
-    if nombre == "darkblue" {
+    if name == "darkblue" {
         return 139
     }
-    if nombre == "darkcyan" {
+    if name == "darkcyan" {
         return 35723
     }
-    if nombre == "darkgoldenrod" {
+    if name == "darkgoldenrod" {
         return 12092939
     }
-    if nombre == "darkgray" {
+    if name == "darkgray" {
         return 11119017
     }
-    if nombre == "darkgreen" {
+    if name == "darkgreen" {
         return 25600
     }
-    if nombre == "darkgrey" {
+    if name == "darkgrey" {
         return 11119017
     }
-    if nombre == "darkkhaki" {
+    if name == "darkkhaki" {
         return 12433259
     }
-    if nombre == "darkmagenta" {
+    if name == "darkmagenta" {
         return 9109643
     }
-    if nombre == "darkolivegreen" {
+    if name == "darkolivegreen" {
         return 5597999
     }
-    if nombre == "darkorange" {
+    if name == "darkorange" {
         return 16747520
     }
-    if nombre == "darkorchid" {
+    if name == "darkorchid" {
         return 10040012
     }
-    if nombre == "darkred" {
+    if name == "darkred" {
         return 9109504
     }
-    if nombre == "darksalmon" {
+    if name == "darksalmon" {
         return 15308410
     }
-    if nombre == "darkseagreen" {
+    if name == "darkseagreen" {
         return 9419919
     }
-    if nombre == "darkslateblue" {
+    if name == "darkslateblue" {
         return 4734347
     }
-    if nombre == "darkslategray" {
+    if name == "darkslategray" {
         return 3100495
     }
-    if nombre == "darkslategrey" {
+    if name == "darkslategrey" {
         return 3100495
     }
-    if nombre == "darkturquoise" {
+    if name == "darkturquoise" {
         return 52945
     }
-    if nombre == "darkviolet" {
+    if name == "darkviolet" {
         return 9699539
     }
-    if nombre == "deeppink" {
+    if name == "deeppink" {
         return 16716947
     }
-    if nombre == "deepskyblue" {
+    if name == "deepskyblue" {
         return 49151
     }
-    if nombre == "dimgray" {
+    if name == "dimgray" {
         return 6908265
     }
-    if nombre == "dimgrey" {
+    if name == "dimgrey" {
         return 6908265
     }
-    if nombre == "dodgerblue" {
+    if name == "dodgerblue" {
         return 2003199
     }
-    if nombre == "firebrick" {
+    if name == "firebrick" {
         return 11674146
     }
-    if nombre == "floralwhite" {
+    if name == "floralwhite" {
         return 16775920
     }
-    if nombre == "forestgreen" {
+    if name == "forestgreen" {
         return 2263842
     }
-    if nombre == "fuchsia" {
+    if name == "fuchsia" {
         return 16711935
     }
-    if nombre == "gainsboro" {
+    if name == "gainsboro" {
         return 14474460
     }
-    if nombre == "ghostwhite" {
+    if name == "ghostwhite" {
         return 16316671
     }
-    if nombre == "gold" {
+    if name == "gold" {
         return 16766720
     }
-    if nombre == "goldenrod" {
+    if name == "goldenrod" {
         return 14329120
     }
-    if nombre == "gray" {
+    if name == "gray" {
         return 8421504
     }
-    if nombre == "green" {
+    if name == "green" {
         return 32768
     }
-    if nombre == "greenyellow" {
+    if name == "greenyellow" {
         return 11403055
     }
-    if nombre == "grey" {
+    if name == "grey" {
         return 8421504
     }
-    if nombre == "honeydew" {
+    if name == "honeydew" {
         return 15794160
     }
-    if nombre == "hotpink" {
+    if name == "hotpink" {
         return 16738740
     }
-    if nombre == "indianred" {
+    if name == "indianred" {
         return 13458524
     }
-    if nombre == "indigo" {
+    if name == "indigo" {
         return 4915330
     }
-    if nombre == "ivory" {
+    if name == "ivory" {
         return 16777200
     }
-    if nombre == "khaki" {
+    if name == "khaki" {
         return 15787660
     }
-    if nombre == "lavender" {
+    if name == "lavender" {
         return 15132410
     }
-    if nombre == "lavenderblush" {
+    if name == "lavenderblush" {
         return 16773365
     }
-    if nombre == "lawngreen" {
+    if name == "lawngreen" {
         return 8190976
     }
-    if nombre == "lemonchiffon" {
+    if name == "lemonchiffon" {
         return 16775885
     }
-    if nombre == "lightblue" {
+    if name == "lightblue" {
         return 11393254
     }
-    if nombre == "lightcoral" {
+    if name == "lightcoral" {
         return 15761536
     }
-    if nombre == "lightcyan" {
+    if name == "lightcyan" {
         return 14745599
     }
-    if nombre == "lightgoldenrodyellow" {
+    if name == "lightgoldenrodyellow" {
         return 16448210
     }
-    if nombre == "lightgray" {
+    if name == "lightgray" {
         return 13882323
     }
-    if nombre == "lightgreen" {
+    if name == "lightgreen" {
         return 9498256
     }
-    if nombre == "lightgrey" {
+    if name == "lightgrey" {
         return 13882323
     }
-    if nombre == "lightpink" {
+    if name == "lightpink" {
         return 16758465
     }
-    if nombre == "lightsalmon" {
+    if name == "lightsalmon" {
         return 16752762
     }
-    if nombre == "lightseagreen" {
+    if name == "lightseagreen" {
         return 2142890
     }
-    if nombre == "lightskyblue" {
+    if name == "lightskyblue" {
         return 8900346
     }
-    if nombre == "lightslategray" {
+    if name == "lightslategray" {
         return 7833753
     }
-    if nombre == "lightslategrey" {
+    if name == "lightslategrey" {
         return 7833753
     }
-    if nombre == "lightsteelblue" {
+    if name == "lightsteelblue" {
         return 11584734
     }
-    if nombre == "lightyellow" {
+    if name == "lightyellow" {
         return 16777184
     }
-    if nombre == "lime" {
+    if name == "lime" {
         return 65280
     }
-    if nombre == "limegreen" {
+    if name == "limegreen" {
         return 3329330
     }
-    if nombre == "linen" {
+    if name == "linen" {
         return 16445670
     }
-    if nombre == "magenta" {
+    if name == "magenta" {
         return 16711935
     }
-    if nombre == "maroon" {
+    if name == "maroon" {
         return 8388608
     }
-    if nombre == "mediumaquamarine" {
+    if name == "mediumaquamarine" {
         return 6737322
     }
-    if nombre == "mediumblue" {
+    if name == "mediumblue" {
         return 205
     }
-    if nombre == "mediumorchid" {
+    if name == "mediumorchid" {
         return 12211667
     }
-    if nombre == "mediumpurple" {
+    if name == "mediumpurple" {
         return 9662683
     }
-    if nombre == "mediumseagreen" {
+    if name == "mediumseagreen" {
         return 3978097
     }
-    if nombre == "mediumslateblue" {
+    if name == "mediumslateblue" {
         return 8087790
     }
-    if nombre == "mediumspringgreen" {
+    if name == "mediumspringgreen" {
         return 64154
     }
-    if nombre == "mediumturquoise" {
+    if name == "mediumturquoise" {
         return 4772300
     }
-    if nombre == "mediumvioletred" {
+    if name == "mediumvioletred" {
         return 13047173
     }
-    if nombre == "midnightblue" {
+    if name == "midnightblue" {
         return 1644912
     }
-    if nombre == "mintcream" {
+    if name == "mintcream" {
         return 16121850
     }
-    if nombre == "mistyrose" {
+    if name == "mistyrose" {
         return 16770273
     }
-    if nombre == "moccasin" {
+    if name == "moccasin" {
         return 16770229
     }
-    if nombre == "navajowhite" {
+    if name == "navajowhite" {
         return 16768685
     }
-    if nombre == "navy" {
+    if name == "navy" {
         return 128
     }
-    if nombre == "oldlace" {
+    if name == "oldlace" {
         return 16643558
     }
-    if nombre == "olive" {
+    if name == "olive" {
         return 8421376
     }
-    if nombre == "olivedrab" {
+    if name == "olivedrab" {
         return 7048739
     }
-    if nombre == "orange" {
+    if name == "orange" {
         return 16753920
     }
-    if nombre == "orangered" {
+    if name == "orangered" {
         return 16729344
     }
-    if nombre == "orchid" {
+    if name == "orchid" {
         return 14315734
     }
-    if nombre == "palegoldenrod" {
+    if name == "palegoldenrod" {
         return 15657130
     }
-    if nombre == "palegreen" {
+    if name == "palegreen" {
         return 10025880
     }
-    if nombre == "paleturquoise" {
+    if name == "paleturquoise" {
         return 11529966
     }
-    if nombre == "palevioletred" {
+    if name == "palevioletred" {
         return 14381203
     }
-    if nombre == "papayawhip" {
+    if name == "papayawhip" {
         return 16773077
     }
-    if nombre == "peachpuff" {
+    if name == "peachpuff" {
         return 16767673
     }
-    if nombre == "peru" {
+    if name == "peru" {
         return 13468991
     }
-    if nombre == "pink" {
+    if name == "pink" {
         return 16761035
     }
-    if nombre == "plum" {
+    if name == "plum" {
         return 14524637
     }
-    if nombre == "powderblue" {
+    if name == "powderblue" {
         return 11591910
     }
-    if nombre == "purple" {
+    if name == "purple" {
         return 8388736
     }
-    if nombre == "rebeccapurple" {
+    if name == "rebeccapurple" {
         return 6697881
     }
-    if nombre == "red" {
+    if name == "red" {
         return 16711680
     }
-    if nombre == "rosybrown" {
+    if name == "rosybrown" {
         return 12357519
     }
-    if nombre == "royalblue" {
+    if name == "royalblue" {
         return 4286945
     }
-    if nombre == "saddlebrown" {
+    if name == "saddlebrown" {
         return 9127187
     }
-    if nombre == "salmon" {
+    if name == "salmon" {
         return 16416882
     }
-    if nombre == "sandybrown" {
+    if name == "sandybrown" {
         return 16032864
     }
-    if nombre == "seagreen" {
+    if name == "seagreen" {
         return 3050327
     }
-    if nombre == "seashell" {
+    if name == "seashell" {
         return 16774638
     }
-    if nombre == "sienna" {
+    if name == "sienna" {
         return 10506797
     }
-    if nombre == "silver" {
+    if name == "silver" {
         return 12632256
     }
-    if nombre == "skyblue" {
+    if name == "skyblue" {
         return 8900331
     }
-    if nombre == "slateblue" {
+    if name == "slateblue" {
         return 6970061
     }
-    if nombre == "slategray" {
+    if name == "slategray" {
         return 7372944
     }
-    if nombre == "slategrey" {
+    if name == "slategrey" {
         return 7372944
     }
-    if nombre == "snow" {
+    if name == "snow" {
         return 16775930
     }
-    if nombre == "springgreen" {
+    if name == "springgreen" {
         return 65407
     }
-    if nombre == "steelblue" {
+    if name == "steelblue" {
         return 4620980
     }
-    if nombre == "tan" {
+    if name == "tan" {
         return 13808780
     }
-    if nombre == "teal" {
+    if name == "teal" {
         return 32896
     }
-    if nombre == "thistle" {
+    if name == "thistle" {
         return 14204888
     }
-    if nombre == "tomato" {
+    if name == "tomato" {
         return 16737095
     }
-    if nombre == "turquoise" {
+    if name == "turquoise" {
         return 4251856
     }
-    if nombre == "violet" {
+    if name == "violet" {
         return 15631086
     }
-    if nombre == "wheat" {
+    if name == "wheat" {
         return 16113331
     }
-    if nombre == "white" {
+    if name == "white" {
         return 16777215
     }
-    if nombre == "whitesmoke" {
+    if name == "whitesmoke" {
         return 16119285
     }
-    if nombre == "yellow" {
+    if name == "yellow" {
         return 16776960
     }
-    if nombre == "yellowgreen" {
+    if name == "yellowgreen" {
         return 10145074
     }
     return 0 - 1
@@ -1894,45 +1894,45 @@ fn _cat_okabe_ito() -> Vec<i32> {
     return v
 }
 
-fn _cat(nombre: str) -> Vec<i32> {
-    if nombre == "tab10" {
+fn _cat(name: str) -> Vec<i32> {
+    if name == "tab10" {
         return _cat_tab10()
     }
-    if nombre == "tab20" {
+    if name == "tab20" {
         return _cat_tab20()
     }
-    if nombre == "set1" {
+    if name == "set1" {
         return _cat_set1()
     }
-    if nombre == "set2" {
+    if name == "set2" {
         return _cat_set2()
     }
-    if nombre == "set3" {
+    if name == "set3" {
         return _cat_set3()
     }
-    if nombre == "dark2" {
+    if name == "dark2" {
         return _cat_dark2()
     }
-    if nombre == "paired" {
+    if name == "paired" {
         return _cat_paired()
     }
-    if nombre == "accent" {
+    if name == "accent" {
         return _cat_accent()
     }
-    if nombre == "pastel1" {
+    if name == "pastel1" {
         return _cat_pastel1()
     }
-    if nombre == "pastel2" {
+    if name == "pastel2" {
         return _cat_pastel2()
     }
-    if nombre == "okabe_ito" {
+    if name == "okabe_ito" {
         return _cat_okabe_ito()
     }
-    let vacio: Vec<i32> = vec_new()
-    return vacio
+    let empty: Vec<i32> = vec_new()
+    return empty
 }
 
-fn _cat_nombre(i: i32) -> str {
+fn _cat_name(i: i32) -> str {
     if i == 0 {
         return "tab10"
     }
@@ -2355,48 +2355,48 @@ fn _lut_hot() -> Vec<i32> {
     return v
 }
 
-fn _lut(nombre: str) -> Vec<i32> {
-    if nombre == "viridis" {
+fn _lut(name: str) -> Vec<i32> {
+    if name == "viridis" {
         return _lut_viridis()
     }
-    if nombre == "magma" {
+    if name == "magma" {
         return _lut_magma()
     }
-    if nombre == "inferno" {
+    if name == "inferno" {
         return _lut_inferno()
     }
-    if nombre == "plasma" {
+    if name == "plasma" {
         return _lut_plasma()
     }
-    if nombre == "cividis" {
+    if name == "cividis" {
         return _lut_cividis()
     }
-    if nombre == "turbo" {
+    if name == "turbo" {
         return _lut_turbo()
     }
-    if nombre == "coolwarm" {
+    if name == "coolwarm" {
         return _lut_coolwarm()
     }
-    if nombre == "rdbu" {
+    if name == "rdbu" {
         return _lut_rdbu()
     }
-    if nombre == "spectral" {
+    if name == "spectral" {
         return _lut_spectral()
     }
-    if nombre == "ylgnbu" {
+    if name == "ylgnbu" {
         return _lut_ylgnbu()
     }
-    if nombre == "greys" {
+    if name == "greys" {
         return _lut_greys()
     }
-    if nombre == "hot" {
+    if name == "hot" {
         return _lut_hot()
     }
-    let vacio: Vec<i32> = vec_new()
-    return vacio
+    let empty: Vec<i32> = vec_new()
+    return empty
 }
 
-fn _lut_nombre(i: i32) -> str {
+fn _lut_name(i: i32) -> str {
     if i == 0 {
         return "viridis"
     }

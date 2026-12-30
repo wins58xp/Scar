@@ -34,7 +34,7 @@
 #   ejemplos y todas las salidas.
 # - Neuroevolución (para criaturas o bots que aprenden sin datos): copiar, mutar (cada peso, con
 #   cierta probabilidad, se corre un poco al azar) y cruzar (cada peso sale de uno de los dos padres).
-# - Guardar y leer en texto: a_texto_red y desde_texto. Cada peso se escribe como entero por potencia
+# - Guardar y leer en texto: a_texto_red y from_text. Cada peso se escribe como entero por potencia
 #   de 2, así que al leerlo vuelve EXACTAMENTE el mismo número (la red leída calcula lo mismo, bit a bit).
 
 use "math"
@@ -78,18 +78,18 @@ fn tanh() -> i32 {
 }
 
 # net(entradas, semilla) -> Net: una red sin capas todavía.
-fn net(entradas: i32, semilla: i32) -> Net {
+fn net(inputs: i32, seed_value: i32) -> Net {
     let r = Net {
-        inputs: entradas, sizes: vec_new(), acts: vec_new(), off_w: vec_new(), off_b: vec_new(), off_a: vec_new(),
+        inputs: inputs, sizes: vec_new(), acts: vec_new(), off_w: vec_new(), off_b: vec_new(), off_a: vec_new(),
         weights: vec_new(), biases: vec_new(), z: vec_new(), a: vec_new(), delta: vec_new(), vw: vec_new(),
-        vb: vec_new(), momentum: 0.0, shuffle: false, rng: math.rng(semilla)
+        vb: vec_new(), momentum: 0.0, shuffle: false, rng: math.rng(seed_value)
     }
-    r.sizes.push(entradas)
+    r.sizes.push(inputs)
     r.acts.push(0)
     r.off_w.push(0)
     r.off_b.push(0)
     r.off_a.push(0)
-    for i in 0..entradas {
+    for i in 0..inputs {
         r.z.push(0.0)
         r.a.push(0.0)
         r.delta.push(0.0)
@@ -97,22 +97,22 @@ fn net(entradas: i32, semilla: i32) -> Net {
     return r
 }
 
-fn _capas(r: Net) -> i32 {
+fn _layers(r: Net) -> i32 {
     return r.sizes.len()
 }
 
-fn _tam(r: Net, l: i32) -> i32 {
+fn _size(r: Net, l: i32) -> i32 {
     return r.sizes.get(l).unwrap_or(0)
 }
 
 # layer(r, n, activacion): agrega una capa de n neuronas al final, con pesos al azar.
-fn layer(r: Net, n: i32, activacion: i32) {
-    let ant = _tam(r, _capas(r) - 1)
+fn layer(r: Net, n: i32, activation: i32) {
+    let ant = _size(r, _layers(r) - 1)
     r.off_w.push(r.weights.len())
     r.off_b.push(r.biases.len())
     r.off_a.push(r.a.len())
     r.sizes.push(n)
-    r.acts.push(activacion)
+    r.acts.push(activation)
     let lim = sqrt(6.0 / to_f64(ant + n))
     for k in 0..n * ant {
         r.weights.push(math.rng_range(r.rng, 0.0 - lim, lim))
@@ -138,7 +138,7 @@ fn shuffle(r: Net, si: bool) {
 }
 
 fn outputs(r: Net) -> i32 {
-    return _tam(r, _capas(r) - 1)
+    return _size(r, _layers(r) - 1)
 }
 
 fn inputs(r: Net) -> i32 {
@@ -182,7 +182,7 @@ fn set_input(r: Net, i: i32, x: f64) {
     r.a.set(i, x)
 }
 
-fn _activar(f: i32, z: f64) -> f64 {
+fn _activate(f: i32, z: f64) -> f64 {
     if f == 1 {
         return if z > 0.0 { z } else { 0.0 }
     }
@@ -207,7 +207,7 @@ fn _activar(f: i32, z: f64) -> f64 {
 }
 
 # la derivada, escrita con z y con a = f(z)
-fn _derivada(f: i32, z: f64, a: f64) -> f64 {
+fn _derivative(f: i32, z: f64, a: f64) -> f64 {
     if f == 1 {
         return if z > 0.0 { 1.0 } else { 0.0 }
     }
@@ -222,9 +222,9 @@ fn _derivada(f: i32, z: f64, a: f64) -> f64 {
 
 # forward(r): pasa las entradas cargadas por todas las capas.
 fn forward(r: Net) {
-    for l in 1.._capas(r) {
-        let n = _tam(r, l)
-        let ant = _tam(r, l - 1)
+    for l in 1.._layers(r) {
+        let n = _size(r, l)
+        let ant = _size(r, l - 1)
         let ow = r.off_w.get(l).unwrap_or(0)
         let ob = r.off_b.get(l).unwrap_or(0)
         let oa = r.off_a.get(l).unwrap_or(0)
@@ -236,13 +236,13 @@ fn forward(r: Net) {
                 s = s + r.weights.get(ow + j * ant + i).unwrap_or(0.0) * r.a.get(op + i).unwrap_or(0.0)
             }
             r.z.set(oa + j, s)
-            r.a.set(oa + j, _activar(f, s))
+            r.a.set(oa + j, _activate(f, s))
         }
     }
 }
 
 fn output(r: Net, i: i32) -> f64 {
-    let l = _capas(r) - 1
+    let l = _layers(r) - 1
     return r.a.get(r.off_a.get(l).unwrap_or(0) + i).unwrap_or(0.0)
 }
 
@@ -266,8 +266,8 @@ struct Dataset {
     y: Vec<f64>
 }
 
-fn dataset(n_entradas: i32, n_salidas: i32) -> Dataset {
-    return Dataset { n_in: n_entradas, n_out: n_salidas, x: vec_new(), y: vec_new() }
+fn dataset(n_inputs: i32, n_outputs: i32) -> Dataset {
+    return Dataset { n_in: n_inputs, n_out: n_outputs, x: vec_new(), y: vec_new() }
 }
 
 # example(d, entradas, deseadas): agrega un ejemplo. Si los largos no coinciden es un panic.
@@ -299,31 +299,31 @@ fn example_count(d: Dataset) -> i32 {
     return d.x.len() / d.n_in
 }
 
-fn _cargar(r: Net, d: Dataset, k: i32) {
+fn _load(r: Net, d: Dataset, k: i32) {
     for i in 0..d.n_in {
         r.a.set(i, d.x.get(k * d.n_in + i).unwrap_or(0.0))
     }
 }
 
 # Un paso de descenso por gradiente con el ejemplo k.
-fn _paso(r: Net, d: Dataset, k: i32, tasa: f64) {
-    _cargar(r, d, k)
+fn _step(r: Net, d: Dataset, k: i32, rate: f64) {
+    _load(r, d, k)
     forward(r)
-    let ultima = _capas(r) - 1
+    let last = _layers(r) - 1
     # deltas de la última capa
-    let fl = r.acts.get(ultima).unwrap_or(0)
-    let oal = r.off_a.get(ultima).unwrap_or(0)
-    for j in 0.._tam(r, ultima) {
+    let fl = r.acts.get(last).unwrap_or(0)
+    let oal = r.off_a.get(last).unwrap_or(0)
+    for j in 0.._size(r, last) {
         let a = r.a.get(oal + j).unwrap_or(0.0)
         let z = r.z.get(oal + j).unwrap_or(0.0)
         let y = d.y.get(k * d.n_out + j).unwrap_or(0.0)
-        r.delta.set(oal + j, (a - y) * _derivada(fl, z, a))
+        r.delta.set(oal + j, (a - y) * _derivative(fl, z, a))
     }
     # hacia atrás
-    let mut l = ultima - 1
+    let mut l = last - 1
     while l >= 1 {
-        let n = _tam(r, l)
-        let sig = _tam(r, l + 1)
+        let n = _size(r, l)
+        let sig = _size(r, l + 1)
         let oa = r.off_a.get(l).unwrap_or(0)
         let os = r.off_a.get(l + 1).unwrap_or(0)
         let ow = r.off_w.get(l + 1).unwrap_or(0)
@@ -333,14 +333,14 @@ fn _paso(r: Net, d: Dataset, k: i32, tasa: f64) {
             for j in 0..sig {
                 s = s + r.weights.get(ow + j * n + i).unwrap_or(0.0) * r.delta.get(os + j).unwrap_or(0.0)
             }
-            r.delta.set(oa + i, s * _derivada(f, r.z.get(oa + i).unwrap_or(0.0), r.a.get(oa + i).unwrap_or(0.0)))
+            r.delta.set(oa + i, s * _derivative(f, r.z.get(oa + i).unwrap_or(0.0), r.a.get(oa + i).unwrap_or(0.0)))
         }
         l = l - 1
     }
     # corregir pesos y sesgos
-    for l2 in 1.._capas(r) {
-        let n = _tam(r, l2)
-        let ant = _tam(r, l2 - 1)
+    for l2 in 1.._layers(r) {
+        let n = _size(r, l2)
+        let ant = _size(r, l2 - 1)
         let ow = r.off_w.get(l2).unwrap_or(0)
         let ob = r.off_b.get(l2).unwrap_or(0)
         let oa = r.off_a.get(l2).unwrap_or(0)
@@ -349,43 +349,43 @@ fn _paso(r: Net, d: Dataset, k: i32, tasa: f64) {
             let dj = r.delta.get(oa + j).unwrap_or(0.0)
             for i in 0..ant {
                 let w = ow + j * ant + i
-                let v = r.momentum * r.vw.get(w).unwrap_or(0.0) - tasa * dj * r.a.get(op + i).unwrap_or(0.0)
+                let v = r.momentum * r.vw.get(w).unwrap_or(0.0) - rate * dj * r.a.get(op + i).unwrap_or(0.0)
                 r.vw.set(w, v)
                 r.weights.set(w, r.weights.get(w).unwrap_or(0.0) + v)
             }
-            let vb = r.momentum * r.vb.get(ob + j).unwrap_or(0.0) - tasa * dj
+            let vb = r.momentum * r.vb.get(ob + j).unwrap_or(0.0) - rate * dj
             r.vb.set(ob + j, vb)
             r.biases.set(ob + j, r.biases.get(ob + j).unwrap_or(0.0) + vb)
         }
     }
 }
 
-# train(r, d, vueltas, tasa) -> f64: recorre todos los ejemplos `vueltas` veces corrigiendo después
+# train(r, d, vueltas, tasa) -> f64: recorre todos los ejemplos `laps` veces corrigiendo después
 # de cada uno, y devuelve el error al final. Si la red y los datos no tienen las mismas entradas y
 # salidas es un panic.
-fn train(r: Net, d: Dataset, vueltas: i32, tasa: f64) -> f64 {
+fn train(r: Net, d: Dataset, laps: i32, rate: f64) -> f64 {
     if d.n_in != r.inputs or d.n_out != outputs(r) {
         panic("neuronalgames.train: los datos no tienen las entradas y salidas de la red")
     }
     let n = example_count(d)
-    let orden: Vec<i32> = vec_new()
+    let order: Vec<i32> = vec_new()
     for k in 0..n {
-        orden.push(k)
+        order.push(k)
     }
-    for v in 0..vueltas {
+    for v in 0..laps {
         if r.shuffle {
             # Fisher-Yates
             let mut i = n - 1
             while i > 0 {
                 let j = math.rng_int(r.rng, 0, i)
-                let t = orden.get(i).unwrap_or(0)
-                orden.set(i, orden.get(j).unwrap_or(0))
-                orden.set(j, t)
+                let t = order.get(i).unwrap_or(0)
+                order.set(i, order.get(j).unwrap_or(0))
+                order.set(j, t)
                 i = i - 1
             }
         }
         for k in 0..n {
-            _paso(r, d, orden.get(k).unwrap_or(0), tasa)
+            _step(r, d, order.get(k).unwrap_or(0), rate)
         }
     }
     return error(r, d)
@@ -399,7 +399,7 @@ fn error(r: Net, d: Dataset) -> f64 {
     }
     let mut s = 0.0
     for k in 0..n {
-        _cargar(r, d, k)
+        _load(r, d, k)
         forward(r)
         for j in 0..d.n_out {
             let e = output(r, j) - d.y.get(k * d.n_out + j).unwrap_or(0.0)
@@ -416,14 +416,14 @@ fn accuracy(r: Net, d: Dataset) -> f64 {
     if n == 0 {
         return 0.0
     }
-    let mut bien = 0
+    let mut good = 0
     for k in 0..n {
-        _cargar(r, d, k)
+        _load(r, d, k)
         forward(r)
         if d.n_out == 1 {
             let y = d.y.get(k).unwrap_or(0.0)
             if (output(r, 0) >= 0.5) == (y >= 0.5) {
-                bien = bien + 1
+                good = good + 1
             }
         } else {
             let mut ky = 0
@@ -433,22 +433,22 @@ fn accuracy(r: Net, d: Dataset) -> f64 {
                 }
             }
             if best_output(r) == ky {
-                bien = bien + 1
+                good = good + 1
             }
         }
     }
-    return to_f64(bien) / to_f64(n)
+    return to_f64(good) / to_f64(n)
 }
 
 # ---- neuroevolución -----------------------------------------------------------------------
 
 # copy(r, semilla) -> Net: otra red igual (mismas capas, pesos y sesgos), con su propio generador.
 # (Las listas se copian elemento por elemento acá mismo: pasarlas a otra función las entregaría.)
-fn copy(r: Net, semilla: i32) -> Net {
+fn copy(r: Net, seed_value: i32) -> Net {
     let c = Net {
         inputs: r.inputs, sizes: vec_new(), acts: vec_new(), off_w: vec_new(), off_b: vec_new(), off_a: vec_new(),
         weights: vec_new(), biases: vec_new(), z: vec_new(), a: vec_new(), delta: vec_new(), vw: vec_new(),
-        vb: vec_new(), momentum: r.momentum, shuffle: r.shuffle, rng: math.rng(semilla)
+        vb: vec_new(), momentum: r.momentum, shuffle: r.shuffle, rng: math.rng(seed_value)
     }
     for l in 0..r.sizes.len() {
         c.sizes.push(r.sizes.get(l).unwrap_or(0))
@@ -475,26 +475,26 @@ fn copy(r: Net, semilla: i32) -> Net {
 
 # mutate(r, probabilidad, fuerza): cada peso y cada sesgo, con esa probabilidad, se corre un número al
 # azar entre -fuerza y fuerza (usa el generador de la red).
-fn mutate(r: Net, probabilidad: f64, fuerza: f64) {
+fn mutate(r: Net, probability: f64, force: f64) {
     for k in 0..r.weights.len() {
-        if math.rng_uniform(r.rng) < probabilidad {
-            r.weights.set(k, r.weights.get(k).unwrap_or(0.0) + math.rng_range(r.rng, 0.0 - fuerza, fuerza))
+        if math.rng_uniform(r.rng) < probability {
+            r.weights.set(k, r.weights.get(k).unwrap_or(0.0) + math.rng_range(r.rng, 0.0 - force, force))
         }
     }
     for k in 0..r.biases.len() {
-        if math.rng_uniform(r.rng) < probabilidad {
-            r.biases.set(k, r.biases.get(k).unwrap_or(0.0) + math.rng_range(r.rng, 0.0 - fuerza, fuerza))
+        if math.rng_uniform(r.rng) < probability {
+            r.biases.set(k, r.biases.get(k).unwrap_or(0.0) + math.rng_range(r.rng, 0.0 - force, force))
         }
     }
 }
 
 # crossover(a, b, semilla) -> Net: un hijo con las capas de a, y cada peso y sesgo tomado de a o de b (mitad
 # y mitad al azar, con esa semilla). Si a y b no tienen las mismas capas es un panic.
-fn crossover(a: Net, b: Net, semilla: i32) -> Net {
+fn crossover(a: Net, b: Net, seed_value: i32) -> Net {
     if a.weights.len() != b.weights.len() or a.biases.len() != b.biases.len() or a.sizes.len() != b.sizes.len() {
         panic("neuronalgames.crossover: las dos redes no tienen la misma forma")
     }
-    let h = copy(a, semilla)
+    let h = copy(a, seed_value)
     for k in 0..h.weights.len() {
         if math.rng_uniform(h.rng) < 0.5 {
             h.weights.set(k, b.weights.get(k).unwrap_or(0.0))
@@ -511,7 +511,7 @@ fn crossover(a: Net, b: Net, semilla: i32) -> Net {
 # ---- guardar y leer -----------------------------------------------------------------------
 
 # x = m * 2^e con m entero (exacto: solo se multiplica y divide por 2)
-fn _mantisa_exp(x0: f64) -> str {
+fn _mantissa_exp(x0: f64) -> str {
     if x0 == 0.0 {
         return "0:0"
     }
@@ -531,7 +531,7 @@ fn _mantisa_exp(x0: f64) -> str {
     return to_str(to_i64(x)) + ":" + to_str(e)
 }
 
-fn _de_mantisa_exp(m: i64, e: i32) -> f64 {
+fn _of_mantissa_exp(m: i64, e: i32) -> f64 {
     let mut x = to_f64(m)
     let mut k = e
     while k > 0 {
@@ -546,23 +546,23 @@ fn _de_mantisa_exp(m: i64, e: i32) -> f64 {
 }
 
 # to_text(r) -> str: la red en texto (capas, activaciones, pesos y sesgos), para guardarla en un
-# archivo y leerla después con desde_texto.
+# archivo y leerla después con from_text.
 fn to_text(r: Net) -> str {
     let mut s = "neuronalgames 1\ncapas"
-    for l in 0.._capas(r) {
-        s = s + " " + to_str(_tam(r, l))
+    for l in 0.._layers(r) {
+        s = s + " " + to_str(_size(r, l))
     }
     s = s + "\nactivaciones"
-    for l in 1.._capas(r) {
+    for l in 1.._layers(r) {
         s = s + " " + to_str(r.acts.get(l).unwrap_or(0))
     }
     s = s + "\npesos"
     for k in 0..r.weights.len() {
-        s = s + " " + _mantisa_exp(r.weights.get(k).unwrap_or(0.0))
+        s = s + " " + _mantissa_exp(r.weights.get(k).unwrap_or(0.0))
     }
     s = s + "\nsesgos"
     for k in 0..r.biases.len() {
-        s = s + " " + _mantisa_exp(r.biases.get(k).unwrap_or(0.0))
+        s = s + " " + _mantissa_exp(r.biases.get(k).unwrap_or(0.0))
     }
     return s + "\n"
 }
@@ -573,7 +573,7 @@ struct Reader {
     i: i32
 }
 
-fn _palabra(l: Reader) -> str {
+fn _word(l: Reader) -> str {
     let n = len(l.s)
     while l.i < n and (l.s[l.i] == " " or l.s[l.i] == "\n" or l.s[l.i] == "\r" or l.s[l.i] == "\t") {
         l.i = l.i + 1
@@ -587,7 +587,7 @@ fn _palabra(l: Reader) -> str {
 }
 
 # el resto de la línea actual está vacío
-fn _fin_de_linea(l: Reader) -> bool {
+fn _line_end(l: Reader) -> bool {
     let n = len(l.s)
     let mut j = l.i
     while j < n and (l.s[j] == " " or l.s[j] == "\t" or l.s[j] == "\r") {
@@ -596,7 +596,7 @@ fn _fin_de_linea(l: Reader) -> bool {
     return j >= n or l.s[j] == "\n"
 }
 
-fn _entero(p: str) -> Result<i64> {
+fn _integer(p: str) -> Result<i64> {
     let n = len(p)
     if n == 0 or n > 19 {
         return Err("neuronalgames.from_text: número mal escrito: '" + p + "'")
@@ -625,39 +625,39 @@ fn _entero(p: str) -> Result<i64> {
     return Ok(v)
 }
 
-fn _numero(p: str) -> Result<f64> {
+fn _number(p: str) -> Result<f64> {
     let n = len(p)
-    let mut dos = 0 - 1
+    let mut two = 0 - 1
     for i in 0..n {
         if p[i] == ":" {
-            dos = i
+            two = i
         }
     }
-    if dos < 0 {
+    if two < 0 {
         return Err("neuronalgames.from_text: número mal escrito: '" + p + "'")
     }
     let mut a = ""
     let mut b = ""
     for i in 0..n {
-        if i < dos {
+        if i < two {
             a = a + p[i]
         }
-        if i > dos {
+        if i > two {
             b = b + p[i]
         }
     }
-    let m = _entero(a)?
-    let e = _entero(b)?
+    let m = _integer(a)?
+    let e = _integer(b)?
     if e > 2000 or e < 0 - 2000 {
         return Err("neuronalgames.from_text: exponente fuera de rango: '" + p + "'")
     }
-    return Ok(_de_mantisa_exp(m, to_i32(e)))
+    return Ok(_of_mantissa_exp(m, to_i32(e)))
 }
 
-fn _esperar(l: Reader, palabra: str) -> Result<i32> {
-    let p = _palabra(l)
-    if p != palabra {
-        return Err("neuronalgames.from_text: se esperaba '" + palabra + "' y hay '" + p + "'")
+fn _wait(l: Reader, word: str) -> Result<i32> {
+    let p = _word(l)
+    if p != word {
+        return Err("neuronalgames.from_text: se esperaba '" + word + "' y hay '" + p + "'")
     }
     return Ok(0)
 }
@@ -665,12 +665,12 @@ fn _esperar(l: Reader, palabra: str) -> Result<i32> {
 # from_text(s) -> Result<Net>: la red guardada con a_texto_red (semilla 1 para su generador).
 fn from_text(s: str) -> Result<Net> {
     let l = Reader { s: s, i: 0 }
-    _esperar(l, "neuronalgames")?
-    _esperar(l, "1")?
-    _esperar(l, "capas")?
+    _wait(l, "neuronalgames")?
+    _wait(l, "1")?
+    _wait(l, "capas")?
     let tams: Vec<i32> = vec_new()
-    while not _fin_de_linea(l) {
-        let t = _entero(_palabra(l))?
+    while not _line_end(l) {
+        let t = _integer(_word(l))?
         if t <= 0 or t > 100000 {
             return Err("neuronalgames.from_text: tamaño de capa inválido")
         }
@@ -679,32 +679,32 @@ fn from_text(s: str) -> Result<Net> {
     if tams.len() < 2 {
         return Err("neuronalgames.from_text: hacen falta las entradas y al menos una capa")
     }
-    _esperar(l, "activaciones")?
+    _wait(l, "activaciones")?
     let r = net(tams.get(0).unwrap_or(1), 1)
     for k in 1..tams.len() {
-        let f = _entero(_palabra(l))?
+        let f = _integer(_word(l))?
         if f < 0 or f > 3 {
             return Err("neuronalgames.from_text: activación inválida")
         }
         layer(r, tams.get(k).unwrap_or(1), to_i32(f))
     }
-    if not _fin_de_linea(l) {
+    if not _line_end(l) {
         return Err("neuronalgames.from_text: sobran activaciones")
     }
-    _esperar(l, "pesos")?
+    _wait(l, "pesos")?
     for k in 0..r.weights.len() {
-        let v = _numero(_palabra(l))?
+        let v = _number(_word(l))?
         r.weights.set(k, v)
     }
-    if not _fin_de_linea(l) {
+    if not _line_end(l) {
         return Err("neuronalgames.from_text: sobran pesos")
     }
-    _esperar(l, "sesgos")?
+    _wait(l, "sesgos")?
     for k in 0..r.biases.len() {
-        let v = _numero(_palabra(l))?
+        let v = _number(_word(l))?
         r.biases.set(k, v)
     }
-    if not _fin_de_linea(l) {
+    if not _line_end(l) {
         return Err("neuronalgames.from_text: sobran sesgos")
     }
     return Ok(r)

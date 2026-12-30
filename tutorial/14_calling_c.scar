@@ -7,24 +7,24 @@
 
 extern "C" fn hypot(x: f64, y: f64) -> f64 from "m"
 extern "C" fn cbrt(x: f64) -> f64 from "m"
-extern "C" fn getenv(nombre: str) -> Result<str>
+extern "C" fn getenv(name: str) -> Result<str>
 
 # un handle de zlib: gzclose se queda con él (own)
-extern type GzArchivo
-extern "C" fn gzopen(ruta: str, modo: str) -> Result<GzArchivo> from "z"
-extern "C" fn gzwrite(f: GzArchivo, datos: str, largo: i32) -> i32 from "z"
-extern "C" fn gzclose(f: own GzArchivo) -> i32 from "z"
+extern type GzFile
+extern "C" fn gzopen(path: str, mode: str) -> Result<GzFile> from "z"
+extern "C" fn gzwrite(f: GzFile, data: str, length: i32) -> i32 from "z"
+extern "C" fn gzclose(f: own GzFile) -> i32 from "z"
 
-fn guardar_comprimido(ruta: str, lineas: i32) -> Result<i32> {
-    let f = gzopen(ruta, "wb")?
-    let mut escritos = 0
-    for i in 0..lineas {
+fn save_compressed(path: str, lines: i32) -> Result<i32> {
+    let f = gzopen(path, "wb")?
+    let mut written = 0
+    for i in 0..lines {
         # gzwrite cuenta bytes y len() caracteres: en un texto ASCII son lo mismo
-        let linea = "linea numero " + to_str(i) + "\n"
-        escritos = escritos + gzwrite(f, linea, to_i32(len(linea)))
+        let line = "linea numero " + to_str(i) + "\n"
+        written = written + gzwrite(f, line, to_i32(len(line)))
     }
     gzclose(f)
-    return Ok(escritos)
+    return Ok(written)
 }
 
 fn main() {
@@ -36,7 +36,7 @@ fn main() {
         Err(e) => print("sin la variable:", e)
     }
 
-    match guardar_comprimido("/tmp/scar_ejemplo_14.gz", 100) {
+    match save_compressed("/tmp/scar_ejemplo_14.gz", 100) {
         Ok(n) => print("comprimidas 100 líneas,", n, "bytes sin comprimir")
         Err(e) => print("no se pudo:", e)
     }

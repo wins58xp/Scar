@@ -16,14 +16,14 @@ fn hex(p: i32) -> str {
     return r
 }
 
-fn volcar(l: canvas.Canvas) -> str {
-    let mut todo = ""
+fn dump(l: canvas.Canvas) -> str {
+    let mut all = ""
     for y in 0..canvas.height(l) {
         for x in 0..canvas.width(l) {
-            todo = todo + hex(canvas.get(l, x, y))
+            all = all + hex(canvas.get(l, x, y))
         }
     }
-    return todo
+    return all
 }
 
 fn main() -> i32 {
@@ -35,18 +35,18 @@ fn main() -> i32 {
             return 2
         }
     }
-    let nombres = ["rgb_1x1.bmp", "rgb_3x2.bmp", "rgb_5x7.bmp", "rgb_17x9.bmp", "rgba_6x4.bmp",
-                   "abajo_arriba_7x3.bmp", "mascaras_alfa_5x5.bmp", "mascaras_565_4x4.bmp",
-                   "v5_alfa_3x3.bmp", "paleta_4x4.bmp", "cortado.bmp", "texto.bmp", "rle_4x4.bmp"]
-    for i in 0..nombres.len() {
-        let mut nombre = ""
-        match nombres.get(i) {
-            Some(x) => { nombre = x + "" }
+    let names = ["rgb_1x1.bmp", "rgb_3x2.bmp", "rgb_5x7.bmp", "rgb_17x9.bmp", "rgba_6x4.bmp",
+                   "bottom_up_7x3.bmp", "masks_alpha_5x5.bmp", "masks_565_4x4.bmp",
+                   "v5_alpha_3x3.bmp", "palette_4x4.bmp", "truncated.bmp", "text.bmp", "rle_4x4.bmp"]
+    for i in 0..names.len() {
+        let mut name = ""
+        match names.get(i) {
+            Some(x) => { name = x + "" }
             None => {}
         }
-        match image.load_bmp(dir + "/" + nombre) {
-            Ok(l) => { print("LEE", nombre, canvas.width(l), canvas.height(l), volcar(l)) }
-            Err(e) => { print("ERR", nombre, e) }
+        match image.load_bmp(dir + "/" + name) {
+            Ok(l) => { print("READ", name, canvas.width(l), canvas.height(l), dump(l)) }
+            Err(e) => { print("ERR", name, e) }
         }
     }
 
@@ -63,6 +63,6 @@ fn main() -> i32 {
         Ok(n) => { print("GUARDA scar32.bmp", n) }
         Err(e) => { print("ERR scar32.bmp", e) }
     }
-    print("ESCENA", canvas.width(l), canvas.height(l), volcar(l))
+    print("SCENE", canvas.width(l), canvas.height(l), dump(l))
     return 0
 }

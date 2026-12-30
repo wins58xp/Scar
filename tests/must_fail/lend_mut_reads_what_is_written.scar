@@ -1,0 +1,9 @@
+# espera: 'v' está prestado con 'mut'
+task paints(v: Vec<i32>) { v.fill(1) }
+fn main() {
+    let v = [1, 2, 3, 4]
+    lend mut v {
+        spawn paints(v[0..2])
+        print(v[3])
+    }
+}

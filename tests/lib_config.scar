@@ -25,7 +25,7 @@ fn error_ini(t: str) -> str {
     return "ok"
 }
 
-fn correr(t: testing.Test) -> Result<i32> {
+fn run(t: testing.Test) -> Result<i32> {
     testing.section(t, "ini: secciones, claves y valores")
     let ini = config.parse_ini("# configuración\n[DEFAULT]\nidioma = es\n\n[servidor]\nHost = geofon.gfz-potsdam.de\npuerto: 18000\nnota = una linea\n    y otra\n\n    y una tercera\n\n[ui]\noscuro = YES\nescala = 1.5\n; comentario\nidioma = en\n")?
     testing.check_eq_str(t, json.get_str(ini, "servidor.host"), "geofon.gfz-potsdam.de", "la clave se baja a minúsculas")
@@ -55,10 +55,10 @@ fn correr(t: testing.Test) -> Result<i32> {
     testing.check_eq_str(t, error_ini(""), "ok", "texto vacío")
 
     testing.section(t, "ini: escribir")
-    let salida = config.write_ini(ini)?
-    testing.check_eq_str(t, salida, "[DEFAULT]\nidioma = es\n\n[servidor]\nhost = geofon.gfz-potsdam.de\npuerto = 18000\nnota = una linea\n\ty otra\n\t\n\ty una tercera\n\n[ui]\noscuro = YES\nescala = 1.5\nidioma = en\n\n", "escribir_ini")
-    let otra = config.parse_ini(salida)?
-    testing.check_eq_str(t, config.write_ini(otra)?, salida, "lo escrito se lee y se escribe igual")
+    let output = config.write_ini(ini)?
+    testing.check_eq_str(t, output, "[DEFAULT]\nidioma = es\n\n[servidor]\nhost = geofon.gfz-potsdam.de\npuerto = 18000\nnota = una linea\n\ty otra\n\t\n\ty una tercera\n\n[ui]\noscuro = YES\nescala = 1.5\nidioma = en\n\n", "escribir_ini")
+    let another = config.parse_ini(output)?
+    testing.check_eq_str(t, config.write_ini(another)?, output, "lo escrito se lee y se escribe igual")
 
     testing.section(t, "toml: valores")
     let toml = config.parse_toml("# sismógrafo\ntitulo = \"Red \\\"CX\\\"\"\nactivo = true\npuerto = 18_000\nmascara = 0xFF\numbral = 2.5e-3\ninfinito = -inf\n\n[servidor]\nhost = 'geofon'\nsegundos = [1, 2, 3]\nmezcla = [ 1, 'dos', [3.5], { x = 4 } ]\n\n[servidor.opciones]\nreintentos = 3\nlargo = \"\"\"\nuna\ndos\"\"\"\n\n[[estacion]]\nnombre = \"PB06\"\ncanal.z = \"BHZ\"\n\n[[estacion]]\nnombre = \"PB03\"\n")?
@@ -91,18 +91,18 @@ fn correr(t: testing.Test) -> Result<i32> {
     testing.check_eq_str(t, error_toml("a = \"\\q\"\n"), "error", "escape que no existe")
     testing.check_eq_str(t, error_toml("a = 1979-05-27\n"), "error", "las fechas no están soportadas")
     testing.check_eq_str(t, error_toml("a = [1,]\n"), "ok", "coma final en arreglo")
-    let dolor = config.parse_toml("a = 1979-05-27\n")
-    testing.check(t, dolor.is_err(), "error de fecha")
+    let pain = config.parse_toml("a = 1979-05-27\n")
+    testing.check(t, pain.is_err(), "error de fecha")
 
     testing.section(t, "toml: escribir")
-    let escrito = config.write_toml(toml)?
-    let de_nuevo = config.parse_toml(escrito)?
-    testing.check_eq_str(t, json.get_str(de_nuevo, "estacion.0.canal.z"), "BHZ", "lo escrito se lee igual (tabla)")
-    testing.check_eq_str(t, json.get_str(de_nuevo, "servidor.opciones.largo"), "una\ndos", "lo escrito se lee igual (texto)")
-    testing.check_eq_i64(t, json.get_int(de_nuevo, "servidor.mezcla.3.x"), 4, "lo escrito se lee igual (arreglo)")
-    testing.check_eq_str(t, json.write(toml), json.write(de_nuevo), "el mismo árbol en JSON")
-    let chico = config.parse_toml("b = 1\n[t]\nx = \"a\\tb\"\n[[l]]\nk = 1\n[[l]]\nk = 2\n")?
-    testing.check_eq_str(t, config.write_toml(chico)?, "b = 1\n\n[t]\nx = \"a\\tb\"\n\n[[l]]\nk = 1\n\n[[l]]\nk = 2\n", "escribir_toml")
+    let written = config.write_toml(toml)?
+    let again = config.parse_toml(written)?
+    testing.check_eq_str(t, json.get_str(again, "estacion.0.canal.z"), "BHZ", "lo escrito se lee igual (tabla)")
+    testing.check_eq_str(t, json.get_str(again, "servidor.opciones.largo"), "una\ndos", "lo escrito se lee igual (texto)")
+    testing.check_eq_i64(t, json.get_int(again, "servidor.mezcla.3.x"), 4, "lo escrito se lee igual (arreglo)")
+    testing.check_eq_str(t, json.write(toml), json.write(again), "el mismo árbol en JSON")
+    let small = config.parse_toml("b = 1\n[t]\nx = \"a\\tb\"\n[[l]]\nk = 1\n[[l]]\nk = 2\n")?
+    testing.check_eq_str(t, config.write_toml(small)?, "b = 1\n\n[t]\nx = \"a\\tb\"\n\n[[l]]\nk = 1\n\n[[l]]\nk = 2\n", "escribir_toml")
 
     testing.section(t, "líneas: el formato de sismografo_vivo.conf")
     let lin = config.parse_lines("# ajustes\nservidor geofon.gfz-potsdam.de 18000\nestacion PB06 CX BHZ\nestacion PB03 CX BHZ\n\nhora chile\nhora  utc  \n")
@@ -129,10 +129,10 @@ fn correr(t: testing.Test) -> Result<i32> {
 
 fn main() -> i32 {
     let t = testing.new("lib/config")
-    let r = correr(t)
+    let r = run(t)
     match r {
-        Ok(codigo) => {
-            return codigo
+        Ok(code) => {
+            return code
         }
         Err(e) => {
             print("ERROR: " + e)

@@ -15,15 +15,15 @@ fn main() -> i32 {
         print(s)
     }
     print("entre " + to_str(m(animation.interpolate(10.0, 20.0, 0.25, animation.ease_out_quad()))) + " " + to_str(m(animation.interpolate(5.0, 0.0 - 5.0, 0.5, animation.smoothstep()))))
-    for modo in 0..3 {
+    for mode in 0..3 {
         let tw = animation.tween(100.0, 300.0, 400, animation.ease_in_out_cubic())
-        if modo == 1 {
+        if mode == 1 {
             animation.repeat(tw, true)
         }
-        if modo == 2 {
+        if mode == 2 {
             animation.ping_pong(tw, true)
         }
-        let mut s = "tween " + to_str(modo) + ":"
+        let mut s = "tween " + to_str(mode) + ":"
         for i in 0..60 {
             animation.advance(tw, (i * 37 + 11) % 50)
             s = s + " " + to_str(m(animation.value(tw)))
@@ -42,16 +42,16 @@ fn main() -> i32 {
     animation.reset(tw)
     animation.advance(tw, 300)
     print("progreso " + to_str(m(animation.progress(tw))))
-    let cero = animation.tween(7.0, 9.0, 0, animation.linear())
-    print("cero " + to_str(m(animation.value(cero))) + " " + to_str(animation.finished(cero)))
-    animation.advance(cero, 3)
-    print("cero " + to_str(m(animation.value(cero))) + " " + to_str(animation.finished(cero)))
-    let salto = animation.tween(0.0, 100.0, 100, animation.linear())
-    animation.ping_pong(salto, true)
-    animation.advance(salto, 270)
-    print("salto " + to_str(m(animation.value(salto))))
-    animation.advance(salto, 100)
-    print("salto " + to_str(m(animation.value(salto))))
+    let zero = animation.tween(7.0, 9.0, 0, animation.linear())
+    print("cero " + to_str(m(animation.value(zero))) + " " + to_str(animation.finished(zero)))
+    animation.advance(zero, 3)
+    print("cero " + to_str(m(animation.value(zero))) + " " + to_str(animation.finished(zero)))
+    let jump = animation.tween(0.0, 100.0, 100, animation.linear())
+    animation.ping_pong(jump, true)
+    animation.advance(jump, 270)
+    print("salto " + to_str(m(animation.value(jump))))
+    animation.advance(jump, 100)
+    print("salto " + to_str(m(animation.value(jump))))
     animation.reset(tw)
     print("reinicio " + to_str(m(animation.value(tw))) + " " + to_str(animation.finished(tw)))
     return 0

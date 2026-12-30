@@ -47,7 +47,7 @@ static void scar_shared_decref(ScarShared *t) {
 }
 
 static inline uint64_t scar_shared_read(ScarShared *t, int32_t i) {
-#ifndef SCAR_FAST
+#ifndef SCAR_NO_INDEX_CHECK
     if (i < 0 || i >= t->n) {
         @@PANIC@@(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), i, t->n);
     }
@@ -59,7 +59,7 @@ static inline uint64_t scar_shared_read(ScarShared *t, int32_t i) {
 // while the program goes on (a chess engine asks for it when making the move and
 // reads it later, in the child node). It reads and writes nothing.
 static inline void scar_shared_prefetch(ScarShared *t, int32_t i) {
-#ifndef SCAR_FAST
+#ifndef SCAR_NO_INDEX_CHECK
     if (i < 0 || i >= t->n) {
         @@PANIC@@(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), i, t->n);
     }
@@ -68,7 +68,7 @@ static inline void scar_shared_prefetch(ScarShared *t, int32_t i) {
 }
 
 static inline void scar_shared_put(ScarShared *t, int32_t i, uint64_t x) {
-#ifndef SCAR_FAST
+#ifndef SCAR_NO_INDEX_CHECK
     if (i < 0 || i >= t->n) {
         @@PANIC@@(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), i, t->n);
     }
@@ -99,7 +99,7 @@ static inline void scar_shared_put(ScarShared *t, int32_t i, uint64_t x) {
 #endif
 
 static inline void scar_shared_check_pair(ScarShared *t, int32_t i, const char *what) {
-#ifndef SCAR_FAST
+#ifndef SCAR_NO_INDEX_CHECK
     if ((i & 1) != 0 || i < 0 || i >= t->n - 1) {
         @@PANIC@@(SCAR_TR("%s: the index must be even and have another one after it: %d (length %d)", "%s: el índice tiene que ser par y tener otro después: %d (longitud %d)"), what, i, t->n);
     }

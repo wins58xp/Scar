@@ -57,7 +57,7 @@ static int scar_lightweight = 0;
 #endif
 
 #ifndef SCAR_UCONTEXT_SWITCH
-void scar_switch(void **guardar_sp, void *new_sp);
+void scar_switch(void **save_sp, void *new_sp);
 void scar_trampoline(void);
 #if defined(__x86_64__)
 // saves the registers the convention requires to preserve (and the floating
@@ -183,6 +183,9 @@ typedef struct ScarFiber {
     struct ScarFiber *park_next, *park_prev;
     // the runtime's "per thread" state that really belongs to each task
     void *tls_ctx;
+    ScarFrame *tls_frame;
+    const ScarFnInfo *tls_leaf;
+    int32_t tls_leaf_line;
     void *tls_live;
     int tls_n_live, tls_cap_live;
     uint64_t tls_rand[3];
@@ -309,7 +312,7 @@ void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 
 // ---- queues ----
 static void scar_worker_create_if_needed(void);
-static void scar_worker_create(int forzar);
+static void scar_worker_create(int force);
 static void scar_yield_to_scheduler(void (*after)(void *), void *arg);
 
 // There is new work in a queue: if a worker is sleeping, it is woken up; if
@@ -1186,10 +1189,10 @@ static void *scar_loop_worker(void *p) {
 static void scar_worker_create_if_needed(void) { scar_worker_create(0); }
 // force: even if as many as cores are already running (used by the move off worker 0, which
 // needs at least one other thread)
-static void scar_worker_create(int forzar) {
+static void scar_worker_create(int force) {
     pthread_mutex_lock(&scar_worker_create_mu);
     int i = atomic_load(&scar_workers_created);
-    if (i < SCAR_MAX_WORKERS && (forzar || i - atomic_load(&scar_workers_blocked) < scar_n_workers)) {
+    if (i < SCAR_MAX_WORKERS && (force || i - atomic_load(&scar_workers_blocked) < scar_n_workers)) {
         scar_workers[i].id = i;
         pthread_mutex_init(&scar_workers[i].sleep_mu, NULL);
         pthread_cond_init(&scar_workers[i].sleep_cv, &scar_cond_mono_attr);

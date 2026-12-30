@@ -5,7 +5,7 @@ static void scar_i64_overflow(int64_t a, const char* op, int64_t b) {
 }
 static inline int64_t scar_ladd(int64_t a, int64_t b) {
     int64_t r;
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INT_CHECK
     r = (int64_t)((uint64_t)a + (uint64_t)b);  // scar build --fast: unchecked
 #else
     if (__builtin_expect(__builtin_add_overflow(a, b, &r), 0)) scar_i64_overflow(a, "+", b);
@@ -14,7 +14,7 @@ static inline int64_t scar_ladd(int64_t a, int64_t b) {
 }
 static inline int64_t scar_lsub(int64_t a, int64_t b) {
     int64_t r;
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INT_CHECK
     r = (int64_t)((uint64_t)a - (uint64_t)b);  // scar build --fast: unchecked
 #else
     if (__builtin_expect(__builtin_sub_overflow(a, b, &r), 0)) scar_i64_overflow(a, "-", b);
@@ -23,7 +23,7 @@ static inline int64_t scar_lsub(int64_t a, int64_t b) {
 }
 static inline int64_t scar_lmul(int64_t a, int64_t b) {
     int64_t r;
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INT_CHECK
     r = (int64_t)((uint64_t)a * (uint64_t)b);  // scar build --fast: unchecked
 #else
     if (__builtin_expect(__builtin_mul_overflow(a, b, &r), 0)) scar_i64_overflow(a, "*", b);
@@ -31,7 +31,7 @@ static inline int64_t scar_lmul(int64_t a, int64_t b) {
     return r;
 }
 static inline int64_t scar_lneg(int64_t a) {
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INT_CHECK
     return (int64_t)(0u - (uint64_t)a);  // scar build --fast: unchecked
 #else
     if (__builtin_expect(a == INT64_MIN, 0)) scar_i64_overflow(0, "-", a);

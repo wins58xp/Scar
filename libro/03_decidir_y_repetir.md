@@ -4,10 +4,10 @@
 
 ```scar
 fn main() {
-    let temperatura = 31
-    if temperatura > 30 {
+    let temperature = 31
+    if temperature > 30 {
         print("hace calor")
-    } else if temperatura < 10 {
+    } else if temperature < 10 {
         print("hace frío")
     } else {
         print("está agradable")
@@ -31,13 +31,13 @@ corre. Así no hace falta una variable `mut` que se asigna en cada rama:
 fn main() {
     let n = 7
     let paridad = if n % 2 == 0 { "par" } else { "impar" }
-    let grande = if n > 5 {
-        let doble = n * 2
-        doble + 1          # la rama vale esto
+    let large = if n > 5 {
+        let double = n * 2
+        double + 1          # la rama vale esto
     } else {
         0
     }
-    print(paridad, grande)
+    print(paridad, large)
 }
 ```
 
@@ -102,12 +102,12 @@ loops se anidan sin reglas especiales:
 
 ```scar
 fn main() {
-    for fila in 1..4 {
-        let mut linea = ""
+    for row in 1..4 {
+        let mut line = ""
         for col in 1..4 {
-            linea = linea + to_str(fila * col) + " "
+            line = line + to_str(row * col) + " "
         }
-        print(linea)
+        print(line)
     }
 }
 ```

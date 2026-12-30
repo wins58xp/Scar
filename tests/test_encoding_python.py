@@ -3,7 +3,7 @@
     python3 tests/test_encoding_python.py
 
 Python inventa datos al azar (largos justo en los bordes del relleno de los hashes: 0, 1,
-55, 56, 57, 63, 64, 65, 119, 120, 128 bytes y otros de miles) y los escribe en casos.json.
+55, 56, 57, 63, 64, 65, 119, 120, 128 bytes y otros de miles) y los escribe en cases.json.
 tests/encoding_python.scar los procesa con lib/encoding y Python los repite por su cuenta:
 
   - hexadecimal y base64 (normal y de URL, con y sin relleno), y su ida y vuelta;
@@ -79,30 +79,30 @@ def random_cases(rng):
     def bytes_(n):
         return bytes(rng.randrange(256) for _ in range(n))
 
-    c = dict(datos=[], decodificar=[], textos=[], urls=[], utf8=[], uuid=[])
+    c = {"data": [], "decode": [], "texts": [], "urls": [], "utf8": [], "uuid": []}
     lengths = [0, 1, 2, 3, 4, 5, 55, 56, 57, 63, 64, 65, 111, 112, 119, 120, 121, 127, 128, 129, 191, 192, 255, 256, 1000, 4096, 10000]
     keys_ = [0, 1, 8, 20, 32, 63, 64, 65, 100, 200]
     for i, n in enumerate(lengths):
-        c["datos"].append(dict(x=bytes_(n).hex(), clave=bytes_(keys_[i % len(keys_)]).hex()))
+        c["data"].append({"x": bytes_(n).hex(), "key": bytes_(keys_[i % len(keys_)]).hex()})
     # los vectores clásicos: "abc", "" y la clave de RFC 4231
-    c["datos"].append(dict(x=b"abc".hex(), clave=b"Jefe".hex()))
-    c["datos"].append(dict(x=b"what do ya want for nothing?".hex(), clave=b"Jefe".hex()))
-    c["datos"].append(dict(x=(b"a" * 1000).hex(), clave=(b"\xaa" * 131).hex()))
-    c["datos"].append(dict(x=bytes(range(256)).hex(), clave=bytes(range(256)).hex()))
+    c["data"].append({"x": b"abc".hex(), "key": b"Jefe".hex()})
+    c["data"].append({"x": b"what do ya want for nothing?".hex(), "key": b"Jefe".hex()})
+    c["data"].append({"x": (b"a" * 1000).hex(), "key": (b"\xaa" * 131).hex()})
+    c["data"].append({"x": bytes(range(256)).hex(), "key": bytes(range(256)).hex()})
     for _ in range(30):
-        c["datos"].append(dict(x=bytes_(rng.randint(0, 200)).hex(), clave=bytes_(rng.randint(0, 150)).hex()))
+        c["data"].append({"x": bytes_(rng.randint(0, 200)).hex(), "key": bytes_(rng.randint(0, 150)).hex()})
 
     # decodificar: textos buenos (de verdad codificados) y malos
     for _ in range(40):
         d = bytes_(rng.randint(0, 40))
-        c["decodificar"].append(dict(t=base64.b64encode(d).decode()))
-        c["decodificar"].append(dict(t=base64.urlsafe_b64encode(d).decode().rstrip("=")))
-        c["decodificar"].append(dict(t=d.hex().upper() if rng.random() < 0.5 else d.hex()))
+        c["decode"].append(dict(t=base64.b64encode(d).decode()))
+        c["decode"].append(dict(t=base64.urlsafe_b64encode(d).decode().rstrip("=")))
+        c["decode"].append(dict(t=d.hex().upper() if rng.random() < 0.5 else d.hex()))
     bad_ones = ["QR==", "QQ=", "QQ", "Q", "QUJD=", "QUJD====", "QU JD", "QUJD\n", "====", "=", "QQ==QQ==", "AA==A", "a+/b",
              "a-_b", "a+_b", "zz", "0", "abc", "abcd", "ab=c", "é", "YQ==", "YWI=", "YWJj", "YQ", "YWI", "gg", "0g", "A", "",
              " 61", "61 62", "6162 ", "G1", "0x61", "+61"]
     for t in bad_ones:
-        c["decodificar"].append(dict(t=t))
+        c["decode"].append(dict(t=t))
 
     texts = ["", "a", "hola mundo", "año 2026 / niño & niña = ¿qué? ¡sí!", "a+b=c&d=e", "100% seguro", "~._-", "ñandú", "日本語のテキスト",
               "emoji 😀 y 🇨🇱", "tab\ty salto\nde línea", "caracteres reservados :/?#[]@!$&'()*+,;=", "ÁÉÍÓÚ áéíóú ü Ü", " espacio duro", "€ 5",
@@ -110,7 +110,7 @@ def random_cases(rng):
     for _ in range(40):
         alphabet = "abcXYZ 019%&=+/?#ñáé日😀~._-"
         texts.append("".join(rng.choice(alphabet) for _ in range(rng.randint(0, 25))))
-    c["textos"] = texts
+    c["texts"] = texts
 
     urls = ["", "abc", "a%20b", "a+b", "%41%42%43", "%c3%b1", "%C3%B1", "100%", "%", "%4", "%zz", "%e6%97%a5%e6%9c%ac", "%ff", "%c3", "%c0%80",
             "%ed%a0%80", "%f4%90%80%80", "a%2Bb+c", "ñ%C3%B1", "x%00y", "%25%32%35"]
@@ -151,7 +151,7 @@ def main():
     rng = random.Random(21)
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/encoding_python.scar", "-o", binary],
@@ -176,8 +176,8 @@ def main():
         if g != expected_:
             errors_.append(f"{tag_} {k}: salió {g!r:.80} y se esperaba {expected_!r:.80}")
 
-    for k, c in enumerate(cases["datos"]):
-        x, key_ = bytes.fromhex(c["x"]), bytes.fromhex(c["clave"])
+    for k, c in enumerate(cases["data"]):
+        x, key_ = bytes.fromhex(c["x"]), bytes.fromhex(c["key"])
         equal("HEX", k, x.hex())
         equal("B64", k, base64.b64encode(x).decode())
         equal("B64U", k, base64.urlsafe_b64encode(x).decode())
@@ -194,13 +194,13 @@ def main():
         equal("VUELTAB64U", k, "OK:" + x.hex())
         equal("VUELTAHEX", k, "OK:" + x.hex())
 
-    for k, c in enumerate(cases["decodificar"]):
+    for k, c in enumerate(cases["decode"]):
         t = c["t"]
         equal("DB64", k, ok(reference_b64(t, False)))
         equal("DB64U", k, ok(reference_b64(t, True)))
         equal("DHEX", k, ok(reference_hex(t)))
 
-    for k, t in enumerate(cases["textos"]):
+    for k, t in enumerate(cases["texts"]):
         equal("UTF8", k, t.encode("utf-8").hex())
         equal("URL", k, quote(t, safe=""))
         equal("URLP", k, quote_plus(t, safe=""))
@@ -224,8 +224,8 @@ def main():
         equal("UUID", k, "OK:" + str(uuid.UUID(bytes=b, version=4)) if len(b) == 16 else "ERR")
 
     u0, u1 = got.get(("UUIDAZAR", 0), ""), got.get(("UUIDAZAR", 1), "")
-    patron = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
-    if not (re.fullmatch(patron, u0) and re.fullmatch(patron, u1)) or u0 == u1:
+    pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+    if not (re.fullmatch(pattern, u0) and re.fullmatch(pattern, u1)) or u0 == u1:
         errors_.append(f"uuid4 al azar: {u0!r} y {u1!r}")
 
     if errors_:

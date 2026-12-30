@@ -1,8 +1,8 @@
 # lib/dashboard (dashboard sobre lib/gui): tarjetas de indicador, medidores,
 # barras de nivel, semáforos, mini gráfico, botones grandes e interruptor. El guion
-# (gui/302_dashboard.guion) hace clic en un botón grande y en el interruptor; la salida dice
+# (gui/302_dashboard.script) hace clic en un botón grande y en el interruptor; la salida dice
 # qué pasó. Con SCAR_SDL_CAPTURE=captura.bmp queda una foto de la ventana para mirarla.
-# ci-env: SCAR_SDL_GUION=./gui/302_dashboard.guion
+# ci-env: SCAR_SDL_SCRIPT=./gui/302_dashboard.script
 # ci-env: SCAR_SDL_MAX_FRAMES=8
 use "gui"
 use "dashboard"
@@ -14,8 +14,8 @@ fn main() {
     for i in 0..40 {
         gui.series_add(hist, 20.0 + 8.0 * sin(to_f64(i) * 0.4) + to_f64(i % 5))
     }
-    let mut alarma = false
-    let mut reinicios = 0
+    let mut alarm = false
+    let mut restarts = 0
     while gui.is_open(ui) {
         dashboard.header(ui, "Red sísmica", "Estaciones CX · actualizado hace 3 s")
         gui.row(ui)
@@ -45,16 +45,16 @@ fn main() {
         dashboard.sparkline(ui, 0, 70, hist, dashboard.violet())
         gui.row(ui)
         if dashboard.big_button(ui, 220, 64, "Reiniciar", "las 22 estaciones", dashboard.red()) {
-            reinicios = reinicios + 1
-            print("reiniciar", reinicios)
+            restarts = restarts + 1
+            print("reiniciar", restarts)
         }
         dashboard.big_button(ui, 220, 64, "Exportar", "CSV de hoy", -1)
         gui.end_row(ui)
-        let a = dashboard.toggle(ui, "Alarma sonora", alarma)
-        if a != alarma {
-            alarma = a
-            print("alarma", alarma)
+        let a = dashboard.toggle(ui, "Alarma sonora", alarm)
+        if a != alarm {
+            alarm = a
+            print("alarma", alarm)
         }
     }
-    print("fin", reinicios, alarma)
+    print("fin", restarts, alarm)
 }

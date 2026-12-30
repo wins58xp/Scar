@@ -3,8 +3,8 @@ paquete desde C6, antes runtime_c.py: los mixins lo importan como runtime_c).
 
 Cada archivo de native/runtime/ es un trozo de C tal cual sale en el .c
 generado. Donde el texto depende de cómo se compila el programa (con tasks o
-sin, el tipo de un Vec, ...) lleva una marca @@NOMBRE@@ que el codegen
-reemplaza al pegarlo: template_text("archivo", NOMBRE=valor).
+sin, el tipo de un Vec, ...) lleva una marca @@NAME@@ que el codegen
+reemplaza al pegarlo: template_text("archivo", NAME=valor).
 
 El archivo termina con un salto de línea que no es parte del C (así los
 editores no lo cambian al guardar): template_text() lo saca. Cualquier otro cambio

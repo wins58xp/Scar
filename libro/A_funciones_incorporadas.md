@@ -102,6 +102,7 @@ Todas siguen las reglas de `f64` (IEEE 754): un resultado fuera de rango es
 | `arg(i: i32) -> Option<str>` | el argumento número `i` del programa, desde 0 (§1.6) |
 | `pin_core(k: i32)` | la tarea que la llama corre siempre en el núcleo `k` del procesador (capítulo 9); en `scar run` no hace nada |
 | `pin_free_core() -> i32` | como `pin_core`, en un núcleo que ninguna otra tarea ni otro programa tenga; da cuál, o -1 si no queda ninguno (en `scar run`, -1) |
+| `cpu_count() -> i32` | los núcleos que el programa puede usar (los mismos que reparte entre las tareas); al menos 1 |
 | `now() -> f64` | segundos de un reloj monotónico: sirve para restar dos lecturas y medir una duración, no como fecha |
 | `sleep(s: f64)` | espera `s` segundos (admite fracciones); si la tarea se cancela, se despierta |
 | `panic(m: str)` | termina la tarea con el mensaje `m`, en cascada hasta `main` (código de salida 1); cuenta como salida para "todos los caminos terminan en `return`" (§5.8) |

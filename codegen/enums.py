@@ -233,7 +233,7 @@ class EnumsGen:
             while isinstance(root, FieldAccess):
                 root = root.obj
             if isinstance(root, Ident) and self._root_with_owned_fields(root.name):
-                self._enum_view(stmt.name, ("dato", code, self._payload_empty(ty)))
+                self._enum_view(stmt.name, ("payload", code, self._payload_empty(ty)))
         if self.owner_stack:
             self._decl_frame[stmt.name] = len(self.owner_stack) - 1
 

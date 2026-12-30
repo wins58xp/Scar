@@ -1,4 +1,4 @@
-    TaskContext __scar_root = { .name = "@@NOMBRE@@" };
+    TaskContext __scar_root = { .name = "@@NAME@@" };
     atomic_init(&__scar_root.cancelled, 0);
     atomic_init(&__scar_root.panicked, 0);
     atomic_init(&__scar_root.joined, 0);

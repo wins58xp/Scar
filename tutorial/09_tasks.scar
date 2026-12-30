@@ -5,42 +5,42 @@
 # Tres tareas trabajadoras leen números de un mismo canal y suman sus
 # cuadrados; main reparte el trabajo, cierra el canal y junta los resultados.
 
-struct Resultado {
-    trabajadora: i32
-    procesados: i32
-    suma: i64
+struct Outcome {
+    worker: i32
+    processed: i32
+    total_sum: i64
 }
 
-task trabajar(id: i32, entrada: Chan<i32>) -> Resultado {
-    let r = Resultado { trabajadora: id, procesados: 0, suma: 0 }
-    while let Some(n) = entrada.recv() {
-        r.procesados = r.procesados + 1
-        r.suma = r.suma + to_i64(n) * to_i64(n)
+task work(id: i32, input: Chan<i32>) -> Outcome {
+    let r = Outcome { worker: id, processed: 0, total_sum: 0 }
+    while let Some(n) = input.recv() {
+        r.processed = r.processed + 1
+        r.total_sum = r.total_sum + to_i64(n) * to_i64(n)
     }
     return r
 }
 
 fn main() {
-    let trabajo: Chan<i32> = chan_new(100)    # con capacidad: send espera si está lleno
+    let job: Chan<i32> = chan_new(100)    # con capacidad: send espera si está lleno
 
-    let equipo: Vec<Task<Resultado>> = vec_new()
+    let team: Vec<Task<Outcome>> = vec_new()
     for id in 1..4 {
-        equipo.push(spawn trabajar(id, trabajo))
+        team.push(spawn work(id, job))
     }
 
     for n in 1..1001 {
-        trabajo.send(n)
+        job.send(n)
     }
-    trabajo.close()                           # ya no llega nada más
+    job.close()                           # ya no llega nada más
 
     let mut total: i64 = 0
-    let mut procesados = 0
-    while let Some(t) = equipo.pop() {
+    let mut processed = 0
+    while let Some(t) = team.pop() {
         let r = t.join()
-        total = total + r.suma
-        procesados = procesados + r.procesados
+        total = total + r.total_sum
+        processed = processed + r.processed
     }
     # cuánto hizo cada una depende de quién llegó primero; el total, no
-    print("procesados:", procesados)
+    print("procesados:", processed)
     print("suma de los cuadrados del 1 al 1000:", total)
 }

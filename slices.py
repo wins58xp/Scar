@@ -87,7 +87,7 @@ def real_sources(cam, ped):
     return out
 
 
-def _resolver(cam, over, depth=0):
+def _resolve(cam, over, depth=0):
     """`cam` dicho desde lo que de verdad mira: si su raíz es un portador (una
     variable que guarda pedazos, 2.5c) y el camino entra por uno de esos pedazos,
     es el Vec que el pedazo mira."""
@@ -109,7 +109,7 @@ def real_sources_port(cam, port, depth=0):
             rest = g[len(path):]
             if rest and rest[0][0] == IDX:
                 rest = ((IDX, None),) + rest[1:]
-            for base in _resolver(main_source, who.over, depth + 1):
+            for base in _resolve(main_source, who.over, depth + 1):
                 if base + rest not in out:
                     out.append(base + rest)
     # (el lugar mismo también: antes de guardar un pedazo ahí, `c.w` era un Vec
@@ -152,7 +152,7 @@ def real_paths(expr, cam=None):
     if ped is not None:
         out = []
         for c in real_sources(cam, ped):
-            for x in _resolver(c, ped.over):
+            for x in _resolve(c, ped.over):
                 if x not in out:
                     out.append(x)
         return out
@@ -173,16 +173,16 @@ def _index_segment(i):
 
 
 def has_index(c):
-    return any(seg[0] == IDX for seg in c[1:])
+    return any(part[0] == IDX for part in c[1:])
 
 
 def path_text(c):
     out = c[0]
-    for seg in c[1:]:
-        if seg[0] == IDX:
-            out += "[i]" if seg[1] is None else f"[{seg[1]}]"
+    for part in c[1:]:
+        if part[0] == IDX:
+            out += "[i]" if part[1] is None else f"[{part[1]}]"
         else:
-            out += "." + seg[1]
+            out += "." + part[1]
     return out
 
 
@@ -279,7 +279,7 @@ class _Slice(_Note):
     def real_sources_of(self):
         out = []
         for f, _ in self.sources_list:
-            for c in _resolver(f, self.over):
+            for c in _resolve(f, self.over):
                 if c not in out:
                     out.append(c)
         return out
@@ -291,21 +291,21 @@ class _Slice(_Note):
 
 
 # contextos de un lugar
-_READS = ("lee",)
+_READS = ("reads",)
 
 
 class _Walk:
     """Recorre sentencias y avisa de cada lugar (variable, campo, elemento) con
     lo que se hace con él: `uso(nodo, camino, contexto)`. Los contextos:
-    ("lee",), ("metodo", llamada), ("arg_metodo", llamada, j), ("arg_fn",
-    llamada, j), ("pedazo", nodo, contexto del pedazo), ("destino", sentencia),
-    ("devuelve", sentencia) y ("valor", padre) para todo lo demás."""
+    ("reads",), ("method_of", llamada), ("method_arg", llamada, j), ("fn_arg",
+    llamada, j), ("cut", nodo, contexto del pedazo), ("target_of", sentencia),
+    ("returned", sentencia) y ("used", padre) para todo lo demás."""
     root = None  # si se sigue una sola variable: otra con su nombre corta el recorrido
 
     def on_use(self, node, cam, ctx):
         raise NotImplementedError
 
-    tapada = 0   # > 0: adentro de un bloque donde otra variable tapa a la raíz
+    shadowed = 0   # > 0: adentro de un bloque donde otra variable tapa a la raíz
     still_shadowed = False  # seguir mirando igual (por los otros nombres del mismo lugar)
 
     def walk_statements(self, stmts):
@@ -318,9 +318,9 @@ class _Walk:
                     return
                 if not shadowed:
                     shadowed = True
-                    self.tapada += 1
+                    self.shadowed += 1
         if shadowed:
-            self.tapada -= 1
+            self.shadowed -= 1
 
     def _indices_of(self, node):
         """Las expresiones de los índices de un lugar (`i` en `m[i].pesos`)."""
@@ -345,14 +345,14 @@ class _Walk:
             self.walk_statements(node.stmts)
             return
         if isinstance(node, LetStmt):
-            self.look(node.expr, ("valor", node))
+            self.look(node.expr, ("used", node))
             return
         if isinstance(node, AssignStmt):
-            self.look(node.target, ("destino", node))
-            self.look(node.expr, ("valor", node))
+            self.look(node.target, ("target_of", node))
+            self.look(node.expr, ("used", node))
             return
         if isinstance(node, ReturnStmt):
-            self.look(node.expr, ("devuelve", node))
+            self.look(node.expr, ("returned", node))
             return
         if isinstance(node, ExprStmt):
             self.look(node.expr, _READS)
@@ -369,12 +369,12 @@ class _Walk:
             if self.root is None or node.var != self.root:
                 self.look(node.body, _READS)
             elif self.still_shadowed:
-                self.tapada += 1
+                self.shadowed += 1
                 self.look(node.body, _READS)
-                self.tapada -= 1
+                self.shadowed -= 1
             return
         if isinstance(node, SliceExpr):
-            self.look(node.obj, ("pedazo", node, ctx))
+            self.look(node.obj, ("cut", node, ctx))
             self.look(node.from_pos, _READS)
             self.look(node.to_pos, _READS)
             return
@@ -382,22 +382,22 @@ class _Walk:
             cam = path_of(node.obj) if node.method in ("set", "replace") and node.args else None
             if cam is not None:
                 # `x.set(i, valor)` (y `x[i] = valor`) es asignarle al lugar x[i]
-                self.on_use(node.obj, cam + (_index_segment(node.args[0]),), ("destino", node))
+                self.on_use(node.obj, cam + (_index_segment(node.args[0]),), ("target_of", node))
                 self._indices_of(node.obj)
             else:
-                self.look(node.obj, ("metodo", node))
+                self.look(node.obj, ("method_of", node))
             for j, a in enumerate(node.args):
-                self.look(a, ("arg_metodo", node, j))
+                self.look(a, ("method_arg", node, j))
             return
         if isinstance(node, SpawnExpr) and isinstance(node.call, Call):
             for j, a in enumerate(node.call.args):
-                self.look(a, _READS if j in node.lent else ("arg_fn", node.call, j))
+                self.look(a, _READS if j in node.lent else ("fn_arg", node.call, j))
             return
         if isinstance(node, Call):
             if not isinstance(node.callee, Ident):
-                self.look(node.callee, ("valor", node))
+                self.look(node.callee, ("used", node))
             for j, a in enumerate(node.args):
-                self.look(a, ("arg_fn", node, j))
+                self.look(a, ("fn_arg", node, j))
             return
         if isinstance(node, (PrintExpr, BinOp, UnaryOp)):
             for h in child_nodes(node):
@@ -408,7 +408,7 @@ class _Walk:
         for h in child_nodes(node):
             # un bloque adentro (una rama de un match, de un if que da valor) no
             # es un valor: sus sentencias se miran como cualquiera
-            self.look(h, _READS if isinstance(h, Block) else ("valor", node))
+            self.look(h, _READS if isinstance(h, Block) else ("used", node))
 
 
 class _FixedOnly(_Walk):
@@ -417,22 +417,22 @@ class _FixedOnly(_Walk):
 
     def __init__(self, name, vec_fixed):
         self.name_str = name
-        self.vec_fijos = vec_fixed
+        self.fixed_vecs = vec_fixed
         self.fixed = True
 
     def on_use(self, node, cam, ctx):
         if cam[0] != self.name_str or len(cam) > 1:
             return
-        que = ctx[0]
-        if que in ("lee", "pedazo"):
+        what = ctx[0]
+        if what in ("reads", "cut"):
             return
-        if que == "metodo" and ctx[1].method in FIXED_METHODS:
+        if what == "method_of" and ctx[1].method in FIXED_METHODS:
             return
-        if que == "arg_metodo" and vec_arg_is_read(ctx[1].method, ctx[2]):
+        if what == "method_arg" and vec_arg_is_read(ctx[1].method, ctx[2]):
             return
-        if que == "arg_fn" and isinstance(ctx[1].callee, Ident) \
+        if what == "fn_arg" and isinstance(ctx[1].callee, Ident) \
                 and not getattr(ctx[1], "_callee_is_local", False) \
-                and ctx[2] in self.vec_fijos.get(ctx[1].callee.name, ()):
+                and ctx[2] in self.fixed_vecs.get(ctx[1].callee.name, ()):
             return
         self.fixed = False
 
@@ -446,7 +446,7 @@ class _Carrier(_Note):
     lo que guardó o va a guardar, todo el tiempo que se usa."""
     __slots__ = ("name_str", "line_no", "rest", "direct", "includes", "alias", "over",
                  "by_for", "text_str", "mutable", "by_call")
-    es_portador = True
+    is_carrier = True
 
     def __init__(self, name, line, rest):
         self.name_str = name
@@ -473,7 +473,7 @@ class _Carrier(_Note):
     def real_sources_of(self):
         out = []
         for _, f, _, q in self.routes():
-            for c in _resolver(f, q.over):
+            for c in _resolve(f, q.over):
                 if c not in out:
                     out.append(c)
         return out
@@ -523,24 +523,24 @@ class _Carried(_Walk):
                 return self._rule(node, cam, ctx)
 
     def _rule(self, node, cam, ctx):
-        que = ctx[0]
-        if que == "pedazo" and ctx[2][0] == "arg_fn":
+        what = ctx[0]
+        if what == "cut" and ctx[2][0] == "fn_arg":
             ctx = ctx[2]    # `f(red[0..2])`: como pasarle red
-            que = "arg_fn"
-        if que in ("lee", "pedazo"):
+            what = "fn_arg"
+        if what in ("reads", "cut"):
             return
-        if que == "destino":
+        if what == "target_of":
             if isinstance(ctx[1], MethodCall) and ctx[1].method == "replace":
                 return self.error(node, cam, tr("with .replace() one of those that keep a slice would come out of there",
                     "con .replace() saldría de ahí uno de los que guardan un pedazo"))
             return
-        if que == "metodo":
+        if what == "method_of":
             m = ctx[1].method
             if m in ("len", "push", "get"):
                 return
             return self.error(node, cam, tr(f"no .{m}() is done on it",
                 f"no se le hace .{m}()"))
-        if que == "arg_fn":
+        if what == "fn_arg":
             call, j = ctx[1], ctx[2]
             fname = call.callee.name if isinstance(call.callee, Ident) else None
             if fname is not None and not self.rev.is_variable(fname, call) \
@@ -551,11 +551,11 @@ class _Carried(_Walk):
                               f"length of something inside or keep it",
                 f"no se le pasa a {fname or 'esa función'}(), que podría cambiarle el "
                               f"largo a algo de adentro o quedarse con él") + (f" ({because})" if because else ""))
-        if que in ("valor", "arg_metodo", "devuelve") and getattr(node, "_move_ok", False):
+        if what in ("used", "method_arg", "returned") and getattr(node, "_move_ok", False):
             # se mueve a otra variable de la fn, que pasa a guardar lo mismo; o se
             # devuelve entera, y quien llama la recibe sabiendo qué guarda
             return
-        if que == "devuelve":
+        if what == "returned":
             return self.error(node, cam, tr("it is returned whole ('return c'), not a part",
                 "se devuelve entera ('return c'), no una parte"))
         return self.error(node, cam, tr("it is not sent to a task or through a channel, nor stored in something that is not "
@@ -563,23 +563,23 @@ class _Carried(_Walk):
             "no se manda a una tarea ni por un canal, ni se guarda en algo que no "
                           "sea una variable de esta fn"))
 
-    def error(self, node, cam, que):
+    def error(self, node, cam, what):
         p = self.p
         who = _use_text(node, cam)
-        de = "', '".join(path_text(c) for c in p.real_sources_of()[:3])
+        source = "', '".join(path_text(c) for c in p.real_sources_of()[:3])
         if p.by_call:
-            subject = tr(f"what {p.by_call}() returns keeps slices of '{de}' (line {p.line_no})",
-                f"lo que devuelve {p.by_call}() guarda pedazos de '{de}' (línea {p.line_no})")
+            subject = tr(f"what {p.by_call}() returns keeps slices of '{source}' (line {p.line_no})",
+                f"lo que devuelve {p.by_call}() guarda pedazos de '{source}' (línea {p.line_no})")
         else:
-            subject = (tr(f"'{who}' keeps slices of '{de}'",
-                f"'{who}' guarda pedazos de '{de}'")
+            subject = (tr(f"'{who}' keeps slices of '{source}'",
+                f"'{who}' guarda pedazos de '{source}'")
                       + (tr(f" ('{p.name_str}', line {p.line_no})",
                           f" ('{p.name_str}', línea {p.line_no})") if who != p.name_str else tr(f" (line {p.line_no})",
                           f" (línea {p.line_no})")))
         self.rev.fail(subject
-                        + tr(f": {que}. What keeps a slice is used in the fn that builds it, and is lent to "
+                        + tr(f": {what}. What keeps a slice is used in the fn that builds it, and is lent to "
                         f"functions that only read or write its numbers",
-                            f": {que}. Lo que guarda un pedazo se usa en la fn que lo arma, y se presta a "
+                            f": {what}. Lo que guarda un pedazo se usa en la fn que lo arma, y se presta a "
                         f"funciones que solo leen o escriben sus números"), node)
 
 
@@ -601,10 +601,10 @@ class _Frozen(_Walk):
             # otro pedazo guardado puede ser otro nombre del mismo lugar:
             # `p[0]` con `let p = m[0..2]` es una fila de `m`
             r = root_of(node)
-            if self.tapada and getattr(r, "_view", None) is None and getattr(r, "_carry", None) is None:
+            if self.shadowed and getattr(r, "_view", None) is None and getattr(r, "_carry", None) is None:
                 return  # otra variable, que tapa a la del Vec de origen
             view = getattr(r, "_view", None)
-            if (view is not None and len(cam) == 1 and ctx[0] in ("destino", "valor")
+            if (view is not None and len(cam) == 1 and ctx[0] in ("target_of", "used")
                     and isinstance(ctx[1], AssignStmt) and getattr(ctx[1], "_reassigns_slice", False)):
                 return  # `p = q` / `p = w[..]`: cambia qué mira p, no toca el Vec (2.5a)
             if view is not None and len(cam) == 1 and all(len(f) == len(self.s) for f, _ in view.sources_list):
@@ -612,7 +612,7 @@ class _Frozen(_Walk):
             # de los caminos posibles, los que llegan a este Vec; si hay varios, el
             # más corto (lo que lo contiene pide más que el Vec mismo)
             possible = None
-            if ctx[0] == "destino" and isinstance(ctx[1], AssignStmt) and ctx[1].target is node:
+            if ctx[0] == "target_of" and isinstance(ctx[1], AssignStmt) and ctx[1].target is node:
                 possible = _field_with_slice(node, cam)
             if possible is None:
                 possible = real_paths(node, cam)
@@ -623,28 +623,28 @@ class _Frozen(_Walk):
         if not is_prefix(cam, self.s):
             return
         equal = len(cam) == len(self.s)
-        que = ctx[0]
-        if que == "lee":
+        what = ctx[0]
+        if what == "reads":
             return
-        if que == "metodo":
+        if what == "method_of":
             m = ctx[1].method
             if m in (FIXED_METHODS if equal else READING_METHODS):
                 return
-            return self.error(node, ("metodo", m, equal, cam))
-        if que == "arg_metodo":
+            return self.error(node, ("method_of", m, equal, cam))
+        if what == "method_arg":
             if vec_arg_is_read(ctx[1].method, ctx[2]):
                 return  # el otro lado de punto/acumular solo se lee
-            return self.error(node, ("valor", cam))
-        if que == "arg_fn":
+            return self.error(node, ("used", cam))
+        if what == "fn_arg":
             call, j = ctx[1], ctx[2]
             fname = call.callee.name if isinstance(call.callee, Ident) else None
             if fname is not None and not self.rev.is_variable(fname, call):
-                if equal and j in self.rev.vec_fijos.get(fname, ()):
+                if equal and j in self.rev.fixed_vecs.get(fname, ()):
                     return
                 if not self.is_slice and j in self.rev.still.get(fname, ()):
                     return  # la fn no le cambia el largo a nada de lo que recibe ahí
-            return self.error(node, ("arg_fn", fname, j, equal, cam))
-        if que == "pedazo":
+            return self.error(node, ("fn_arg", fname, j, equal, cam))
+        if what == "cut":
             if equal:
                 return  # otro pedazo del mismo Vec no le cambia el largo
             if getattr(ctx[1], "_from_for", None) and not self.is_slice:
@@ -653,28 +653,28 @@ class _Frozen(_Walk):
                 # así que lo que el cuerpo le haga a `x` se revisa acá mismo, uso
                 # por uso (`x.push(1)` choca; `x.len()` no)
                 return
-            return self.error(node, ("pedazo", ctx[1], cam))
-        if que == "devuelve" and not self.is_slice:
+            return self.error(node, ("cut", ctx[1], cam))
+        if what == "returned" and not self.is_slice:
             r = root_of(node)
             if r is not None and r.name == self.s[0] and getattr(r, "_view", None) is None:
                 return  # devolver el Vec mismo termina la fn: el pedazo ya no se usa
             # (por otro nombre no: `return c.w`, con `c.w` un pedazo guardado de este
             # Vec, devolvería una vista como si fuera un Vec propio)
-            return self.error(node, ("valor", cam))
-        if que == "devuelve" and self.rev.returns_view and len(cam) == 1:
+            return self.error(node, ("used", cam))
+        if what == "returned" and self.rev.returns_view and len(cam) == 1:
             return  # `return p` en una fn que devuelve pedazos de sus parámetros (2.5b)
-        if (que == "valor" and self.is_slice and len(cam) == 1 and isinstance(ctx[1], AssignStmt)
+        if (what == "used" and self.is_slice and len(cam) == 1 and isinstance(ctx[1], AssignStmt)
                 and getattr(ctx[1], "_reassigns_slice", False) and ctx[1].expr is node):
             return  # `p = q`: p mira lo mismo que q, y sus reglas valen para eso (2.5a)
-        if que == "destino":
+        if what == "target_of":
             if (self.is_slice and self.slice_ref.mutable and isinstance(ctx[1], AssignStmt)
                     and getattr(ctx[1], "_reassigns_slice", False) and len(cam) == 1):
                 return  # `p = w[c..d]` con `let mut p`: otro pedazo (2.5a)
             if (self.is_slice and not self.slice_ref.mutable and isinstance(ctx[1], AssignStmt)
                     and len(cam) == 1 and self._rhs_sources(ctx[1]) is not None):
                 return  # `p = w[c..d]` sin `mut`: el checker ya dice "declárala con 'let mut'"
-            return self.error(node, ("destino", isinstance(ctx[1], MethodCall), cam))
-        return self.error(node, ("valor", cam))
+            return self.error(node, ("target_of", isinstance(ctx[1], MethodCall), cam))
+        return self.error(node, ("used", cam))
 
     def _rhs_sources(self, assignment):
         """Lo que mira el lado derecho de `p = ...`, si es un pedazo (o None)."""
@@ -696,16 +696,16 @@ class _Frozen(_Walk):
                         f"(line {p.line_no})",
                     f"lo que devuelve {p.by_call}() es un pedazo de '{path_text(p.main_source)}' "
                         f"(línea {p.line_no})"))
-            if kind == "metodo":
+            if kind == "method_of":
                 msg = (tr(f"{base}, and a slice neither grows nor shrinks: .{reason[1]}() cannot be "
                        f"done on it",
                     f"{base}, y un pedazo no se agranda ni se achica: no se le puede hacer "
                        f".{reason[1]}()"))
-            elif kind == "arg_fn":
+            elif kind == "fn_arg":
                 msg = self.rev.arg_reason(reason[1], reason[2], is_slice=True) or \
                     tr(f"{base}: it cannot be passed to {reason[1] or 'that function'}()",
                         f"{base}: no se le puede pasar a {reason[1] or 'esa función'}()")
-            elif kind == "destino":
+            elif kind == "target_of":
                 msg = (tr(f"{base}: another slice is assigned to it only if it was declared with 'let mut {p.name_str} = ...', "
                        f"and what is assigned to it must be a slice ('{p.name_str} = w[a..b]')",
                     f"{base}: se le asigna otro pedazo solo si se declaró con 'let mut {p.name_str} = ...', "
@@ -722,34 +722,34 @@ class _Frozen(_Walk):
                        f"devolver, guardar en otro lado ni mover. Para una copia, arma un Vec nuevo con push"))
         else:
             cam = reason[-1]
-            de = p.text_str if p.text_str and self.s == p.main_source else path_text(self.s)
+            source = p.text_str if p.text_str and self.s == p.main_source else path_text(self.s)
             if p.by_for:
-                base = (tr(f"'{de}' cannot change its length while it is walked with "
+                base = (tr(f"'{source}' cannot change its length while it is walked with "
                         f"'for {p.by_for[0]} in {p.by_for[1]}' (line {p.line_no})",
-                    f"'{de}' no puede cambiar de largo mientras se recorre con "
+                    f"'{source}' no puede cambiar de largo mientras se recorre con "
                         f"'for {p.by_for[0]} in {p.by_for[1]}' (línea {p.line_no})"))
             elif getattr(p, "by_call", None):
-                base = (tr(f"'{de}' cannot change its length while what "
+                base = (tr(f"'{source}' cannot change its length while what "
                         f"{p.by_call}() returns is in use, which looks inside it (line {p.line_no})",
-                    f"'{de}' no puede cambiar de largo mientras se usa lo que devuelve "
+                    f"'{source}' no puede cambiar de largo mientras se usa lo que devuelve "
                         f"{p.by_call}(), que mira adentro de él (línea {p.line_no})"))
-            elif getattr(p, "es_portador", False):
-                base = (tr(f"'{de}' cannot change its length while '{p.name_str}' is in use, which keeps a "
+            elif getattr(p, "is_carrier", False):
+                base = (tr(f"'{source}' cannot change its length while '{p.name_str}' is in use, which keeps a "
                         f"slice of it (line {p.line_no})",
-                    f"'{de}' no puede cambiar de largo mientras se usa '{p.name_str}', que guarda un "
+                    f"'{source}' no puede cambiar de largo mientras se usa '{p.name_str}', que guarda un "
                         f"pedazo de él (línea {p.line_no})"))
             else:
-                base = (tr(f"'{de}' cannot change its length while the slice '{p.name_str}' is in use "
+                base = (tr(f"'{source}' cannot change its length while the slice '{p.name_str}' is in use "
                         f"(line {p.line_no})",
-                    f"'{de}' no puede cambiar de largo mientras se usa el pedazo '{p.name_str}' "
+                    f"'{source}' no puede cambiar de largo mientras se usa el pedazo '{p.name_str}' "
                         f"(línea {p.line_no})"))
-            here = f"'{_use_text(node, cam)}'" if len(cam) != len(self.s) or kind == "destino" and reason[1] else "se"
-            if kind == "metodo":
+            here = f"'{_use_text(node, cam)}'" if len(cam) != len(self.s) or kind == "target_of" and reason[1] else "se"
+            if kind == "method_of":
                 msg = (tr(f"{base}: here .{reason[1]}() is done on it",
                     f"{base}: acá se le hace .{reason[1]}()") if reason[2] and _use_text(node, cam) == path_text(cam) else
                        tr(f"{base}: here .{reason[1]}() is done on '{_use_text(node, cam)}'",
                            f"{base}: acá a '{_use_text(node, cam)}' se le hace .{reason[1]}()"))
-            elif kind == "arg_fn":
+            elif kind == "fn_arg":
                 fname = reason[1] or tr("a function", "una función")
                 because = self.rev.arg_reason(reason[1], reason[2], is_slice=False) if reason[3] else None
                 if because:
@@ -763,21 +763,21 @@ class _Frozen(_Walk):
                     msg = (tr(f"{base}: here '{_use_text(node, cam)}' is passed to {fname}(), which could change it",
                         f"{base}: acá '{_use_text(node, cam)}' se le pasa a {fname}(), que podría cambiarlo")
                            + (f" ({because})" if because else ""))
-            elif kind == "pedazo" and getattr(reason[1], "_from_for", None):
+            elif kind == "cut" and getattr(reason[1], "_from_for", None):
                 x, text = reason[1]._from_for
                 msg = (tr(f"{base}: here '{text}' is walked with 'for {x} in {text}', and through '{x}' it "
                        f"could be changed",
                     f"{base}: acá se recorre '{text}' con 'for {x} in {text}', y por '{x}' se lo "
                        f"podría cambiar"))
-            elif kind == "pedazo":
+            elif kind == "cut":
                 msg = (tr(f"{base}: here a slice of '{path_text(cam)}' is taken, which contains it, and through that "
                        f"slice it could be changed",
                     f"{base}: acá se toma un pedazo de '{path_text(cam)}', que lo contiene, y por ese "
                        f"pedazo se lo podría cambiar"))
-            elif kind == "destino" and reason[1]:
+            elif kind == "target_of" and reason[1]:
                 msg = tr(f"{base}: here the element {here} is changed, and that releases the one that was there",
                     f"{base}: acá se cambia el elemento {here}, y eso suelta el que había")
-            elif kind == "destino":
+            elif kind == "target_of":
                 msg = (tr(f"{base}: here it is given another value",
                     f"{base}: acá se le asigna otro valor") if here == "se" else
                        tr(f"{base}: here {here} is given another value",
@@ -794,7 +794,7 @@ class _Frozen(_Walk):
                     f". Hazlo después del for, o recorre los índices ('for i in 0..{p.by_for[1]}.len()')"))
             else:
                 msg += (tr(f". Use '{p.name_str}' only before this line",
-                    f". Usa '{p.name_str}' solo antes de esta línea") if getattr(p, "es_portador", False) else
+                    f". Usa '{p.name_str}' solo antes de esta línea") if getattr(p, "is_carrier", False) else
                         tr(f". Use '{p.name_str}' only before this line, or take the slice again afterwards",
                             f". Usa '{p.name_str}' solo antes de esta línea, o toma el pedazo de nuevo después"))
         self.rev.fail(msg, node)
@@ -815,7 +815,7 @@ class SliceChecker:
         self.carried = carried or {}
         self._returns_list = []
         self.functions_map = functions          # nombre -> FnDecl
-        self.vec_fijos = vec_fixed
+        self.fixed_vecs = vec_fixed
         self.fixed_reasons = fixed_reasons
         self.borrowed_map = borrowed
         self.still = still
@@ -887,7 +887,7 @@ class SliceChecker:
         for node, port, local_names in self._returns_list:
             entries = set()
             for path, f, _, q in port.routes():
-                for c in _resolver(f, q.over):
+                for c in _resolve(f, q.over):
                     if c[0] in local_names or c[0] not in params or len(c) > 7:
                         entries.add((path, None, ()))
                     else:
@@ -928,7 +928,7 @@ class SliceChecker:
             return
         bad = False
         for _, f, node, q in routes:
-            for c in _resolver(f, q.over):
+            for c in _resolve(f, q.over):
                 if _declares(port.rest, c[0]):
                     bad = True
                     self.fail(tr(f"'{port.name_str}' (line {port.line_no}) starts keeping a slice of '{c[0]}', "
@@ -1295,7 +1295,7 @@ LOCAL = (None, ())   # un pedazo de algo que no es de un parámetro
 
 def _suffix(cam):
     """Los tramos de un camino después de su raíz, con cualquier índice."""
-    return tuple((IDX, None) if seg[0] == IDX else seg for seg in cam[1:])
+    return tuple((IDX, None) if part[0] == IDX else part for part in cam[1:])
 
 
 def _cap(sources):
@@ -1348,7 +1348,7 @@ def lift_calls(items, name_of, counter):
                     dirty[0] = True   # el lado derecho puede no correr: nada de ahí se sube
                     return n
                 fname = name_of(n) if isinstance(n, Call) else None
-                if fname is not None and not dirty[0] and where in ("print", "obj", "arg", "op", "campo"):
+                if fname is not None and not dirty[0] and where in ("print", "obj", "arg", "op", "field"):
                     counter[0] += 1
                     name = f"_vista{counter[0]}"
                     let = LetStmt(name, n).at(n)
@@ -1373,9 +1373,9 @@ def lift_calls(items, name_of, counter):
                     n.obj = look_at(n.obj, "obj")
                     for k in ("index", "from_pos", "to_pos"):
                         if hasattr(n, k):
-                            setattr(n, k, look_at(getattr(n, k), "otro"))
+                            setattr(n, k, look_at(getattr(n, k), "other"))
                 elif isinstance(n, FieldAccess):
-                    n.obj = look_at(n.obj, "campo")
+                    n.obj = look_at(n.obj, "field")
                 elif isinstance(n, BinOp):
                     n.left = look_at(n.left, "op")
                     n.right = look_at(n.right, "op")
@@ -1389,7 +1389,7 @@ def lift_calls(items, name_of, counter):
                 return n
 
             for attr in roots(st):
-                setattr(st, attr, look_at(getattr(st, attr), "raiz"))
+                setattr(st, attr, look_at(getattr(st, attr), "root"))
             blk.stmts[i:i] = new
             i += len(new) + 1
 
@@ -1706,16 +1706,16 @@ def _is_copy(t):
 def path_type(cam, kind, structs, generics):
     """El tipo de un lugar, bajando por los campos y los elementos desde el tipo
     de su raíz. None si no se sabe (un struct genérico, algo que no es un Vec)."""
-    for seg in cam[1:]:
+    for part in cam[1:]:
         if kind is None:
             return None
-        if seg[0] == IDX:
+        if part[0] == IDX:
             kind = kind.args[0] if kind.name == "Vec" and kind.args else None
         else:
             fields = structs.get(kind.name)
             if fields is None or generics.get(kind.name) or kind.args:
                 return None
-            kind = fields.get(seg[1])
+            kind = fields.get(part[1])
     return kind
 
 
@@ -1751,12 +1751,12 @@ class _Still(_Walk):
                 change = change or self._changed
         return {name: frozenset(v) for name, v in self.still.items()}
 
-    def _drop(self, k, node, cam, que):
+    def _drop(self, k, node, cam, what):
         if k in self.still[self._current]:
             self.still[self._current].discard(k)
             line = getattr(node, "line", None)
             self.reasons[self._current].setdefault(
-                k, que.replace("{}", f"'{path_text(cam)}'") + (tr(f" (line {line})",
+                k, what.replace("{}", f"'{path_text(cam)}'") + (tr(f" (line {line})",
                     f" (línea {line})") if line else ""))
             self._changed = True
 
@@ -1774,7 +1774,7 @@ class _Still(_Walk):
 
     def on_use(self, node, cam, ctx):
         if cam[0] in self._alias:
-            if (len(cam) == 1 and ctx[0] == "destino" and isinstance(ctx[1], AssignStmt)
+            if (len(cam) == 1 and ctx[0] == "target_of" and isinstance(ctx[1], AssignStmt)
                     and ctx[1].target is node and isinstance(ctx[1].expr, SliceExpr)):
                 return  # `p = v[c..d]`: el pedazo pasa a mirar otra cosa
             for c in self._unalias(cam):
@@ -1791,10 +1791,10 @@ class _Still(_Walk):
         if k not in self.still[self._current]:
             return
         t = path_type(cam, type_root, self.structs, self.generics)
-        que = ctx[0]
-        if que == "lee":
+        what = ctx[0]
+        if what == "reads":
             return
-        if que == "metodo":
+        if what == "method_of":
             m = ctx[1].method
             if m in READING_METHODS or m in ("accumulate", "fill", "copy_from", "accumulate_from"):
                 return
@@ -1807,35 +1807,35 @@ class _Still(_Walk):
             return self._drop(k, node, cam, tr(f"calls .{m}() on {{}}", f"le hace .{m}() a {{}}"))
         if _is_copy(t):
             return  # un número o un texto: se copia
-        if que == "arg_metodo":
+        if what == "method_arg":
             if vec_arg_is_read(ctx[1].method, ctx[2]):
                 return
             return self._drop(k, node, cam, tr("moves or stores {}", "mueve o guarda {}"))
-        if que == "arg_fn":
+        if what == "fn_arg":
             call, j = ctx[1], ctx[2]
             fname = call.callee.name if isinstance(call.callee, Ident) else None
             if fname in self.fns and fname not in self._locals_set and j in self.still[fname]:
                 return
             return self._drop(k, node, cam, tr(f"passes {{}} to {fname or 'a function'}(), which may change it",
                 f"le pasa {{}} a {fname or 'una función'}(), que puede cambiarlo"))
-        if que == "pedazo":
+        if what == "cut":
             if is_array_name(t):
                 return  # `for x in caja`: el arreglo no cambia de largo ni suelta nada
             if t is not None and t.name == "Vec" and t.args and _is_number(t.args[0]):
                 return  # un pedazo de un Vec de números nunca le cambia el largo
             out = ctx[2]
-            if out[0] == "valor" and isinstance(out[1], (LetStmt, AssignStmt)) and out[1].expr is ctx[1] \
+            if out[0] == "used" and isinstance(out[1], (LetStmt, AssignStmt)) and out[1].expr is ctx[1] \
                     and (isinstance(out[1], LetStmt) or isinstance(out[1].target, Ident)) \
                     and getattr(out[1], "name", getattr(getattr(out[1], "target", None), "name", None)) in self._alias:
                 return  # un pedazo guardado: lo que se haga por él se mira por su nombre
-            if out[0] == "arg_fn":
+            if out[0] == "fn_arg":
                 call, j = out[1], out[2]
                 fname = call.callee.name if isinstance(call.callee, Ident) else None
                 if fname in self.fns and fname not in self._locals_set and j in self.still[fname]:
                     return  # se le pasa a una fn que tampoco cambia nada
             return self._drop(k, node, cam, tr("takes a slice of {}",
                 "toma un pedazo de {}"))
-        if que == "destino":
+        if what == "target_of":
             return self._drop(k, node, cam, tr("gives {} another value",
                 "le asigna otro valor a {}"))
         return self._drop(k, node, cam, tr("moves, stores or returns {}", "mueve, guarda o devuelve {}"))

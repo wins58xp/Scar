@@ -9,18 +9,18 @@ nombre del módulo delante.
 `geo.scar`:
 
 ```scar
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
-fn distancia(a: Punto, b: Punto) -> f64 {
+fn distance(a: Point, b: Point) -> f64 {
     let dx = a.x - b.x
     let dy = a.y - b.y
     return sqrt(dx * dx + dy * dy)
 }
 
-fn _cuadrado(x: f64) -> f64 {
+fn _squared(x: f64) -> f64 {
     return x * x
 }
 ```
@@ -31,9 +31,9 @@ fn _cuadrado(x: f64) -> f64 {
 use "geo"
 
 fn main() {
-    let a = geo.Punto { x: 0.0, y: 0.0 }
-    let b = geo.Punto { x: 3.0, y: 4.0 }
-    print(geo.distancia(a, b))
+    let a = geo.Point { x: 0.0, y: 0.0 }
+    let b = geo.Point { x: 3.0, y: 4.0 }
+    print(geo.distance(a, b))
 }
 ```
 
@@ -54,7 +54,7 @@ Las reglas:
   en la librería estándar de SCAR. `use "util/geo"` busca en una subcarpeta;
   el nombre del módulo es la última parte (`geo`).
 - Todo lo que declara un módulo se ve desde afuera, **salvo lo que empieza con
-  `_`**: `geo._cuadrado` es un error. Así un módulo tiene sus funciones
+  `_`**: `geo._squared` es un error. Así un módulo tiene sus funciones
   internas.
 - Un módulo ve lo suyo y lo de los módulos que él trae, nunca lo de quien lo
   usa.
@@ -113,12 +113,12 @@ orden, pilas, colas y ordenar.
 use "collections"
 
 fn main() {
-    let edades = collections.dict(0)          # claves str, valores i32
-    collections.set(edades, "Ana", 31)
-    collections.set(edades, "Luis", 25)
-    collections.set(edades, "Eva", 28)
-    for i in 0..collections.size(edades) {
-        print(collections.key(edades, i), collections.value(edades, i).unwrap_or(0))
+    let ages = collections.dict(0)          # claves str, valores i32
+    collections.set(ages, "Ana", 31)
+    collections.set(ages, "Luis", 25)
+    collections.set(ages, "Eva", 28)
+    for i in 0..collections.size(ages) {
+        print(collections.key(ages, i), collections.value(ages, i).unwrap_or(0))
     }
     print(collections.sort([5, 3, 9, 1]))
     print(collections.sort_strs(["pera", "ajo", "manzana"]))
@@ -142,14 +142,14 @@ cuenta; si falla, dice qué se esperaba y qué salió, y sigue con las demás.
 ```scar
 use "testing"
 
-fn doble(n: i32) -> i32 {
+fn double(n: i32) -> i32 {
     return n * 2
 }
 
 fn main() -> i32 {
     let t = testing.new("doble")
-    testing.check_eq_i32(t, doble(2), 4, "doble de 2")
-    testing.check_eq_i32(t, doble(-3), -6, "doble de un negativo")
+    testing.check_eq_i32(t, double(2), 4, "doble de 2")
+    testing.check_eq_i32(t, double(-3), -6, "doble de un negativo")
     testing.check_near(t, sqrt(2.0) * sqrt(2.0), 2.0, 1e-12, "raíz al cuadrado")
     return testing.finish(t)
 }
@@ -165,7 +165,7 @@ prueba doble: 3 pruebas, todas pasaron
    módulo `tienda.scar` y úsalo desde otro archivo.
 2. Agrega a tu módulo una función que empiece con `_` y comprueba que no se
    puede llamar desde afuera.
-3. Escribe pruebas con `testing` para la función `es_primo` del capítulo 4.
+3. Escribe pruebas con `testing` para la función `is_prime` del capítulo 4.
 4. Usa `stats` para calcular la media y la mediana de una lista de notas.
 
 El ejemplo de este capítulo está en `tutorial/10_modules/`.

@@ -204,7 +204,7 @@ def dijkstra_grid(w, h, walls, x0, y0, x1, y1, diag):
 
 def check_value(lines_):
     errors_ = []
-    count_ = {"dijkstra": 0, "astar_con_camino": 0, "topo_ok": 0, "topo_err": 0, "grafos": 0}
+    count_ = {"dijkstra": 0, "astar_with_path": 0, "topo_ok": 0, "topo_err": 0, "grafos": 0}
     g = None
     grid = None
     for ln in lines_:
@@ -216,9 +216,9 @@ def check_value(lines_):
             g = G(int(p[2]), p[3] == "true")
             gid = int(p[1])
             count_["grafos"] += 1
-        elif cab == "ARISTA":
+        elif cab == "EDGE":
             g.add_(int(p[1]), int(p[2]), float(p[3]))
-        elif cab == "VECINOS":
+        elif cab == "NEIGHBORS":
             v = int(p[1])
             if ints(p[2:]) != [w for w, _ in g.ady[v]]:
                 errors_.append("grafo %d: vecinos de %d" % (gid, v))
@@ -226,11 +226,11 @@ def check_value(lines_):
             d, _ = bfs(g, int(p[1]))
             if ints(p[2:]) != d:
                 errors_.append("grafo %d: bfs %s != %s" % (gid, p[2:], d))
-        elif cab == "ANCHO":
+        elif cab == "BREADTH":
             _, o = bfs(g, int(p[1]))
             if ints(p[2:]) != o:
                 errors_.append("grafo %d: recorrido en anchura %s != %s" % (gid, p[2:], o))
-        elif cab == "PROFUNDO":
+        elif cab == "DEPTH":
             o = dfs(g, int(p[1]))
             if ints(p[2:]) != o:
                 errors_.append("grafo %d: recorrido en profundidad %s != %s" % (gid, p[2:], o))
@@ -259,7 +259,7 @@ def check_value(lines_):
                 sum_ += min(weights)
             if not near(sum_, ref):
                 errors_.append("grafo %d: el camino %d->%d suma %r y no %r" % (gid, s, v, sum_, ref))
-        elif cab == "COMPONENTES":
+        elif cab == "COMPONENTS":
             k, lab = components(g)
             if int(p[1]) != k or ints(p[3:]) != lab:
                 errors_.append("grafo %d: componentes %s != %d %s" % (gid, p[1:], k, lab))
@@ -282,7 +282,7 @@ def check_value(lines_):
                 errors_.append("grafo %d: el orden topológico tiene una arista hacia atrás" % gid)
             if g.dir and has_cycle(g):
                 errors_.append("grafo %d: había ciclo y no dio error" % gid)
-        elif cab == "ARBOL":
+        elif cab == "TREE":
             total = float(p[1])
             ar = ints(p[p.index("|") + 1:])
             k, _ = components(g)
@@ -308,7 +308,7 @@ def check_value(lines_):
             weights = [g.e[i][2] for i in ar]
             if weights != sorted(weights):
                 errors_.append("grafo %d: las aristas del árbol no salen en orden de peso" % gid)
-        elif cab == "GRILLA":
+        elif cab == "GRID":
             grid = (int(p[1]), int(p[2]), p[3])
         elif cab == "ASTAR":
             w, h, walls = grid
@@ -321,7 +321,7 @@ def check_value(lines_):
                 if path_:
                     errors_.append("A*: dio camino donde no hay (%s)" % ln[:60])
                 continue
-            count_["astar_con_camino"] += 1
+            count_["astar_with_path"] += 1
             if not path_ or path_[0] != y0 * w + x0 or path_[-1] != y1 * w + x1:
                 errors_.append("A*: camino mal armado (%s)" % ln[:60])
                 continue
@@ -358,16 +358,16 @@ def main():
     if errors_:
         print("test_graph_python: FALLA\n  " + "\n  ".join(errors_[:12]))
         return 1
-    if count_["astar_con_camino"] < 40 or count_["topo_ok"] < 4 or count_["topo_err"] < 4:
+    if count_["astar_with_path"] < 40 or count_["topo_ok"] < 4 or count_["topo_err"] < 4:
         print("test_graph_python: FALLA, poca cobertura", count_)
         return 1
     # autocomprobación: se estropea una línea de cada tipo
-    for pref in ("BFS ", "PROFUNDO ", "DIJKSTRA ", "COMPONENTES ", "ARBOL ", "ASTAR "):
+    for pref in ("BFS ", "DEPTH ", "DIJKSTRA ", "COMPONENTS ", "TREE ", "ASTAR "):
         bad_one = list(lines_)
         for i, l in enumerate(bad_one):
             if l.startswith(pref) and l.split()[-1] not in ("|",) and len(l.split()) > 3:
                 q = l.split()
-                if pref == "ARBOL ":
+                if pref == "TREE ":
                     q[1] = str(float(q[1]) + 0.5)
                 elif pref == "DIJKSTRA ":
                     if q[3] != "true" or len(q) < 8:
@@ -385,7 +385,7 @@ def main():
             print("test_graph_python: FALLA, la autocomprobación no notó un cambio en", pref)
             return 1
     print("test_graph_python: OK (%d grafos, %d caminos de Dijkstra, %d A* con camino, %d órdenes "
-          "topológicos y %d ciclos)" % (count_["grafos"], count_["dijkstra"], count_["astar_con_camino"],
+          "topológicos y %d ciclos)" % (count_["grafos"], count_["dijkstra"], count_["astar_with_path"],
                                         count_["topo_ok"], count_["topo_err"]))
     return 0
 

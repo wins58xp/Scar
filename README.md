@@ -36,7 +36,7 @@ si no hay, repartida entre los núcleos, con los mismos bits.
 Cada programa corre de dos maneras, con la misma salida: con un intérprete
 (`scar run`) o compilado a C y a un binario nativo (`scar build`).
 
-> **Esto es un alfa (0.7.1).** El lenguaje funciona y está probado, pero
+> **Esto es un alfa (0.8.0).** El lenguaje funciona y está probado, pero
 > todavía puede cambiar. Lo que trae cada versión está en [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Instalar
@@ -46,28 +46,28 @@ Necesitas Linux, Python 3.12 o más nuevo, y gcc o clang.
 ```
 git clone https://github.com/wins58xp/Scar
 cd Scar
-./instalar.sh
+./install.sh
 scar --version
 ```
 
-`instalar.sh` revisa que esté todo, dice qué falta si algo falta, y deja el
+`install.sh` revisa que esté todo, dice qué falta si algo falta, y deja el
 comando `scar` disponible desde cualquier carpeta. No instala nada del sistema
 ni pide contraseña. Para las interfaces gráficas y para HTTPS hacen falta SDL2 y
 libcurl (en Debian o Ubuntu: `sudo apt install libsdl2-dev
-libcurl4-openssl-dev`, y después `./instalar.sh` otra vez). Para la tarjeta
+libcurl4-openssl-dev`, y después `./install.sh` otra vez). Para la tarjeta
 gráfica, las cabeceras de Vulkan (`sudo apt install libvulkan-dev`); sin ellas, un
 programa que la usa calcula en la CPU.
 
 ## Hola, SCAR
 
 ```scar
-task saludar(nombre: str) -> str {
-    return "hola, " + nombre
+task greet(name: str) -> str {
+    return "hola, " + name
 }
 
 fn main() {
-    let a = spawn saludar("mundo")
-    let b = spawn saludar("SCAR")
+    let a = spawn greet("mundo")
+    let b = spawn greet("SCAR")
     print(a.join())
     print(b.join())
 }
@@ -89,7 +89,7 @@ hola, SCAR
 - [**El libro de SCAR**](libro/README.md): el lenguaje desde cero, en 18
   capítulos, de lo básico a las tareas, las interfaces gráficas y la IA.
 - [**Ejemplos**](tutorial/): un programa completo por capítulo.
-  `./tutorial/probar.sh` los corre todos con el intérprete y compilados, y
+  `./tutorial/test.sh` los corre todos con el intérprete y compilados, y
   compara.
 - [**La librería estándar**](libro/B_libreria_estandar.md): las librerías de
   `lib/` (texto, JSON, fechas, matemática, gráficos, red, `gui`, `autodiff`…).

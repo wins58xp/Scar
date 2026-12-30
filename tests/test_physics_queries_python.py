@@ -101,26 +101,26 @@ def check_value(output):
     errors_ = []
     world = -1
     bodies = []
-    nrayos = 0
-    seen_set = {"RAYO": 0, "PUNTO": 0, "CONTACTOS": 0, "IMPULSO": 0}
+    n_rays = 0
+    seen_set = {"RAY": 0, "POINT": 0, "CONTACTS": 0, "IMPULSE": 0}
     hits = 0
     for line_ in output:
         p = line_.split()
         if not p:
             continue
-        if p[0] == "MUNDO":
+        if p[0] == "WORLD":
             world = int(p[1])
             bodies = []
-        elif p[0] == "CUERPO":
+        elif p[0] == "BODY":
             bodies.append(Body(int(p[1]), *map(float, p[2:7])))
-        elif p[0] == "RAYO0":
+        elif p[0] == "RAY0":
             if p[1] != "-1":
                 errors_.append("rayo sin dirección dio en algo")
-        elif p[0] == "RAYO":
+        elif p[0] == "RAY":
             ox, oy, dx0, dy0, maximum = map(float, p[1:6])
             body_ = int(p[6])
             t, x, y, nx, ny = map(float, p[7:12])
-            seen_set["RAYO"] += 1
+            seen_set["RAY"] += 1
             length_ = math.hypot(dx0, dy0)
             dx, dy = dx0 / length_, dy0 / length_
             best = None
@@ -151,31 +151,31 @@ def check_value(output):
                         errors_.append("mundo %d: hay un cuerpo antes (t=%.3f) del que dio la librería" % (world, s))
                         break
                     s += 0.005
-        elif p[0] == "PUNTO":
+        elif p[0] == "POINT":
             px, py = float(p[1]), float(p[2])
-            seen_set["PUNTO"] += 1
+            seen_set["POINT"] += 1
             esp = next((i for i, c in enumerate(bodies) if c.inside_pts(px, py)), -1)
             if int(p[3]) != esp:
                 errors_.append("mundo %d: punto (%r, %r) esperaba %d y dio %s" % (world, px, py, esp, p[3]))
-        elif p[0] == "CONTACTOS":
+        elif p[0] == "CONTACTS":
             c = int(p[1])
-            seen_set["CONTACTOS"] += 1
+            seen_set["CONTACTS"] += 1
             esp = [j for j in range(len(bodies)) if j != c and touch(bodies[c], bodies[j])]
             got_ = [int(v) for v in p[3:]]
             if got_ != esp or int(p[2]) != len(esp):
                 errors_.append("mundo %d: contactos de %d esperaba %s y dio %s" % (world, c, esp, got_))
-        elif p[0] == "IMPULSO":
+        elif p[0] == "IMPULSE":
             jx, jy, vx, vy = map(float, p[1:5])
-            seen_set["IMPULSO"] += 1
+            seen_set["IMPULSE"] += 1
             im = 1.0 / bodies[0].mass
             if not (near(vx, 1.0 + jx * im) and near(vy, 2.0 + jy * im)):
                 errors_.append("mundo %d: impulso da (%r, %r)" % (world, vx, vy))
-    expected_list = {"RAYO": 600, "PUNTO": None, "CONTACTOS": None, "IMPULSO": 10}
+    expected_list = {"RAY": 600, "POINT": None, "CONTACTS": None, "IMPULSE": 10}
     for k, v in expected_list.items():
         if v is not None and seen_set[k] != v:
             errors_.append("se esperaban %d líneas %s y hay %d" % (v, k, seen_set[k]))
-    if seen_set["PUNTO"] < 400:
-        errors_.append("faltan puntos: %d" % seen_set["PUNTO"])
+    if seen_set["POINT"] < 400:
+        errors_.append("faltan puntos: %d" % seen_set["POINT"])
     return errors_, hits, seen_set
 
 
@@ -200,20 +200,20 @@ def main():
         print("test_physics_queries_python: FALLA, solo %d rayos dieron en algo (poca cobertura)" % hits)
         return 1
     # autocomprobación: se estropea un rayo que dio en algo, un punto y un contacto
-    for pref, change in (("RAYO ", lambda p: p[:7] + [str(float(p[7]) + 0.001)] + p[8:]),
-                         ("PUNTO ", lambda p: p[:3] + [str(int(p[3]) + 1)]),
-                         ("IMPULSO ", lambda p: p[:3] + [str(float(p[3]) + 0.5)] + p[4:])):
+    for pref, change in (("RAY ", lambda p: p[:7] + [str(float(p[7]) + 0.001)] + p[8:]),
+                         ("POINT ", lambda p: p[:3] + [str(int(p[3]) + 1)]),
+                         ("IMPULSE ", lambda p: p[:3] + [str(float(p[3]) + 0.5)] + p[4:])):
         bad_one = list(output)
         for i, l in enumerate(bad_one):
             p = l.split()
-            if l.startswith(pref) and (pref != "RAYO " or p[6] != "-1"):
+            if l.startswith(pref) and (pref != "RAY " or p[6] != "-1"):
                 bad_one[i] = " ".join(change(p))
                 break
         if not check_value(bad_one)[0]:
             print("test_physics_queries_python: FALLA, la autocomprobación no notó un cambio en", pref)
             return 1
     print("test_physics_queries_python: OK (%d rayos, %d dieron en algo, %d puntos, %d impulsos)"
-          % (seen_set["RAYO"], hits, seen_set["PUNTO"], seen_set["IMPULSO"]))
+          % (seen_set["RAY"], hits, seen_set["POINT"], seen_set["IMPULSE"]))
     return 0
 
 

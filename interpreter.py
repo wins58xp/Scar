@@ -10,6 +10,7 @@ no solo prosa de diseño.
 """
 
 from i18n import tr
+import bisect
 import os
 
 
@@ -17,14 +18,14 @@ def _open_fds(until=1024):
     """Los descriptores abiertos ahora mismo, sin abrir ninguno para saberlo:
     listar /proc/self/fd abre el directorio, y si el fd 3 estaba cerrado el
     listado diría que el 3 está abierto (es el del propio directorio)."""
-    abiertos = set()
+    open_fds = set()
     for fd in range(until):
         try:
             os.fstat(fd)
         except OSError:
             continue
-        abiertos.add(fd)
-    return abiertos
+        open_fds.add(fd)
+    return open_fds
 
 
 # Los fd que el programa heredó al arrancar, tomados ANTES de importar ctypes:
@@ -60,14 +61,14 @@ import time
 import ffi_worker as _ffi_worker_mod  # noqa: E402
 from ffi_worker import FfiWorkerPool, ScarFfiWorkerError
 from types_ import INTEGER_TYPES, NUMERIC_TYPES, SCALAR_TYPES_STR, widens_to  # familias de tipos (types_.py)
-from types_ import FN_MARK, moved_message, round_f32, fmt_f32, INT_RANGES, INT_BITS, UNSIGNED_TYPES, wrap_around
+from types_ import FN_MARK, panic_trail_lines, round_f32, fmt_f32, INT_RANGES, INT_BITS, UNSIGNED_TYPES, wrap_around
 from types_ import SMALL_SIGNED_TYPES, CRELU_RESULT, vec_arg_is_read
 
 from parser import (
     Program, StructDecl, FnDecl, ExternFnDecl, ExternTypeDecl, ExternLibDecl, Block, LetStmt, ReturnStmt, BreakStmt, ExprStmt, IfStmt,
     WhileStmt, ForStmt, LendStmt, AssignStmt, NumLit, StrLit, BoolLit, Ident,
     BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit,
-    ConstDecl, ConstTable, PrintExpr, EnumNew, EnumTag, EnumPayload,
+    ConstDecl, ConstTable, PrintExpr, EnumNew, EnumTag, EnumPayload, NoValue,
 )
 
 
@@ -428,9 +429,10 @@ class _ListView:
     lista de v, sin copiar. Leer y escribir un elemento va a la lista original,
     como la vista de C del nativo (scar_vec_chunk_*). No crece ni se achica: el
     checker solo deja pasar un pedazo a un parámetro que no cambia de largo."""
-    __slots__ = ("base", "from_pos", "length")
+    __slots__ = ("base", "from_pos", "length", "written")
 
-    def __init__(self, base, start_from, long):
+    def __init__(self, base, start_from, long, written=0):
+        self.written = written   # la `a` de `v[a..b]`, para los mensajes
         self.base = base
         self.from_pos = start_from
         self.length = long
@@ -601,11 +603,11 @@ class ScarShared:
         with self._lock:
             self.payload_values[i] = x & 0xFFFFFFFFFFFFFFFF
 
-    def _check_pair(self, que, i):
+    def _check_pair(self, what, i):
         if i % 2 != 0 or not (0 <= i and i + 1 < len(self.payload_values)):
             raise ScarRuntimeError(
-                tr(f"{que}: the index must be even and have another one after it: {i} (length {len(self.payload_values)})",
-                    f"{que}: el índice tiene que ser par y tener otro después: {i} (longitud {len(self.payload_values)})"))
+                tr(f"{what}: the index must be even and have another one after it: {i} (length {len(self.payload_values)})",
+                    f"{what}: el índice tiene que ser par y tener otro después: {i} (longitud {len(self.payload_values)})"))
 
     def set_pair(self, i, a, b):
         """t.set_pair(i, a, b): los dos de una vez (el mismo lock)."""
@@ -1043,6 +1045,14 @@ class ScarDeadlock(ScarPanic):
     pass
 
 
+def _is_control(e):
+    """Una excepción que es control de flujo del intérprete, o el panic de una hija que sube por un
+    join() (ya dice dónde pasó): no es un error de la sentencia que corre. Un ScarPanic propio de
+    esta tarea (un segundo join()) sí lo es."""
+    return (isinstance(e, (ReturnSignal, BreakSignal, CancelledError))
+            or (isinstance(e, ScarPanic) and bool(e.task_chain)))
+
+
 class ScarIOTimeout(ScarRuntimeError):
     """Timeout de una operación de I/O bloqueante real (ej. read_pipe), no de un
     join() sobre una tarea.
@@ -1129,28 +1139,28 @@ def _read_io_timeout_env():
 
 def format_panic_message(exc: BaseException) -> str:
     """Formatea una excepción de Python como mensaje de panic legible para humanos,
-    sin exponer un traceback interno del intérprete."""
+    sin exponer un traceback interno del intérprete. Debajo, dónde ocurrió y la
+    cadena de llamadas (_note_where); en una recursión sin fin, solo dónde (cuántas
+    llamadas caben depende de la pila de cada backend)."""
+    trail = getattr(exc, "scar_trail", None) or []
     if isinstance(exc, ScarRuntimeError):
-        return str(exc)
-    if isinstance(exc, RecursionError):
+        msg = str(exc)
+    elif isinstance(exc, ScarPanic):
+        msg = exc.message
+    elif isinstance(exc, RecursionError):
         # El mismo mensaje que da el backend nativo
-        return tr("stack overflow: recursion too deep (is a base case missing?)",
+        msg = tr("stack overflow: recursion too deep (is a base case missing?)",
             "desbordamiento de pila: recursión demasiado profunda (¿falta un caso base?)")
-    return f"{type(exc).__name__}: {exc}"
+        trail = trail[:1]
+    else:
+        msg = f"{type(exc).__name__}: {exc}"
+    trail = [t for t in trail if t[0] is not None]
+    if trail:
+        msg += "\n" + "\n".join(panic_trail_lines(trail))
+    return msg
 
 
 _MISSING = object()
-
-
-class _MovedValue:
-    """Lo que queda en una variable que una vuelta de un loop movió
-    en una sola rama de un if (el checker marca esos usos con
-    `verificar_movida` y esos movimientos con `registra_mov`). Volver a
-    usarla así es un panic, igual que en el nativo (su flag de dueña)."""
-    __slots__ = ()
-
-
-_MOVED = _MovedValue()
 
 
 
@@ -1214,7 +1224,7 @@ class FnValue:
 
 
 class Interpreter:
-    def __init__(self, verbose=True, program_args=(), trazas=True):
+    def __init__(self, verbose=True, program_args=(), traces=True):
         # Argumentos del programa (sin el nombre del archivo), los
         # que lee arg(i). Solo lectura después de construir el intérprete,
         # así que las tasks los leen sin lock.
@@ -1230,7 +1240,7 @@ class Interpreter:
         self.verbose = verbose
         # las líneas de depuración ([región], [tarea], [cascada], [nursery]):
         # `scar run` las muestra solo con --verbose
-        self.traces = trazas
+        self.traces = traces
         self._local_names = threading.local()   # contexto de tarea por-thread
         self._log_lock = threading.Lock()
 
@@ -1473,6 +1483,8 @@ class Interpreter:
 
     # ---- carga del programa ----
     def load(self, program: Program):
+        main_file = getattr(program, "main_file", None)
+        self.main_file = os.path.basename(main_file) if main_file else None
         # Hace falta el dict de extern_types COMPLETO antes de poder
         # arrancar los workers de FFI -- por eso un pre-paso aparte solo
         # para ExternTypeDecl, ANTES del loop principal (que sigue
@@ -1538,10 +1550,14 @@ class Interpreter:
         try:
             result = self.call_function("main", args or [])
         except ScarPanic as p:
-            # Llegó por cascada (un join() dentro de main() re-lanzó el panic de
-            # una tarea hija).
-            p.task_chain.append("main")
-            panic = p
+            if p.task_chain:
+                # Llegó por cascada (un join() dentro de main() re-lanzó el panic de
+                # una tarea hija).
+                p.task_chain.append("main")
+                panic = p
+            else:
+                # propio de main (un segundo join()), con dónde pasó
+                panic = ScarPanic(format_panic_message(p), task_chain=["main"])
         except Exception as e:
             # Panic directo en el cuerpo de main() (no dentro de una tarea): antes
             # esto salía como traceback crudo de Python; ahora es un panic más.
@@ -1619,6 +1635,13 @@ class Interpreter:
             self.exec_block(decl.body, env)
         except ReturnSignal as r:
             return r.value
+        except Exception as e:
+            if not _is_control(e):
+                if decl.is_gpu or getattr(decl, "hidden_frame", False):
+                    self._drop_where(e)
+                else:
+                    self._close_where(e, "main" if getattr(decl, "is_main_result", False) else name)
+            raise
         return None
 
     def spawn_task(self, name, arg_values):
@@ -1656,7 +1679,9 @@ class Interpreter:
                 handle.cancelled_before_complete = True
             except ScarPanic as p:
                 if not p.task_chain:
-                    # propio (un segundo join(), usar algo ya movido): no hay hija de quien decirlo
+                    # propio (un segundo join()): no hay hija de quien decirlo; sí dónde pasó
+                    self._close_where(p, name)
+                    p.message = format_panic_message(p)
                     self.runtime_notice(tr(f"[PANIC] the task '{name}' died: {p.message}",
                         f"[PANIC] la tarea '{name}' murió: {p.message}"))
                     p.task_chain.append(name)
@@ -1676,6 +1701,7 @@ class Interpreter:
             except Exception as e:
                 # Un panic real y propio de esta tarea (no un Err() manejable): se
                 # loguea con mensaje claro, nunca un traceback crudo de Python.
+                self._close_where(e, name)
                 msg = format_panic_message(e)
                 self.runtime_notice(tr(f"[PANIC] the task '{name}' died: {msg}",
                     f"[PANIC] la tarea '{name}' murió: {msg}"))
@@ -1741,10 +1767,43 @@ class Interpreter:
                 f = self._resolve_stmt(stmt)
             try:
                 f(self, stmt, env)
-            except ScarRuntimeError as e:
-                if e.stmt is None:
-                    e.stmt = stmt      # la sentencia de más adentro: su línea la dice un error en una gpu fn
+            except Exception as e:
+                if not _is_control(e):
+                    if isinstance(e, ScarRuntimeError) and e.stmt is None:
+                        e.stmt = stmt      # la sentencia de más adentro: su línea la dice un error en una gpu fn
+                    self._note_where(e, stmt)
                 raise
+
+    def _note_where(self, e, stmt):
+        """Un error que se vuelve panic sube por las sentencias: la de más adentro dice dónde
+        ocurrió, y al salir de cada fn (call_function), la sentencia que la llamó se agrega
+        como el renglón siguiente de la cadena (panic_trail_lines)."""
+        trail = getattr(e, "scar_trail", None)
+        if trail is not None and trail[-1][0] is None:
+            return      # una sentencia de afuera en la misma fn (el for de un if): ya está
+        file = getattr(stmt, "source_file", None)
+        where = [None, os.path.basename(file) if file else (self.main_file or "?"), getattr(stmt, "line", 0) or 0]
+        if trail is None:
+            e.scar_trail = [where]
+        else:
+            trail.append(where)
+
+    @staticmethod
+    def _drop_where(e):
+        """Una gpu fn no tiene renglón propio (en el binario tampoco: su cuerpo va también a la
+        tarjeta): dónde pasó lo dice la sentencia que la llamó."""
+        trail = getattr(e, "scar_trail", None)
+        if trail and trail[-1][0] is None:
+            trail.pop()
+            if not trail:
+                del e.scar_trail
+
+    @staticmethod
+    def _close_where(e, fn_name):
+        """El renglón abierto de la cadena es de esta fn: se le pone su nombre."""
+        trail = getattr(e, "scar_trail", None)
+        if trail and trail[-1][0] is None:
+            trail[-1][0] = fn_name
 
     def exec_stmt(self, stmt, env: Environment):
         f = stmt._ev
@@ -1834,7 +1893,7 @@ class Interpreter:
         """`lend v { ... }`: el bloque, y al salir se espera a sus tareas. Si se sale por un panic o una
         cancelación, primero se las cancela (como scar_lend_drop del nativo): nadie sigue leyendo v después."""
         tasks = []
-        self.ctx.lends.append(tasks)
+        self.ctx.lends.append((tasks, stmt.serial, {}))
         try:
             try:
                 self.exec_block(stmt.then_block, Environment(env))
@@ -1955,11 +2014,6 @@ class Interpreter:
                 break
             e = e.parent
         if value is not _missing:
-            if value is _MOVED:
-                # solo llega acá un uso que el checker marcó
-                raise ScarPanic(moved_message(expr.name))
-            if expr.records_move:
-                env.set(expr.name, _MOVED)
             return value
         # Una fn top-level referenciada por nombre, sin paréntesis, es
         # un valor función. El checker ya validó que el nombre existe y que
@@ -2081,7 +2135,7 @@ class Interpreter:
         if isinstance(base, _ListView):
             base, start_from = base.base, base.from_pos
         chunk = ScarVec()
-        chunk.items = _ListView(base, start_from + a, b - a)
+        chunk.items = _ListView(base, start_from + a, b - a, a)
         return chunk
 
     def _eval_IndexExpr(self, expr, env: Environment):
@@ -2123,10 +2177,29 @@ class Interpreter:
             raise ScarRuntimeError(tr("spawn requires a call to a task function",
                 "spawn requiere una llamada a función tipo task"))
         arg_values = [self.eval(a, env) for a in call.args]
+        for j in sorted(expr.pieces):
+            self._lend_piece(expr.pieces[j], arg_values[j])
         handle = self.spawn_task(call.callee.name, arg_values)
         if expr.in_lend:
-            self.ctx.lends[-1].append(handle)
+            self.ctx.lends[-1][0].append(handle)
         return handle
+
+    def _lend_piece(self, serial, piece):
+        """Un pedazo de `lend mut` (como scar_lend_piece del nativo): no se cruza con otro ya dado en ese lend. Se
+        compara por la lista de verdad, así que el mismo Vec con dos nombres también se nota."""
+        if not piece.items.length:
+            return   # uno vacío no se cruza con nada
+        base, lo, start = piece.items.base, piece.items.from_pos, piece.items.from_pos - piece.items.written
+        hi = lo + piece.items.length
+        given = next(g for _, s, g in reversed(self.ctx.lends) if s == serial).setdefault(id(base), [])
+        k = bisect.bisect_right(given, (lo, hi, lo - start))
+        # el último que empieza antes (o en el mismo lugar), o el primero que empieza después
+        other = given[k - 1] if k > 0 and given[k - 1][1] > lo else given[k] if k < len(given) and given[k][0] < hi else None
+        if other is not None:
+            a, b = other[2], other[2] + other[1] - other[0]
+            raise ScarRuntimeError(tr(f"'lend mut': two tasks would write the same place: [{a}..{b}] and [{lo - start}..{hi - start}] overlap",
+                                      f"'lend mut': dos tareas escribirían en el mismo lugar: [{a}..{b}] y [{lo - start}..{hi - start}] se cruzan"))
+        given.insert(k, (lo, hi, lo - start))
 
     def _eval_PrintExpr(self, expr, env: Environment):
         # Cada argumento se pasa a texto apenas se evalúa (lo encontró
@@ -2728,6 +2801,7 @@ Interpreter._EVAL_DISPATCH = {
     ArrayLit: Interpreter._eval_ArrayLit,
     FieldAccess: Interpreter._eval_FieldAccess,
     EnumNew: Interpreter._eval_EnumNew,
+    NoValue: lambda self, expr, env: None,     # nunca se lee (parser.NoValue)
     EnumTag: Interpreter._eval_EnumTag,
     EnumPayload: Interpreter._eval_EnumPayload,
     IndexExpr: Interpreter._eval_IndexExpr,
@@ -3401,7 +3475,7 @@ def _builtin_tcp_listen(port):
     return Ok(ScarListener(s))
 
 
-def _libm(f, borde):
+def _libm(f, edge):
     """Una función de math con la semántica de C (la del nativo): donde Python
     lanza ValueError u OverflowError, C devuelve inf/nan. `borde(args)` da ese
     valor."""
@@ -3410,7 +3484,7 @@ def _libm(f, borde):
         try:
             return f(*args)
         except (ValueError, OverflowError, ZeroDivisionError):
-            return borde(*args)
+            return edge(*args)
     return g
 
 
@@ -3594,6 +3668,8 @@ BUILTINS = {
     # cambia lo que el programa calcula)
     "pin_core": lambda k: None,
     "pin_free_core": lambda: -1,
+    # los núcleos que el proceso puede usar, como sched_getaffinity del binario (cpu_count.c)
+    "cpu_count": lambda: len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1),
     "int": _builtin_int,
     "int64": _builtin_int64,
     "len": lambda x: len(x),
@@ -4025,7 +4101,7 @@ def _load_library(libname):
     elif libname is None:
         lib = ctypes.CDLL(None)
     else:
-        # primero la de SCAR que compiló instalar.sh (native/lib/)
+        # primero la de SCAR que compiló install.sh (native/lib/)
         path = (native_libs.local_path(libname)
                 or ctypes.util.find_library(libname) or f"lib{libname}.so")
         try:

@@ -673,8 +673,8 @@ class CTypes:
             "                // the budget is time (ns): the same on any processor\n"
             "                long long __scar_end = scar_now_ns() + atomic_load_explicit(&c->spin_send, memory_order_relaxed);\n"
             "                int __scar_ready = 0;\n"
-            "                for (int __scar_paso = 1; ; __scar_paso = __scar_paso < 64 ? __scar_paso * 2 : 64) {\n"
-            "                    for (int __k = 0; __k < __scar_paso; __k++) scar_cpu_pause();\n"
+            "                for (int __scar_step = 1; ; __scar_step = __scar_step < 64 ? __scar_step * 2 : 64) {\n"
+            "                    for (int __k = 0; __k < __scar_step; __k++) scar_cpu_pause();\n"
             "                    if (!atomic_load_explicit(&c->full, memory_order_relaxed)\n"
             "                        && pthread_mutex_trylock(&c->mu) == 0) {\n"
             "                        __scar_ready = c->count < c->cap || c->closed;\n"
@@ -727,8 +727,8 @@ class CTypes:
             "            // the budget is time (ns): the same on any processor\n"
             "            long long __scar_end = scar_now_ns() + atomic_load_explicit(&c->spin, memory_order_relaxed);\n"
             "            int __scar_ready = 0;\n"
-            "            for (int __scar_paso = 1; ; __scar_paso = __scar_paso < 64 ? __scar_paso * 2 : 64) {\n"
-            "                for (int __k = 0; __k < __scar_paso; __k++) scar_cpu_pause();\n"
+            "            for (int __scar_step = 1; ; __scar_step = __scar_step < 64 ? __scar_step * 2 : 64) {\n"
+            "                for (int __k = 0; __k < __scar_step; __k++) scar_cpu_pause();\n"
             "                if (atomic_load_explicit(&c->has_messages, memory_order_relaxed)\n"
             "                    && pthread_mutex_trylock(&c->mu) == 0) {\n"
             "                    __scar_ready = c->head != NULL || c->closed;\n"
@@ -1004,20 +1004,20 @@ class CTypes:
         for root in self.type_defs:
             if root in state:
                 continue
-            state[root] = "abierto"
+            state[root] = "open"
             stack = [(root, iter(needs(self.type_defs[root][1])))]
             while stack:
                 name, pending = stack[-1]
                 dep = next(pending, None)
                 if dep is None:
                     stack.pop()
-                    state[name] = "listo"
+                    state[name] = "done"
                     order.append(self.type_defs[name][0])
-                elif state.get(dep) == "abierto":
+                elif state.get(dep) == "open":
                     raise CodegenError(tr(f"a C type that contains itself: {dep} (in {name})",
                                           f"tipo de C que se contiene a sí mismo: {dep} (en {name})"))
                 elif dep not in state:
-                    state[dep] = "abierto"
+                    state[dep] = "open"
                     stack.append((dep, iter(needs(self.type_defs[dep][1]))))
         return order
 
@@ -1208,9 +1208,9 @@ class CTypes:
         """El runtime de archivos se emite entero, y scar_file_open devuelve
         Result<File>: hay que registrarlo aunque el programa nombre File sin abrir
         ninguno."""
-        if getattr(self, "_result_archivo_ok", False):
+        if getattr(self, "_result_file_ok", False):
             return
-        self._result_archivo_ok = True
+        self._result_file_ok = True
         self.c_type(TypeAnn("Result", [TypeAnn(FILE_MARK)]))
 
     def _register_io_results(self):
@@ -1225,9 +1225,9 @@ class CTypes:
     def _register_net_results(self):
         """El runtime de red se emite entero: necesita Result<Socket> y
         Result<Listener> aunque el programa use uno solo."""
-        if getattr(self, "_results_red_ok", False):
+        if getattr(self, "_results_network_ok", False):
             return
-        self._results_red_ok = True
+        self._results_network_ok = True
         self.c_type(TypeAnn("Result", [TypeAnn(SOCKET_MARK)]))
         self.c_type(TypeAnn("Result", [TypeAnn(LISTENER_MARK)]))
 
@@ -1512,6 +1512,10 @@ class CTypes:
             accepts=getattr(decl, "accepts", None) if is_task_fn else None, type_params=[],
         )
         mangled_decl.lent_params = decl.lent_params
+        mangled_decl.generic_base = decl.name   # el nombre que dice un panic
+        mangled_decl.source_file = getattr(decl, "source_file", None)
+        mangled_decl.line = getattr(decl, "line", 0)
+        mangled_decl.mut_params = decl.mut_params
         self.generic_fn_decls[mangled] = mangled_decl
         if is_task_fn:
             self.task_decls[mangled] = mangled_decl

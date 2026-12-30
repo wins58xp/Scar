@@ -24,20 +24,20 @@
 use "gui"
 use "canvas"
 
-extern "C" fn scar_sdl_pixeles(datos: Vec<i32>, ancho: i32, alto: i32, x: i32, y: i32, escala: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_pixels(data: Vec<i32>, width: i32, height: i32, x: i32, y: i32, scale: i32) -> i32 from "scarsdl"
 
 # Muestra el lienzo como una pieza de la ventana (debajo de la anterior, o en
 # la fila), centrado en el ancho libre, cada píxel como un cuadrado de
 # escala x escala. Si no entra, se recorta.
-fn show(ui: gui.Ui, l: canvas.Canvas, escala: i32) {
-    let e = max(1, escala)
-    let zona = gui.area(ui, l.height * e)
-    let x = zona.x + max(0, (zona.width - l.width * e) / 2)
-    scar_sdl_pixeles(l.pixels, l.width, l.height, x, zona.y, e)
+fn show(ui: gui.Ui, l: canvas.Canvas, scale: i32) {
+    let e = max(1, scale)
+    let zone = gui.area(ui, l.height * e)
+    let x = zone.x + max(0, (zone.width - l.width * e) / 2)
+    scar_sdl_pixels(l.pixels, l.width, l.height, x, zone.y, e)
 }
 
 # Lo mismo en un lugar fijo de la ventana, sin acomodarlo con las piezas: la
 # esquina de arriba a la izquierda en (x, y).
-fn show_at(l: canvas.Canvas, x: i32, y: i32, escala: i32) {
-    scar_sdl_pixeles(l.pixels, l.width, l.height, x, y, max(1, escala))
+fn show_at(l: canvas.Canvas, x: i32, y: i32, scale: i32) {
+    scar_sdl_pixels(l.pixels, l.width, l.height, x, y, max(1, scale))
 }

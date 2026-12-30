@@ -226,7 +226,7 @@ static inline uint32_t scar_gpul_bits_at(const ScarGpuVec *v, int32_t x) {
 }
 #define SCAR_GPUL_IN static inline __attribute__((always_inline, unused))
 SCAR_GPUL_IN void scar_gpul_touch(const ScarGpuVec *v, int32_t x, int write, int watch) {
-#ifndef SCAR_FAST
+#ifndef SCAR_NO_INDEX_CHECK
     if (__builtin_expect((uint32_t)x >= (uint32_t)v->n, 0)) scar_gpul_range(x, v->n);
     if (!watch) return;
     if (v->tags) scar_gpul_tag(v, x, write);
@@ -291,14 +291,15 @@ static void scar_gpul_inv_learn(int32_t b, ScarGpulInv *v) {
     }
     v->last = b;
 }
-// whole: scar_idiv or scar_imod, that also has the panics
+// whole: scar_idiv or scar_imod, that also has the panics. v->b starts at 0 and only learns a b of 2
+// or more: b != 0 keeps a division by zero from taking the fast path (it gave 0 instead of the panic).
 static inline __attribute__((unused)) int32_t scar_gpul_div(int32_t a, int32_t b, ScarGpulInv *v, int32_t (*whole)(int32_t, int32_t)) {
-    if (__builtin_expect(b == v->b && a >= 0, 1)) return (int32_t)(((uint64_t)a * v->m) >> v->s);
+    if (__builtin_expect(b == v->b && b != 0 && a >= 0, 1)) return (int32_t)(((uint64_t)a * v->m) >> v->s);
     scar_gpul_inv_learn(b, v);
     return whole(a, b);
 }
 static inline __attribute__((unused)) int32_t scar_gpul_mod(int32_t a, int32_t b, ScarGpulInv *v, int32_t (*whole)(int32_t, int32_t)) {
-    if (__builtin_expect(b == v->b && a >= 0, 1)) return a - (int32_t)(((uint64_t)a * v->m) >> v->s) * b;
+    if (__builtin_expect(b == v->b && b != 0 && a >= 0, 1)) return a - (int32_t)(((uint64_t)a * v->m) >> v->s) * b;
     scar_gpul_inv_learn(b, v);
     return whole(a, b);
 }
@@ -374,6 +375,7 @@ static void scar_gpul_look(void) {
     scar_gpul.i = (int32_t)e.i;
     scar_gpul.nseen = 0;
     scar_gpul.on = 1;
+    scar_trail_instead = (ScarFrame *)e.who;
     c->blame(e.site, e.a, e.b);
     @@PANIC@@(SCAR_TR("gpu.launch: a check failed on the card (%u, %u)", "gpu.launch: falló una comprobación en la tarjeta (%u, %u)"), e.a, e.b);
 }
@@ -386,7 +388,7 @@ static uint32_t *scar_gpul_words(ScarGpulCard *c, int k, ScarGpuVec **vs, uint32
     if (!c->tried) {
         c->tried = 1;
         if (c->spirv) {
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INDEX_CHECK
             int checked = 0;
 #else
             int checked = 1;
@@ -409,15 +411,41 @@ static uint32_t *scar_gpul_words(ScarGpulCard *c, int k, ScarGpuVec **vs, uint32
 }
 
 // 1 if it was recorded (or the card failed: the next call that moves data or waits says it)
+// A launch on the card that fails is seen later (the next call that moves data or waits), but its
+// panic says where it was launched, as in the CPU: each launch keeps the chain of calls of that moment
+// (scar_trail_copy), the same copy while the chain is the same. The card holds at most 4096 launches
+// until it says how they went, and each one is seen right after its call: 8192 copies are enough.
+#define SCAR_GPUL_CHAINS 8192
+static ScarFrame *scar_gpul_chains[SCAR_GPUL_CHAINS];
+static unsigned scar_gpul_n_chains;
+static int scar_gpul_same_chain(const ScarFrame *a, const ScarFrame *b) {
+    for (; a && b; a = a->prev, b = b->prev)
+        if (a->info != b->info || a->line != b->line) return 0;
+    return !a && !b;
+}
+static ScarFrame *scar_gpul_keep(void) {
+    ScarFrame *now = scar_trail_copy();
+    if (!now) return NULL;
+    ScarFrame **last = &scar_gpul_chains[(scar_gpul_n_chains - 1) % SCAR_GPUL_CHAINS];
+    if (scar_gpul_n_chains && *last && scar_gpul_same_chain(*last, now)) {
+        free(now);
+        return *last;
+    }
+    ScarFrame **slot = &scar_gpul_chains[scar_gpul_n_chains++ % SCAR_GPUL_CHAINS];
+    free(*slot);
+    *slot = now;
+    return now;
+}
+
 static int scar_gpul_card(ScarGpulCard *c, int k, ScarGpuVec **vs, const uint32_t *words, uint32_t n_args, int32_t n) {
     ScarGpuBuffer *bufs[64];
     for (int j = 0; j < k; j++) bufs[j] = (ScarGpuBuffer *)vs[j]->buf;
     pthread_mutex_lock(&scar_gpum_lock);
-    int r = scar_gpu_launch(c->program, bufs, words, (uint32_t)k + n_args, (uint32_t)n);
+    int r = scar_gpu_launch(c->program, bufs, words, (uint32_t)k + n_args, (uint32_t)n, scar_gpul_keep());
     (void)scar_gpum_answer(r);
     pthread_mutex_unlock(&scar_gpum_lock);
     scar_gpul_look();
-    return r != SCAR_GPU_SIN_MEMORIA;
+    return r != SCAR_GPU_NO_MEMORY;
 }
 #endif
 
@@ -682,7 +710,7 @@ static void scar_gpul_cpu(ScarGpulCard *c, int k, ScarGpuVec **vs, const unsigne
     int watched = 0;
     for (int q = 0; q < m; q++) {
         ScarGpuVec *v = seen[q].v;
-#ifdef SCAR_FAST
+#ifdef SCAR_NO_INDEX_CHECK
         seen[q].watched = 0;
 #else
         seen[q].watched = seen[q].watched && seen[q].written && v->n > 0;

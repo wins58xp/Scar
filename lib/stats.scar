@@ -30,8 +30,8 @@ fn _nan() -> f64 {
     return 0.0 / 0.0
 }
 
-fn series(datos: Vec<f64>) -> Series {
-    return Series { v: datos }
+fn series(data: Vec<f64>) -> Series {
+    return Series { v: data }
 }
 
 fn new() -> Series {
@@ -51,7 +51,7 @@ fn get(s: Series, i: i32) -> f64 {
     return s.v.get(i).unwrap_or(_nan())
 }
 
-fn _copia(s: Series) -> Vec<f64> {
+fn _copy(s: Series) -> Vec<f64> {
     let r: Vec<f64> = vec_new()
     for i in 0..s.v.len() {
         r.push(s.v.get(i).unwrap_or(0.0))
@@ -61,7 +61,7 @@ fn _copia(s: Series) -> Vec<f64> {
 
 # Los datos de menor a mayor, en una serie nueva.
 fn sorted(s: Series) -> Series {
-    return Series { v: collections.sort(_copia(s)) }
+    return Series { v: collections.sort(_copy(s)) }
 }
 
 # ---------- sumas y medidas de centro ----------
@@ -135,7 +135,7 @@ fn mode(s: Series) -> f64 {
         return _nan()
     }
     let o = sorted(s)
-    let mut mejor = 0
+    let mut best = 0
     let mut i = 0
     while i < n {
         let x = o.v.get(i).unwrap_or(0.0)
@@ -143,28 +143,28 @@ fn mode(s: Series) -> f64 {
         while j < n and o.v.get(j).unwrap_or(0.0) == x {
             j = j + 1
         }
-        mejor = max(mejor, j - i)
+        best = max(best, j - i)
         i = j
     }
     for k in 0..n {
         let x = s.v.get(k).unwrap_or(0.0)
-        let mut cuenta = 0
+        let mut count = 0
         let mut lo = 0
         let mut hi = n
         while lo < hi {
-            let medio = (lo + hi) / 2
-            if o.v.get(medio).unwrap_or(0.0) < x {
-                lo = medio + 1
+            let middle = (lo + hi) / 2
+            if o.v.get(middle).unwrap_or(0.0) < x {
+                lo = middle + 1
             } else {
-                hi = medio
+                hi = middle
             }
         }
         let mut j = lo
         while j < n and o.v.get(j).unwrap_or(0.0) == x {
-            cuenta = cuenta + 1
+            count = count + 1
             j = j + 1
         }
-        if cuenta == mejor {
+        if count == best {
             return x
         }
     }
@@ -174,7 +174,7 @@ fn mode(s: Series) -> f64 {
 # ---------- dispersión ----------
 
 # La suma de los (x - media)², compensada.
-fn _suma_cuadrados(s: Series) -> f64 {
+fn _sum_squared(s: Series) -> f64 {
     let m = mean(s)
     let d = new()
     for i in 0..s.v.len() {
@@ -189,7 +189,7 @@ fn variance(s: Series) -> f64 {
     if s.v.len() < 2 {
         return _nan()
     }
-    return _suma_cuadrados(s) / to_f64(s.v.len() - 1)
+    return _sum_squared(s) / to_f64(s.v.len() - 1)
 }
 
 # Varianza con n (statistics.pvariance).
@@ -197,7 +197,7 @@ fn pvariance(s: Series) -> f64 {
     if s.v.len() == 0 {
         return _nan()
     }
-    return _suma_cuadrados(s) / to_f64(s.v.len())
+    return _sum_squared(s) / to_f64(s.v.len())
 }
 
 fn stdev(s: Series) -> f64 {
@@ -251,9 +251,9 @@ fn quantile_sorted(o: Series, p: f64) -> f64 {
         return _nan()
     }
     let h = to_f64(n - 1) * p
-    let previo = floor(h)
-    let gamma = h - previo
-    let i = to_i32(previo)
+    let previous = floor(h)
+    let gamma = h - previous
+    let i = to_i32(previous)
     let a = o.v.get(i).unwrap_or(0.0)
     let b = o.v.get(min(i + 1, n - 1)).unwrap_or(a)
     return _lerp(a, b, gamma)
@@ -318,7 +318,7 @@ struct Pair {
     pos: i32
 }
 
-fn _antes_par(a: Pair, b: Pair) -> bool {
+fn _pair_before(a: Pair, b: Pair) -> bool {
     return a.value < b.value
 }
 
@@ -326,11 +326,11 @@ fn _antes_par(a: Pair, b: Pair) -> bool {
 # rangos (scipy.stats.rankdata).
 fn ranks(s: Series) -> Series {
     let n = s.v.len()
-    let pares: Vec<Pair> = vec_new()
+    let pairs: Vec<Pair> = vec_new()
     for i in 0..n {
-        pares.push(Pair { value: s.v.get(i).unwrap_or(0.0), pos: i })
+        pairs.push(Pair { value: s.v.get(i).unwrap_or(0.0), pos: i })
     }
-    let o = collections.sort_by(pares, _antes_par)
+    let o = collections.sort_by(pairs, _pair_before)
     let r = new()
     for i in 0..n {
         r.v.push(0.0)
@@ -344,25 +344,25 @@ fn ranks(s: Series) -> Series {
             vi = p.value
             o1 = None
         }
-        let mut seguir = true
-        while seguir {
+        let mut follow = true
+        while follow {
             j = j + 1
-            seguir = false
+            follow = false
             if j < n {
                 let mut o2 = o.get(j)
                 while let Some(p) = o2 {
                     if p.value == vi {
-                        seguir = true
+                        follow = true
                     }
                     o2 = None
                 }
             }
         }
-        let promedio = (to_f64(i + 1) + to_f64(j)) / 2.0
+        let average = (to_f64(i + 1) + to_f64(j)) / 2.0
         for k in i..j {
             let mut o3 = o.get(k)
             while let Some(p) = o3 {
-                r.v.set(p.pos, promedio)
+                r.v.set(p.pos, average)
                 o3 = None
             }
         }
@@ -410,13 +410,13 @@ fn linear_regression(x: Series, y: Series) -> Line {
     if sxx == 0.0 {
         return Line { slope: _nan(), intercept: _nan(), r2: _nan(), n: n }
     }
-    let pendiente = sxy / sxx
-    let intercepto = my - pendiente * mx
+    let pending = sxy / sxx
+    let intercept = my - pending * mx
     let mut r2 = 1.0
     if syy > 0.0 {
         r2 = (sxy * sxy) / (sxx * syy)
     }
-    return Line { slope: pendiente, intercept: intercepto, r2: r2, n: n }
+    return Line { slope: pending, intercept: intercept, r2: r2, n: n }
 }
 
 fn predict(r: Line, x: f64) -> f64 {
@@ -433,41 +433,41 @@ fn _m(m: Matrix, i: i32, j: i32) -> f64 {
     return m.a.get(i * m.cols + j).unwrap_or(0.0)
 }
 
-fn _poner(m: Matrix, i: i32, j: i32, v: f64) {
+fn _put(m: Matrix, i: i32, j: i32, v: f64) {
     m.a.set(i * m.cols + j, v)
 }
 
-# Mínimos cuadrados de A·c ≈ y con A de `filas` x `cols` (por filas, dentro de una
+# Mínimos cuadrados de A·c ≈ y con A de `rows` x `cols` (por filas, dentro de una
 # Series), con reflexiones de Householder (estable aunque las columnas se parezcan).
 # Devuelve los `cols` coeficientes.
-fn least_squares(a: Series, filas: i32, cols: i32, y: Series) -> Series {
+fn least_squares(a: Series, rows: i32, cols: i32, y: Series) -> Series {
     let r = new()
-    if filas < cols or cols < 1 or a.v.len() != filas * cols or y.v.len() != filas {
+    if rows < cols or cols < 1 or a.v.len() != rows * cols or y.v.len() != rows {
         for i in 0..max(cols, 0) {
             r.v.push(_nan())
         }
         return r
     }
-    let m = Matrix { a: _copia(a), rows: filas, cols: cols }
-    let b = _copia(y)
+    let m = Matrix { a: _copy(a), rows: rows, cols: cols }
+    let b = _copy(y)
     for k in 0..cols {
         let mut norma = 0.0
-        for i in k..filas {
+        for i in k..rows {
             norma = norma + _m(m, i, k) * _m(m, i, k)
         }
         norma = sqrt(norma)
         if norma > 0.0 {
             let akk = _m(m, k, k)
-            let mut alfa = 0.0 - norma
+            let mut alpha = 0.0 - norma
             if akk < 0.0 {
-                alfa = norma
+                alpha = norma
             }
             # v = columna k desde la fila k, con v[0] = akk - alfa
             let v: Vec<f64> = vec_new()
-            for i in k..filas {
+            for i in k..rows {
                 v.push(_m(m, i, k))
             }
-            v.set(0, akk - alfa)
+            v.set(0, akk - alpha)
             let mut vv = 0.0
             for i in 0..v.len() {
                 vv = vv + v.get(i).unwrap_or(0.0) * v.get(i).unwrap_or(0.0)
@@ -480,7 +480,7 @@ fn least_squares(a: Series, filas: i32, cols: i32, y: Series) -> Series {
                     }
                     let f = 2.0 * d / vv
                     for i in 0..v.len() {
-                        _poner(m, k + i, j, _m(m, k + i, j) - f * v.get(i).unwrap_or(0.0))
+                        _put(m, k + i, j, _m(m, k + i, j) - f * v.get(i).unwrap_or(0.0))
                     }
                 }
                 let mut db = 0.0
@@ -518,15 +518,15 @@ fn least_squares(a: Series, filas: i32, cols: i32, y: Series) -> Series {
 # Los coeficientes del polinomio de ese grado que mejor ajusta (x, y), del término
 # independiente al de mayor grado: c[0] + c[1]·x + c[2]·x² ... (numpy.polyfit, pero en
 # el otro orden). Por dentro centra y escala x para que sea estable.
-fn polyfit(x: Series, y: Series, grado: i32) -> Series {
+fn polyfit(x: Series, y: Series, degree: i32) -> Series {
     let n = x.v.len()
-    let g = max(grado, 0)
-    let fallo = new()
+    let g = max(degree, 0)
+    let failure = new()
     for i in 0..g + 1 {
-        fallo.v.push(_nan())
+        failure.v.push(_nan())
     }
     if n != y.v.len() or n < g + 1 {
-        return fallo
+        return failure
     }
     let cx = (minimum(x) + maximum(x)) / 2.0
     let mut sx = (maximum(x) - minimum(x)) / 2.0
@@ -543,7 +543,7 @@ fn polyfit(x: Series, y: Series, grado: i32) -> Series {
         }
     }
     let cu = least_squares(a, n, g + 1, y)
-    let res = _poli_en_x(cu, cx, sx, g)
+    let res = _poly_in_x(cu, cx, sx, g)
     # Pasar de u a x resta números grandes: con x ~ 1e10, el término independiente sale de
     # restar dos números de 1e10 y pierde cifras. Pero en mínimos cuadrados con término
     # independiente los residuos suman cero, así que c0 es el promedio de y - (c1·x + c2·x² ...):
@@ -567,30 +567,30 @@ fn polyfit(x: Series, y: Series, grado: i32) -> Series {
 
 # Los coeficientes cu de p(u), con u = (x - cx) / sx, pasados a coeficientes en x
 # (Horner sobre polinomios).
-fn _poli_en_x(cu: Series, cx: f64, sx: f64, g: i32) -> Series {
+fn _poly_in_x(cu: Series, cx: f64, sx: f64, g: i32) -> Series {
     let mut res: Vec<f64> = vec_new()
     res.push(0.0)
     let mut k = g
     while k >= 0 {
         # res = res * ((x - cx) / sx) + cu[k]
-        let nuevo: Vec<f64> = vec_new()
+        let fresh: Vec<f64> = vec_new()
         for i in 0..res.len() + 1 {
-            nuevo.push(0.0)
+            fresh.push(0.0)
         }
         for i in 0..res.len() {
             let c = res.get(i).unwrap_or(0.0)
-            nuevo.set(i + 1, nuevo.get(i + 1).unwrap_or(0.0) + c / sx)
-            nuevo.set(i, nuevo.get(i).unwrap_or(0.0) - c * cx / sx)
+            fresh.set(i + 1, fresh.get(i + 1).unwrap_or(0.0) + c / sx)
+            fresh.set(i, fresh.get(i).unwrap_or(0.0) - c * cx / sx)
         }
-        nuevo.set(0, nuevo.get(0).unwrap_or(0.0) + cu.v.get(k).unwrap_or(0.0))
-        res = nuevo
+        fresh.set(0, fresh.get(0).unwrap_or(0.0) + cu.v.get(k).unwrap_or(0.0))
+        res = fresh
         k = k - 1
     }
-    let salida = new()
+    let output = new()
     for i in 0..g + 1 {
-        salida.v.push(res.get(i).unwrap_or(0.0))
+        output.v.push(res.get(i).unwrap_or(0.0))
     }
-    return salida
+    return output
 }
 
 # El valor del polinomio (coeficientes del independiente al de mayor grado) en x.
@@ -606,8 +606,8 @@ fn polyval(c: Series, x: f64) -> f64 {
 
 # ---------- histograma ----------
 
-# `cajas` + 1 bordes entre el mínimo y el máximo (numpy.linspace).
-fn bin_edges(s: Series, cajas: i32) -> Series {
+# `boxes` + 1 bordes entre el mínimo y el máximo (numpy.linspace).
+fn bin_edges(s: Series, boxes: i32) -> Series {
     let mut lo = minimum(s)
     let mut hi = maximum(s)
     if hi == lo {
@@ -615,17 +615,17 @@ fn bin_edges(s: Series, cajas: i32) -> Series {
         hi = hi + 0.5
     }
     let r = new()
-    let paso = (hi - lo) / to_f64(max(cajas, 1))
-    for i in 0..max(cajas, 1) {
-        r.v.push(lo + to_f64(i) * paso)
+    let step = (hi - lo) / to_f64(max(boxes, 1))
+    for i in 0..max(boxes, 1) {
+        r.v.push(lo + to_f64(i) * step)
     }
     r.v.push(hi)
     return r
 }
 
 # Cuántos datos caen en cada caja (numpy.histogram: la última incluye el máximo).
-fn histogram(s: Series, cajas: i32) -> Vec<i32> {
-    let c = max(cajas, 1)
+fn histogram(s: Series, boxes: i32) -> Vec<i32> {
+    let c = max(boxes, 1)
     let b = bin_edges(s, c)
     let lo = b.v.get(0).unwrap_or(0.0)
     let hi = b.v.get(c).unwrap_or(1.0)
@@ -656,16 +656,16 @@ fn histogram(s: Series, cajas: i32) -> Vec<i32> {
 
 # ---------- ventanas móviles ----------
 
-# Cada ventana de `ancho` datos seguidos da un valor: salen n - ancho + 1 valores.
-fn rolling_mean(s: Series, ancho: i32) -> Series {
+# Cada ventana de `width` datos seguidos da un valor: salen n - ancho + 1 valores.
+fn rolling_mean(s: Series, width: i32) -> Series {
     let r = new()
     let n = s.v.len()
-    if ancho < 1 or ancho > n {
+    if width < 1 or width > n {
         return r
     }
-    for i in 0..n - ancho + 1 {
+    for i in 0..n - width + 1 {
         let w = new()
-        for j in 0..ancho {
+        for j in 0..width {
             w.v.push(s.v.get(i + j).unwrap_or(0.0))
         }
         r.v.push(mean(w))
@@ -673,15 +673,15 @@ fn rolling_mean(s: Series, ancho: i32) -> Series {
     return r
 }
 
-fn rolling_stdev(s: Series, ancho: i32) -> Series {
+fn rolling_stdev(s: Series, width: i32) -> Series {
     let r = new()
     let n = s.v.len()
-    if ancho < 2 or ancho > n {
+    if width < 2 or width > n {
         return r
     }
-    for i in 0..n - ancho + 1 {
+    for i in 0..n - width + 1 {
         let w = new()
-        for j in 0..ancho {
+        for j in 0..width {
             w.v.push(s.v.get(i + j).unwrap_or(0.0))
         }
         r.v.push(stdev(w))
@@ -691,51 +691,51 @@ fn rolling_stdev(s: Series, ancho: i32) -> Series {
 
 # El percentil p (0 a 100) de cada ventana. Mantiene la ventana ordenada y le saca y le
 # pone un dato por paso (n·ancho en total), en vez de ordenar de nuevo cada vez.
-fn rolling_percentile(s: Series, ancho: i32, p: f64) -> Series {
+fn rolling_percentile(s: Series, width: i32, p: f64) -> Series {
     let r = new()
     let n = s.v.len()
-    if ancho < 1 or ancho > n or p != p or p < 0.0 or p > 100.0 {
+    if width < 1 or width > n or p != p or p < 0.0 or p > 100.0 {
         return r
     }
     let ini = new()
-    for j in 0..ancho {
+    for j in 0..width {
         ini.v.push(s.v.get(j).unwrap_or(0.0))
     }
     let ven = sorted(ini)
     r.v.push(quantile_sorted(ven, p / 100.0))
-    for i in 1..n - ancho + 1 {
-        let sale = s.v.get(i - 1).unwrap_or(0.0)
-        let entra = s.v.get(i + ancho - 1).unwrap_or(0.0)
+    for i in 1..n - width + 1 {
+        let outgoing = s.v.get(i - 1).unwrap_or(0.0)
+        let enters = s.v.get(i + width - 1).unwrap_or(0.0)
         # posición de `sale` (búsqueda binaria) y se corre todo lo de la derecha
         let mut lo = 0
-        let mut hi = ancho
+        let mut hi = width
         while lo < hi {
-            let medio = (lo + hi) / 2
-            if ven.v.get(medio).unwrap_or(0.0) < sale {
-                lo = medio + 1
+            let middle = (lo + hi) / 2
+            if ven.v.get(middle).unwrap_or(0.0) < outgoing {
+                lo = middle + 1
             } else {
-                hi = medio
+                hi = middle
             }
         }
         let mut k = lo
-        while k < ancho - 1 {
+        while k < width - 1 {
             ven.v.set(k, ven.v.get(k + 1).unwrap_or(0.0))
             k = k + 1
         }
-        # `entra` se mete en su lugar desde el final
-        let mut q = ancho - 1
-        while q > 0 and ven.v.get(q - 1).unwrap_or(0.0) > entra {
+        # `enters` se mete en su lugar desde el final
+        let mut q = width - 1
+        while q > 0 and ven.v.get(q - 1).unwrap_or(0.0) > enters {
             ven.v.set(q, ven.v.get(q - 1).unwrap_or(0.0))
             q = q - 1
         }
-        ven.v.set(q, entra)
+        ven.v.set(q, enters)
         r.v.push(quantile_sorted(ven, p / 100.0))
     }
     return r
 }
 
-fn rolling_median(s: Series, ancho: i32) -> Series {
-    return rolling_percentile(s, ancho, 50.0)
+fn rolling_median(s: Series, width: i32) -> Series {
+    return rolling_percentile(s, width, 50.0)
 }
 
 # ---------- transformaciones ----------

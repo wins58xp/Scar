@@ -33,7 +33,7 @@
 #   ida y vuelta).
 # - TileMap: una grilla de baldosas. 0 es aire, un número positivo es sólido y dibuja
 #   el cuadro n - 1 de la hoja, un número negativo es adorno (se dibuja el cuadro
-#   -n - 1, pero se atraviesa). Afuera del mapa vale `fuera` (1: pared).
+#   -n - 1, pero se atraviesa). Afuera del mapa vale `outside` (1: pared).
 # - Body: una caja con posición entera en píxeles y resto fraccionario, que se
 #   mueve por el mapa un eje por vez y se frena contra lo sólido.
 # - Cámara: la ventana sobre un mundo más grande, que sigue a un punto sin salirse.
@@ -78,8 +78,8 @@ fn fixed_clock(hz: i32) -> Clock {
 }
 
 # Cuántos pasos seguidos se permiten como máximo en un cuadro.
-fn clock_max_steps(r: Clock, pasos: i32) {
-    r.max_steps = max(1, pasos)
+fn clock_max_steps(r: Clock, steps: i32) {
+    r.max_steps = max(1, steps)
 }
 
 # Pasa dt_ms milisegundos (los negativos cuentan 0, y más de un segundo, un segundo):
@@ -107,22 +107,22 @@ fn now_ms() -> i32 {
     return scar_sdl_ticks()
 }
 
-# Como avanzar, con la hora de `ahora_ms` (una lectura de now_ms()). La primera vez da 0
+# Como avanzar, con la hora de `now_ms` (una lectura de now_ms()). La primera vez da 0
 # pasos. La resta aguanta la vuelta del reloj.
-fn steps(r: Clock, ahora_ms: i32) -> i32 {
+fn steps(r: Clock, now_ms: i32) -> i32 {
     if r.fixed {
         return 1
     }
     if not r.started {
         r.started = true
-        r.last = ahora_ms
+        r.last = now_ms
         return 0
     }
-    let mut dt = ahora_ms - r.last
+    let mut dt = now_ms - r.last
     if dt < 0 {
         dt = dt + 2147483647 + 1
     }
-    r.last = ahora_ms
+    r.last = now_ms
     return advance(r, dt)
 }
 
@@ -144,9 +144,9 @@ struct Input {
 
 # Mira estas teclas (scancodes de SDL: der 79, izq 80, abajo 81, arriba 82, espacio 44,
 # Enter 40, Esc 41, A 4 ... Z 29).
-fn input(codigos: Vec<i32>) -> Input {
-    let n = codigos.len()
-    let e = Input { codes: codigos, now: vec_new(n), prev: vec_new(n) }
+fn input(codes: Vec<i32>) -> Input {
+    let n = codes.len()
+    let e = Input { codes: codes, now: vec_new(n), prev: vec_new(n) }
     for i in 0..n {
         e.now.push(false)
         e.prev.push(false)
@@ -162,9 +162,9 @@ fn next_step(e: Input) {
     }
 }
 
-fn _indice(e: Input, codigo: i32) -> i32 {
+fn _index(e: Input, code: i32) -> i32 {
     for i in 0..e.codes.len() {
-        if e.codes.get(i).unwrap_or(0 - 1) == codigo {
+        if e.codes.get(i).unwrap_or(0 - 1) == code {
             return i
         }
     }
@@ -173,10 +173,10 @@ fn _indice(e: Input, codigo: i32) -> i32 {
 
 # Dice a mano si la tecla está apretada en este paso (sin pasar a otro paso). Las que no
 # se miran se ignoran.
-fn set_key(e: Input, codigo: i32, abajo: bool) {
-    let i = _indice(e, codigo)
+fn set_key(e: Input, code: i32, below: bool) {
+    let i = _index(e, code)
     if i >= 0 {
-        e.now.set(i, abajo)
+        e.now.set(i, below)
     }
 }
 
@@ -189,8 +189,8 @@ fn poll(e: Input) {
 }
 
 # Está apretada en este paso.
-fn held(e: Input, codigo: i32) -> bool {
-    let i = _indice(e, codigo)
+fn held(e: Input, code: i32) -> bool {
+    let i = _index(e, code)
     if i < 0 {
         return false
     }
@@ -198,8 +198,8 @@ fn held(e: Input, codigo: i32) -> bool {
 }
 
 # No estaba apretada en el paso anterior y ahora sí.
-fn pressed(e: Input, codigo: i32) -> bool {
-    let i = _indice(e, codigo)
+fn pressed(e: Input, code: i32) -> bool {
+    let i = _index(e, code)
     if i < 0 {
         return false
     }
@@ -207,22 +207,22 @@ fn pressed(e: Input, codigo: i32) -> bool {
 }
 
 # Estaba apretada en el paso anterior y ahora no.
-fn released(e: Input, codigo: i32) -> bool {
-    let i = _indice(e, codigo)
+fn released(e: Input, code: i32) -> bool {
+    let i = _index(e, code)
     if i < 0 {
         return false
     }
     return e.prev.get(i).unwrap_or(false) and not e.now.get(i).unwrap_or(false)
 }
 
-# -1 si está apretada la tecla `menos`, +1 si la de `mas`, 0 si las dos o ninguna
+# -1 si está apretada la tecla `minus`, +1 si la de `more`, 0 si las dos o ninguna
 # (para el eje horizontal: axis(e, 80, 79)).
-fn axis(e: Input, menos: i32, mas: i32) -> i32 {
+fn axis(e: Input, minus: i32, more: i32) -> i32 {
     let mut r = 0
-    if held(e, mas) {
+    if held(e, more) {
         r = r + 1
     }
-    if held(e, menos) {
+    if held(e, minus) {
         r = r - 1
     }
     return r
@@ -244,13 +244,13 @@ fn sheet(img: canvas.Canvas, cw: i32, ch: i32) -> Sheet {
         panic("game.sheet: el ancho y el alto del cuadro tienen que ser positivos")
     }
     let cols = img.width / cw
-    let filas = img.height / ch
-    return Sheet { img: img, cw: cw, ch: ch, cols: cols, rows: filas }
+    let rows = img.height / ch
+    return Sheet { img: img, cw: cw, ch: ch, cols: cols, rows: rows }
 }
 
 # Lee un PNG y lo corta en cuadros de cw x ch.
-fn sheet_png(ruta: str, cw: i32, ch: i32) -> Result<Sheet> {
-    let img = image.load_png(ruta)?
+fn sheet_png(path: str, cw: i32, ch: i32) -> Result<Sheet> {
+    let img = image.load_png(path)?
     return Ok(sheet(img, cw, ch))
 }
 
@@ -261,16 +261,16 @@ fn frame_count(h: Sheet) -> i32 {
 
 # Pinta el cuadro i (0 es el de arriba a la izquierda) con su esquina en (x, y). Lo
 # transparente no tapa. Un número que no existe no dibuja nada.
-fn draw(destino: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32) {
-    _dibujar(destino, h, i, x, y, false)
+fn draw(dest: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32) {
+    _draw(dest, h, i, x, y, false)
 }
 
 # Lo mismo, dado vuelta de izquierda a derecha (para mirar para el otro lado).
-fn draw_mirrored(destino: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32) {
-    _dibujar(destino, h, i, x, y, true)
+fn draw_mirrored(dest: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32) {
+    _draw(dest, h, i, x, y, true)
 }
 
-fn _dibujar(destino: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32, espejo: bool) {
+fn _draw(dest: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32, mirror: bool) {
     if i < 0 or i >= h.cols * h.rows {
         return
     }
@@ -279,11 +279,11 @@ fn _dibujar(destino: canvas.Canvas, h: Sheet, i: i32, x: i32, y: i32, espejo: bo
     for oy in 0..h.ch {
         for ox in 0..h.cw {
             let mut sx = fx + ox
-            if espejo {
+            if mirror {
                 sx = fx + h.cw - 1 - ox
             }
             let c = h.img.pixels.get((fy + oy) * h.img.width + sx).unwrap_or(0)
-            canvas.paint(destino, x + ox, y + oy, c)
+            canvas.paint(dest, x + ox, y + oy, c)
         }
     }
 }
@@ -309,13 +309,13 @@ fn ping_pong() -> i32 {
     return 2
 }
 
-# Los `cantidad` cuadros que empiezan en `primero`, cada uno `ms` milisegundos, con
+# Los `quantity` cuadros que empiezan en `first`, cada uno `ms` milisegundos, con
 # el modo once() (se queda en el último), looped() o ping_pong().
-fn anim(primero: i32, cantidad: i32, ms: i32, modo: i32) -> Anim {
-    if cantidad <= 0 or ms <= 0 {
+fn anim(first: i32, quantity: i32, ms: i32, mode: i32) -> Anim {
+    if quantity <= 0 or ms <= 0 {
         panic("game.anim: la cantidad de cuadros y los milisegundos tienen que ser positivos")
     }
-    return Anim { first: primero, count: cantidad, ms: ms, mode: modo }
+    return Anim { first: first, count: quantity, ms: ms, mode: mode }
 }
 
 # El número de cuadro de la hoja que toca a los t milisegundos de empezar (antes de
@@ -331,10 +331,10 @@ fn frame(a: Anim, t: i32) -> i32 {
     if a.mode == 1 {
         return a.first + k % a.count
     }
-    let vuelta = 2 * (a.count - 1)
-    let j = k % vuelta
+    let lap = 2 * (a.count - 1)
+    let j = k % lap
     if j >= a.count {
-        return a.first + vuelta - j
+        return a.first + lap - j
     }
     return a.first + j
 }
@@ -362,13 +362,13 @@ struct TileMap {
     cells: Vec<i32>
 }
 
-# Un mapa vacío de cols x filas baldosas cuadradas de `tam` píxeles.
-fn tilemap(cols: i32, filas: i32, tam: i32) -> TileMap {
-    if cols <= 0 or filas <= 0 or tam <= 0 {
+# Un mapa vacío de cols x filas baldosas cuadradas de `size` píxeles.
+fn tilemap(cols: i32, rows: i32, size: i32) -> TileMap {
+    if cols <= 0 or rows <= 0 or size <= 0 {
         panic("game.tilemap: las columnas, las filas y el tamaño tienen que ser positivos")
     }
-    let m = TileMap { cols: cols, rows: filas, size: tam, outside: 1, cells: vec_new(cols * filas) }
-    for i in 0..cols * filas {
+    let m = TileMap { cols: cols, rows: rows, size: size, outside: 1, cells: vec_new(cols * rows) }
+    for i in 0..cols * rows {
         m.cells.push(0)
     }
     return m
@@ -377,25 +377,25 @@ fn tilemap(cols: i32, filas: i32, tam: i32) -> TileMap {
 # Un mapa escrito en texto, una línea por fila: '.' o ' ' es aire, '#' es la baldosa 1,
 # '1'..'9' son esas baldosas, 'a'..'i' son adornos -1..-9 (cualquier otra cosa es aire).
 # Las filas cortas se completan con aire.
-fn tilemap_text(tam: i32, s: str) -> TileMap {
+fn tilemap_text(size: i32, s: str) -> TileMap {
     let n = len(s)
-    let mut filas = 0
-    let mut ancho = 0
-    let mut actual = 0
+    let mut rows = 0
+    let mut width = 0
+    let mut current = 0
     for i in 0..n {
         if s[i] == "\n" {
-            filas = filas + 1
-            ancho = max(ancho, actual)
-            actual = 0
+            rows = rows + 1
+            width = max(width, current)
+            current = 0
         } else if s[i] != "\r" {
-            actual = actual + 1
+            current = current + 1
         }
     }
-    if actual > 0 {
-        filas = filas + 1
-        ancho = max(ancho, actual)
+    if current > 0 {
+        rows = rows + 1
+        width = max(width, current)
     }
-    let m = tilemap(max(1, ancho), max(1, filas), tam)
+    let m = tilemap(max(1, width), max(1, rows), size)
     let mut f = 0
     let mut c = 0
     for i in 0..n {
@@ -403,33 +403,33 @@ fn tilemap_text(tam: i32, s: str) -> TileMap {
             f = f + 1
             c = 0
         } else if s[i] != "\r" {
-            set_cell(m, c, f, _de_letra(s[i]))
+            set_cell(m, c, f, _of_letter(s[i]))
             c = c + 1
         }
     }
     return m
 }
 
-fn _de_letra(ch: str) -> i32 {
+fn _of_letter(ch: str) -> i32 {
     if ch == "#" {
         return 1
     }
-    let digitos = "0123456789"
-    let letras = "abcdefghi"
+    let digits = "0123456789"
+    let letters = "abcdefghi"
     for d in 1..10 {
-        if ch == digitos[d] {
+        if ch == digits[d] {
             return d
         }
     }
     for d in 0..9 {
-        if ch == letras[d] {
+        if ch == letters[d] {
             return 0 - 1 - d
         }
     }
     return 0
 }
 
-# Qué hay en la baldosa (c, f); afuera del mapa, `fuera`.
+# Qué hay en la baldosa (c, f); afuera del mapa, `outside`.
 fn cell(m: TileMap, c: i32, f: i32) -> i32 {
     if c < 0 or f < 0 or c >= m.cols or f >= m.rows {
         return m.outside
@@ -463,7 +463,7 @@ fn world_height(m: TileMap) -> i32 {
 }
 
 # División entera hacia abajo (la de / en C va hacia el cero).
-fn _piso(a: i32, b: i32) -> i32 {
+fn _floor(a: i32, b: i32) -> i32 {
     let q = a / b
     if a % b < 0 {
         return q - 1
@@ -472,17 +472,17 @@ fn _piso(a: i32, b: i32) -> i32 {
 }
 
 # Hacia arriba.
-fn _techo(a: i32, b: i32) -> i32 {
-    return 0 - _piso(0 - a, b)
+fn _ceiling(a: i32, b: i32) -> i32 {
+    return 0 - _floor(0 - a, b)
 }
 
 # Dibuja las baldosas que se ven por la cámara, en el lienzo (la esquina del mundo
 # que mira la cámara cae en (0, 0)). Solo las visibles: un mapa grande no cuesta más.
-fn draw_map(destino: canvas.Canvas, m: TileMap, h: Sheet, cam: Camera) {
-    let c0 = _piso(cam.x, m.size)
-    let c1 = _techo(cam.x + cam.width, m.size) - 1
-    let f0 = _piso(cam.y, m.size)
-    let f1 = _techo(cam.y + cam.height, m.size) - 1
+fn draw_map(dest: canvas.Canvas, m: TileMap, h: Sheet, cam: Camera) {
+    let c0 = _floor(cam.x, m.size)
+    let c1 = _ceiling(cam.x + cam.width, m.size) - 1
+    let f0 = _floor(cam.y, m.size)
+    let f1 = _ceiling(cam.y + cam.height, m.size) - 1
     for f in max(0, f0)..min(m.rows - 1, f1) + 1 {
         for c in max(0, c0)..min(m.cols - 1, c1) + 1 {
             let v = m.cells.get(f * m.cols + c).unwrap_or(0)
@@ -491,7 +491,7 @@ fn draw_map(destino: canvas.Canvas, m: TileMap, h: Sheet, cam: Camera) {
                 if v < 0 {
                     k = 0 - v - 1
                 }
-                draw(destino, h, k, c * m.size - cam.x, f * m.size - cam.y)
+                draw(dest, h, k, c * m.size - cam.x, f * m.size - cam.y)
             }
         }
     }
@@ -506,10 +506,10 @@ fn boxes_overlap(ax: i32, ay: i32, aw: i32, ah: i32, bx: i32, by: i32, bw: i32, 
 
 # La caja (x, y, w, h) pisa alguna baldosa sólida.
 fn overlaps_solid(m: TileMap, x: i32, y: i32, w: i32, h: i32) -> bool {
-    let c0 = _piso(x, m.size)
-    let c1 = _techo(x + w, m.size) - 1
-    let f0 = _piso(y, m.size)
-    let f1 = _techo(y + h, m.size) - 1
+    let c0 = _floor(x, m.size)
+    let c1 = _ceiling(x + w, m.size) - 1
+    let f0 = _floor(y, m.size)
+    let f1 = _ceiling(y + h, m.size) - 1
     for f in f0..f1 + 1 {
         for c in c0..c1 + 1 {
             if solid(m, c, f) {
@@ -542,17 +542,17 @@ fn body(x: i32, y: i32, w: i32, h: i32) -> Body {
 
 # Mueve la caja n píxeles a lo ancho: se frena contra la primera baldosa sólida.
 # Devuelve true si chocó.
-fn _mover_x(m: TileMap, c: Body, n: i32) -> bool {
+fn _move_x(m: TileMap, c: Body, n: i32) -> bool {
     if n == 0 {
         return false
     }
-    let f0 = _piso(c.y, m.size)
-    let f1 = _techo(c.y + c.h, m.size) - 1
-    let destino = c.x + n
+    let f0 = _floor(c.y, m.size)
+    let f1 = _ceiling(c.y + c.h, m.size) - 1
+    let dest = c.x + n
     if n > 0 {
-        let primera = _techo(c.x + c.w, m.size)
-        let ultima = _techo(destino + c.w, m.size) - 1
-        for col in primera..ultima + 1 {
+        let first = _ceiling(c.x + c.w, m.size)
+        let last = _ceiling(dest + c.w, m.size) - 1
+        for col in first..last + 1 {
             for f in f0..f1 + 1 {
                 if solid(m, col, f) {
                     c.x = col * m.size - c.w
@@ -561,10 +561,10 @@ fn _mover_x(m: TileMap, c: Body, n: i32) -> bool {
             }
         }
     } else {
-        let primera = _techo(c.x, m.size) - 1
-        let ultima = _piso(destino, m.size)
-        let mut col = primera
-        while col >= ultima {
+        let first = _ceiling(c.x, m.size) - 1
+        let last = _floor(dest, m.size)
+        let mut col = first
+        while col >= last {
             for f in f0..f1 + 1 {
                 if solid(m, col, f) {
                     c.x = (col + 1) * m.size
@@ -574,44 +574,44 @@ fn _mover_x(m: TileMap, c: Body, n: i32) -> bool {
             col = col - 1
         }
     }
-    c.x = destino
+    c.x = dest
     return false
 }
 
 # Lo mismo a lo alto.
-fn _mover_y(m: TileMap, c: Body, n: i32) -> bool {
+fn _move_y(m: TileMap, c: Body, n: i32) -> bool {
     if n == 0 {
         return false
     }
-    let c0 = _piso(c.x, m.size)
-    let c1 = _techo(c.x + c.w, m.size) - 1
-    let destino = c.y + n
+    let c0 = _floor(c.x, m.size)
+    let c1 = _ceiling(c.x + c.w, m.size) - 1
+    let dest = c.y + n
     if n > 0 {
-        let primera = _techo(c.y + c.h, m.size)
-        let ultima = _techo(destino + c.h, m.size) - 1
-        for fila in primera..ultima + 1 {
+        let first = _ceiling(c.y + c.h, m.size)
+        let last = _ceiling(dest + c.h, m.size) - 1
+        for row in first..last + 1 {
             for col in c0..c1 + 1 {
-                if solid(m, col, fila) {
-                    c.y = fila * m.size - c.h
+                if solid(m, col, row) {
+                    c.y = row * m.size - c.h
                     return true
                 }
             }
         }
     } else {
-        let primera = _techo(c.y, m.size) - 1
-        let ultima = _piso(destino, m.size)
-        let mut fila = primera
-        while fila >= ultima {
+        let first = _ceiling(c.y, m.size) - 1
+        let last = _floor(dest, m.size)
+        let mut row = first
+        while row >= last {
             for col in c0..c1 + 1 {
-                if solid(m, col, fila) {
-                    c.y = (fila + 1) * m.size
+                if solid(m, col, row) {
+                    c.y = (row + 1) * m.size
                     return true
                 }
             }
-            fila = fila - 1
+            row = row - 1
         }
     }
-    c.y = destino
+    c.y = dest
     return false
 }
 
@@ -629,7 +629,7 @@ fn move_body(m: TileMap, c: Body, dx: f64, dy: f64) {
     c.rx = c.rx + dx
     let nx = to_i32(floor(c.rx + 0.5))
     c.rx = c.rx - to_f64(nx)
-    if _mover_x(m, c, nx) {
+    if _move_x(m, c, nx) {
         c.rx = 0.0
         c.vx = 0.0
         if nx > 0 {
@@ -641,7 +641,7 @@ fn move_body(m: TileMap, c: Body, dx: f64, dy: f64) {
     c.ry = c.ry + dy
     let ny = to_i32(floor(c.ry + 0.5))
     c.ry = c.ry - to_f64(ny)
-    if _mover_y(m, c, ny) {
+    if _move_y(m, c, ny) {
         c.ry = 0.0
         c.vy = 0.0
         if ny > 0 {
@@ -669,22 +669,22 @@ struct Camera {
 }
 
 # Una vista de ancho x alto píxeles sobre un mundo de mundo_w x mundo_h.
-fn camera(ancho: i32, alto: i32, mundo_w: i32, mundo_h: i32) -> Camera {
-    return Camera { x: 0, y: 0, width: ancho, height: alto, world_w: mundo_w, world_h: mundo_h }
+fn camera(width: i32, height: i32, world_w: i32, world_h: i32) -> Camera {
+    return Camera { x: 0, y: 0, width: width, height: height, world_w: world_w, world_h: world_h }
 }
 
 # Que la vista no se salga del mundo; si el mundo es más chico que la vista, queda centrado.
-fn _dentro(v: i32, vista: i32, mundo: i32) -> i32 {
-    if mundo <= vista {
-        return 0 - (vista - mundo) / 2
+fn _inside(v: i32, view: i32, world: i32) -> i32 {
+    if world <= view {
+        return 0 - (view - world) / 2
     }
-    return max(0, min(v, mundo - vista))
+    return max(0, min(v, world - view))
 }
 
 # Pone la esquina de la cámara de golpe, sin salirse del mundo.
 fn look_at(c: Camera, x: i32, y: i32) {
-    c.x = _dentro(x, c.width, c.world_w)
-    c.y = _dentro(y, c.height, c.world_h)
+    c.x = _inside(x, c.width, c.world_w)
+    c.y = _inside(y, c.height, c.world_h)
 }
 
 # Centra la cámara en el punto (px, py) del mundo.
@@ -692,32 +692,32 @@ fn center_on(c: Camera, px: i32, py: i32) {
     look_at(c, px - c.width / 2, py - c.height / 2)
 }
 
-fn _hacia(actual: i32, meta: i32, num: i32, den: i32) -> i32 {
-    let d = meta - actual
+fn _toward(current: i32, meta: i32, num: i32, den: i32) -> i32 {
+    let d = meta - current
     if d == 0 {
-        return actual
+        return current
     }
-    let mut paso = d * num / den
-    if paso == 0 {
+    let mut step = d * num / den
+    if step == 0 {
         if d > 0 {
-            paso = 1
+            step = 1
         } else {
-            paso = 0 - 1
+            step = 0 - 1
         }
     }
-    if (d > 0 and paso > d) or (d < 0 and paso < d) {
-        paso = d
+    if (d > 0 and step > d) or (d < 0 and step < d) {
+        step = d
     }
-    return actual + paso
+    return current + step
 }
 
 # Va hacia el punto (px, py) una parte num/den de lo que falta en cada paso (siempre
 # al menos un píxel, y sin pasarse): una cámara que sigue con suavidad.
 fn follow(c: Camera, px: i32, py: i32, num: i32, den: i32) {
-    let metax = _dentro(px - c.width / 2, c.width, c.world_w)
-    let metay = _dentro(py - c.height / 2, c.height, c.world_h)
-    c.x = _hacia(c.x, metax, num, den)
-    c.y = _hacia(c.y, metay, num, den)
+    let metax = _inside(px - c.width / 2, c.width, c.world_w)
+    let metay = _inside(py - c.height / 2, c.height, c.world_h)
+    c.x = _toward(c.x, metax, num, den)
+    c.y = _toward(c.y, metay, num, den)
 }
 
 # De coordenadas del mundo a coordenadas de la vista, y al revés.

@@ -508,10 +508,10 @@ class Methods:
         Vec<i32> de bytes 0..255 (read_bytes, de antes de u8) o un Vec<u8>
         (read_u8). Las dos salen de las mismas plantillas de native/runtime/,
         con el tipo del elemento; las de i32 conservan sus nombres de siempre y
-        las de u8 llevan "_u8". Marcas de las plantillas: METODO (read_bytes o
+        las de u8 llevan "_u8". Marcas de las plantillas: METHOD (read_bytes o
         read_u8, nombre de la función y de sus mensajes), T y CT (el elemento:
         i32/int32_t o u8/uint8_t), SUF ("" o "_u8"), y en la escritura BYTES y
-        SOLTAR (un Vec<i32> se pasa a bytes revisando cada valor y se libera esa
+        RELEASE (un Vec<i32> se pasa a bytes revisando cada valor y se libera esa
         copia; los datos de un Vec<u8> ya son los bytes). Mientras junta bytes,
         el Vec está en el registro de dueñas vivas, para que una cancelación o
         un panic en la espera lo suelte."""
@@ -547,18 +547,18 @@ class Methods:
             release = "free(b);" if elem == "i32" else "(void)b;"
             if "file_w" in writes:
                 c += runtime_c.template_text("file_write_bytes", VEC=str(vec), SUF=suf,
-                                     BYTES=bytes_, SOLTAR=release)
+                                     BYTES=bytes_, RELEASE=release)
             if "socket_w" in writes:
                 c += runtime_c.template_text("socket_write_bytes", VEC=str(vec), SUF=suf,
-                                     BYTES=bytes_, SOLTAR=release)
+                                     BYTES=bytes_, RELEASE=release)
             method_name = "read_bytes" if elem == "i32" else "read_u8"
             if ("file", elem) in used:
                 c += runtime_c.template_text("file_read_bytes", RES=str(res), PANIC=str(panic), VEC=str(vec),
-                                     METODO=method_name, T=elem, CT=C_TYPE[elem], SUF=suf)
+                                     METHOD=method_name, T=elem, CT=C_TYPE[elem], SUF=suf)
             if ("socket", elem) in used:
                 c += runtime_c.template_text("socket_read_bytes", RES=str(res), PANIC=str(panic), VEC=str(vec),
-                                     METODO=method_name, T=elem, CT=C_TYPE[elem], SUF=suf,
-                                     AHORA=str(now), CANCEL=str(cancel))
+                                     METHOD=method_name, T=elem, CT=C_TYPE[elem], SUF=suf,
+                                     NOW=str(now), CANCEL=str(cancel))
         return c
 
     def _file_f32_c(self):
@@ -789,7 +789,7 @@ class Methods:
                 row_ty = self.infer(expr.args[1], env)
                 row = row_ty.args[0] if row_ty.args else inner
                 if row.name != inner.name:
-                    fn = f"{name_part}_de_{row.name}"
+                    fn = f"{name_part}_of_{row.name}"
                     extra = (row, self.c_type(row_ty))
             key = (expr.method, fn)
             if key not in self.vec_chunk_defs:
@@ -832,7 +832,7 @@ class Methods:
             # el otro puede ser de un entero más angosto (pesos de i8): su propia función
             other_ty = self.infer(expr.args[0], env)
             other_inner = other_ty.args[0] if other_ty.args else inner
-            fn = name_part if other_inner.name == inner.name else f"{name_part}_de_{other_inner.name}"
+            fn = name_part if other_inner.name == inner.name else f"{name_part}_of_{other_inner.name}"
             if inner.name in INTEGER_TYPES and ("accumulate", fn) not in self.vec_chunk_defs:
                 self.vec_chunk_defs[("accumulate", fn)] = \
                     self._vec_c_accumulate_int(name_part, self.c_type(obj_ty), inner, other_inner,

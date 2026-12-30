@@ -1,8 +1,8 @@
 """Las funciones puras de lib/dashboard contra Python.
 
-    python3 tests/test_dashboard_python.py            (SCAR_SEMILLA=n para otra)
+    python3 tests/test_dashboard_python.py            (SCAR_TEST_SEED=n para otra)
 
-Python inventa números y colores al azar y los escribe en casos.json; tests/dashboard_python.scar
+Python inventa números y colores al azar y los escribe en cases.json; tests/dashboard_python.scar
 los procesa con lib/dashboard y Python calcula lo mismo con math:
 
   - fraccion (dónde cae un valor entre un mínimo y un máximo, recortado a 0..1);
@@ -13,7 +13,7 @@ los procesa con lib/dashboard y Python calcula lo mismo con math:
   - una autocomprobación: si se estropea un resultado, el comparador lo tiene que notar.
 
 Dibujar (tarjetas, medidores, botones) no se prueba acá: lo mira a ojo tests/lib_dashboard.scar,
-y su guion de clics (tests/gui/302_dashboard.guion) prueba que los botones responden.
+y su guion de clics (tests/gui/302_dashboard.script) prueba que los botones responden.
 lib/dashboard usa lib/gui, que enlaza con SDL2: sin SDL2 instalado la prueba se omite.
 """
 
@@ -158,11 +158,11 @@ def compare(esp, got):
 
 
 def main():
-    rng = random.Random(int(os.environ.get("SCAR_SEMILLA", "20")))
+    rng = random.Random(int(os.environ.get("SCAR_TEST_SEED", "20")))
     cases = random_cases(rng)
     esp = expected_(cases)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w") as f:
+        with open(os.path.join(tmp, "cases.json"), "w") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "t")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/dashboard_python.scar", "-o", binary],

@@ -1,0 +1,21 @@
+# espera: que se declara después que 'network'
+struct Layer {
+    w: Vec<f64>
+    n: i32
+}
+fn layer(params: Vec<f64>, n: i32) -> Layer {
+    return Layer { w: params[0..n], n: n }
+}
+fn part(p: Vec<f64>) -> Vec<f64> {
+    let c = layer(p, 2)
+    return c.w
+}
+fn main() {
+    let p = [1.0, 2.0, 3.0]
+    let network: Vec<Layer> = vec_new()
+    if p.len() > 1 {
+        let q = [5.0, 6.0]
+        network.push(layer(q, 1))
+    }
+    print(network.len())
+}

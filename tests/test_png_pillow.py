@@ -124,7 +124,7 @@ def main():
         broken = bytearray(base)
         broken[-20] ^= 0xFF                   # un byte del IDAT, sin arreglar el CRC
         bad("crc_roto.png", bytes(broken))
-        bad("cortado.png", base[:len(base) - 30])
+        bad("truncated.png", base[:len(base) - 30])
         cs = chunks(base)
         cs[1][1] = bytearray(b"\x78\x9c\xff\xff\xff\xff")
         bad("no_infla.png", build([c for c in cs if c[0] != b"IDAT"][:1] + [cs[1]] + cs[2:]))
@@ -149,7 +149,7 @@ def main():
         seen_set = set()
         for line_ in r.stdout.splitlines():
             p = line_.split(" ")
-            if p[0] == "LEE":
+            if p[0] == "READ":
                 name_, w, h, buf = p[1], int(p[2]), int(p[3]), p[4]
                 seen_set.add(name_)
                 n += 1
@@ -169,7 +169,7 @@ def main():
                     bad_list.append(f"{p[1]}: dio Err ({' '.join(p[2:])}) y tenía que leerse")
             elif p[0] == "ERRG":
                 bad_list.append("no se pudo guardar: " + line_)
-            elif p[0] == "ESCENA":
+            elif p[0] == "SCENE":
                 name_, w, h, buf = p[1], int(p[2]), int(p[3]), p[4]
                 px = [int(buf[i:i + 8], 16) for i in range(0, len(buf), 8)]
                 n += 1

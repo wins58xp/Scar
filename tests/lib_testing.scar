@@ -2,7 +2,7 @@
 #
 # Un conjunto "interno" recibe afirmaciones que pasan y otras que fallan a
 # propósito (las fallas se imprimen, es lo esperado); el conjunto de afuera
-# comprueba que las haya contado bien y que terminar() dé 1. El programa
+# comprueba que las haya contado bien y que finish() dé 1. El programa
 # termina con el código de salida del de afuera: 0.
 
 use "testing"
@@ -29,7 +29,7 @@ fn main() -> i32 {
     testing.check_eq_i32(t, testing.failures(i), 4, "y 4 fallaron")
     testing.check_eq_i32(t, testing.finish(i), 1, "terminar da 1 con fallas")
 
-    let vacia = testing.new("vacía")
-    testing.check_eq_i32(t, testing.finish(vacia), 0, "terminar da 0 sin fallas")
+    let empty = testing.new("vacía")
+    testing.check_eq_i32(t, testing.finish(empty), 0, "terminar da 0 sin fallas")
     return testing.finish(t)
 }

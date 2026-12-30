@@ -8,53 +8,53 @@
 
 use "text"
 
-task servidor_eco(escucha: Listener, mensajes: i32) -> i32 {
-    match escucha.accept() {
-        Ok(conexion) => {
-            for i in 0..mensajes {
-                match conexion.read() {
+task echo_server(listener: Listener, messages: i32) -> i32 {
+    match listener.accept() {
+        Ok(connection) => {
+            for i in 0..messages {
+                match connection.read() {
                     Ok(m) => {
-                        conexion.write(text.upper(m))
+                        connection.write(text.upper(m))
                     }
                     Err(e) => {
                         return i
                     }
                 }
             }
-            conexion.close()
+            connection.close()
         }
         Err(e) => print("el servidor no recibió a nadie:", e)
     }
-    escucha.close()
-    return mensajes
+    listener.close()
+    return messages
 }
 
-fn conversar() -> Result<i32> {
-    let escucha = tcp_listen(0)?          # 0: que el sistema elija un puerto libre
-    let puerto = escucha.port()         # y este es el que eligió
-    let servidor = spawn servidor_eco(escucha, 3)
+fn converse() -> Result<i32> {
+    let listener = tcp_listen(0)?          # 0: que el sistema elija un puerto libre
+    let port = listener.port()         # y este es el que eligió
+    let server = spawn echo_server(listener, 3)
 
-    let c = tcp_connect("127.0.0.1", puerto)?
-    let salida = file_open("/tmp/scar_eco.txt", "w")?
-    let frases = ["hola", "qué tal", "chao"]
-    for i in 0..frases.len() {
-        match frases.get(i) {
+    let c = tcp_connect("127.0.0.1", port)?
+    let output = file_open("/tmp/scar_eco.txt", "w")?
+    let phrases = ["hola", "qué tal", "chao"]
+    for i in 0..phrases.len() {
+        match phrases.get(i) {
             Some(f) => {
                 c.write(f)?
-                let respuesta = c.read()?
-                salida.write(f + " -> " + respuesta + "\n")?
+                let response = c.read()?
+                output.write(f + " -> " + response + "\n")?
             }
             None => {}
         }
     }
     c.close()
-    salida.close()
-    return Ok(servidor.join())
+    output.close()
+    return Ok(server.join())
 }
 
 fn main() -> Result<i32> {
-    let atendidos = conversar()?
-    print("el servidor atendió", atendidos, "mensajes")
+    let served = converse()?
+    print("el servidor atendió", served, "mensajes")
 
     let f = file_open("/tmp/scar_eco.txt", "r")?
     print(f.read_all()?)

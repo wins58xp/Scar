@@ -156,20 +156,20 @@ class Red:
         return good / len(ej)
 
 
-def numeric_check(red, x, y):
+def numeric_check(network, x, y):
     """El gradiente de la referencia contra diferencias centradas (para saber que la referencia está bien)."""
-    gW, gb = red.gradient(x, y)
+    gW, gb = network.gradient(x, y)
     eps = 1e-6
     worst = 0.0
-    for l in range(len(red.W)):
-        for j in range(len(red.W[l])):
-            for i in range(len(red.W[l][j])):
-                w0 = red.W[l][j][i]
-                red.W[l][j][i] = w0 + eps
-                plus_ = red.loss(x, y)
-                red.W[l][j][i] = w0 - eps
-                minus_ = red.loss(x, y)
-                red.W[l][j][i] = w0
+    for l in range(len(network.W)):
+        for j in range(len(network.W[l])):
+            for i in range(len(network.W[l][j])):
+                w0 = network.W[l][j][i]
+                network.W[l][j][i] = w0 + eps
+                plus_ = network.loss(x, y)
+                network.W[l][j][i] = w0 - eps
+                minus_ = network.loss(x, y)
+                network.W[l][j][i] = w0
                 num = (plus_ - minus_) / (2 * eps)
                 worst = max(worst, abs(num - gW[l][j][i]) / max(1e-6, abs(num) + abs(gW[l][j][i])))
     return worst
@@ -186,8 +186,8 @@ def weights_of(text_):
 
 def check_value(lines_):
     errors_ = []
-    count_ = {"redes": 0, "chequeos": 0, "peor_numerico": 0.0}
-    red = None
+    count_ = {"networks": 0, "checks": 0, "worst_numeric": 0.0}
+    network = None
     ej = []
     i = 0
     while i < len(lines_):
@@ -202,59 +202,59 @@ def check_value(lines_):
             shape = ln.split("|")[1].split()
             n_in = int(shape[0])
             layers = [tuple(int(v) for v in c.split(":")) for c in shape[1:]]
-            red = Red(n_in, layers, seed_)
+            network = Red(n_in, layers, seed_)
             ej = []
-            count_["redes"] += 1
-        elif cab == "INICIO":
-            w, b = weights_of(ln[len("INICIO"):])
-            if not near_list(w, red.plain()[0]) or not near_list(b, red.plain()[1]):
+            count_["networks"] += 1
+        elif cab == "START":
+            w, b = weights_of(ln[len("START"):])
+            if not near_list(w, network.plain()[0]) or not near_list(b, network.plain()[1]):
                 errors_.append("red %d: pesos iniciales distintos" % case)
         elif cab == "CALC":
             parts = ln[len("CALC"):].split("|")
             x = [float(v) for v in parts[0].split()]
             out_ = [float(v) for v in parts[1].split()]
-            esp = red.forward(x)[1][-1]
+            esp = network.forward(x)[1][-1]
             if not near_list(out_, esp):
                 errors_.append("red %d: calcular %s da %s y no %s" % (case, x, out_, esp))
             km = max(range(len(esp)), key=lambda j: (esp[j], -j))
             if int(parts[2]) != km and abs(esp[km] - esp[int(parts[2])]) > 1e-12:
                 errors_.append("red %d: mayor_salida %s y no %d" % (case, parts[2].strip(), km))
-        elif cab == "EJEMPLO":
-            a, b = ln[len("EJEMPLO"):].split("|")
+        elif cab == "EXAMPLE":
+            a, b = ln[len("EXAMPLE"):].split("|")
             ej.append(([float(v) for v in a.split()], [float(v) for v in b.split()]))
         elif cab == "ENTRENO":
             rounds, rate, e0, e, acc = int(p[1]), float(p[2]), float(p[3]), float(p[4]), float(p[5])
-            if not near_list([e0], [red.error(ej)]):
-                errors_.append("red %d: error antes de entrenar %r y no %r" % (case, e0, red.error(ej)))
-            count_["peor_numerico"] = max(count_["peor_numerico"], numeric_check(red, *ej[0]))
-            count_["chequeos"] += 1
+            if not near_list([e0], [network.error(ej)]):
+                errors_.append("red %d: error antes de entrenar %r y no %r" % (case, e0, network.error(ej)))
+            count_["worst_numeric"] = max(count_["worst_numeric"], numeric_check(network, *ej[0]))
+            count_["checks"] += 1
             order = list(range(len(ej)))
             for _ in range(rounds):
                 if mix_:
                     for k in range(len(order) - 1, 0, -1):
-                        j = red.rand.int_(0, k)
+                        j = network.rand.int_(0, k)
                         order[k], order[j] = order[j], order[k]
                 for k in order:
-                    red.step(ej[k][0], ej[k][1], rate, mom)
-            if not near_list([e], [red.error(ej)]):
-                errors_.append("red %d: error después de entrenar %r y no %r" % (case, e, red.error(ej)))
-            if abs(acc - red.hits_count(ej)) > 1e-12:
-                errors_.append("red %d: aciertos %r y no %r" % (case, acc, red.hits_count(ej)))
+                    network.step(ej[k][0], ej[k][1], rate, mom)
+            if not near_list([e], [network.error(ej)]):
+                errors_.append("red %d: error después de entrenar %r y no %r" % (case, e, network.error(ej)))
+            if abs(acc - network.hits_count(ej)) > 1e-12:
+                errors_.append("red %d: aciertos %r y no %r" % (case, acc, network.hits_count(ej)))
         elif cab == "FINAL":
             w, b = weights_of(ln[len("FINAL"):])
-            if not near_list(w, red.plain()[0]) or not near_list(b, red.plain()[1]):
+            if not near_list(w, network.plain()[0]) or not near_list(b, network.plain()[1]):
                 errors_.append("red %d: pesos después de entrenar distintos" % case)
-        elif cab == "GEMELA":
+        elif cab == "TWIN":
             if p[1] != "true":
                 errors_.append("red %d: dos copias entrenadas igual quedaron distintas" % case)
-        elif cab == "SIGUE":
+        elif cab == "CONTINUES":
             # la copia, una vuelta más de entrenamiento (sin mezclar: la copia usa la semilla 1), tiene que
             # seguir con el momento de la original
-            copy_ = Red(red.n_in, red.layers, 1)
-            copy_.W = [[list(f) for f in W] for W in red.W]
-            copy_.b = [list(b) for b in red.b]
-            copy_.vW = [[list(f) for f in W] for W in red.vW]
-            copy_.vb = [list(b) for b in red.vb]
+            copy_ = Red(network.n_in, network.layers, 1)
+            copy_.W = [[list(f) for f in W] for W in network.W]
+            copy_.b = [list(b) for b in network.b]
+            copy_.vW = [[list(f) for f in W] for W in network.vW]
+            copy_.vb = [list(b) for b in network.vb]
             copy_.rand = Rng(1)
             order = list(range(len(ej)))
             if mix_:
@@ -263,18 +263,18 @@ def check_value(lines_):
                     order[k], order[j] = order[j], order[k]
             for k in order:
                 copy_.step(ej[k][0], ej[k][1], rate, mom)
-            w, b = weights_of(ln[len("SIGUE"):])
+            w, b = weights_of(ln[len("CONTINUES"):])
             if not near_list(w, copy_.plain()[0]) or not near_list(b, copy_.plain()[1]):
                 errors_.append("red %d: la copia no siguió entrenando como la original" % case)
-        elif cab == "ENORME":
+        elif cab == "HUGE":
             if p[1:] != ["true", "true", "true"]:
                 errors_.append("pesos enormes o diminutos no vuelven exactos: " + ln)
-        elif cab == "COPIA":
+        elif cab == "COPY":
             if p[1] != "true":
                 errors_.append("red %d: la copia no es igual" % case)
         elif cab == "MUTADA":
             prob, fz = float(p[1]), float(p[2])
-            w, b = red.plain()
+            w, b = network.plain()
             az = Rng(seed_ + 1)
             for list_ in (w, b):
                 for k in range(len(list_)):
@@ -284,32 +284,32 @@ def check_value(lines_):
             if not near_list(mw, w) or not near_list(mb, b):
                 errors_.append("red %d: mutación distinta" % case)
             mutated = (w, b)
-        elif cab == "ORIGINAL_INTACTA":
-            w, b = weights_of(ln[len("ORIGINAL_INTACTA"):])
-            if not near_list(w, red.plain()[0]) or not near_list(b, red.plain()[1]):
+        elif cab == "ORIGINAL_INTACT":
+            w, b = weights_of(ln[len("ORIGINAL_INTACT"):])
+            if not near_list(w, network.plain()[0]) or not near_list(b, network.plain()[1]):
                 errors_.append("red %d: mutar la copia cambió la original" % case)
-        elif cab == "HIJA":
-            w, b = red.plain()
+        elif cab == "CHILD":
+            w, b = network.plain()
             az = Rng(seed_ + 2)
             for list_, another in ((w, mutated[0]), (b, mutated[1])):
                 for k in range(len(list_)):
                     if az.uniform() < 0.5:
                         list_[k] = another[k]
-            hw, hb = weights_of(ln[len("HIJA"):])
+            hw, hb = weights_of(ln[len("CHILD"):])
             if not near_list(hw, w) or not near_list(hb, b):
                 errors_.append("red %d: cruce distinto" % case)
-        elif cab in ("RELEER", "RELEIDA_CALCULA_IGUAL"):
+        elif cab in ("REREAD", "REREAD_COMPUTES_SAME"):
             if p[1] != "true":
                 errors_.append("red %d: %s" % (case, ln))
         elif cab == "XOR":
             if float(p[1]) > 0.01 or float(p[2]) != 1.0:
                 errors_.append("no aprendió XOR: " + ln)
-        elif cab == "LEER_MAL":
-            esp = "OK" if p[1] == "bien" else "ERR"
+        elif cab == "READ_BAD":
+            esp = "OK" if p[1] == "ok" else "ERR"
             if p[2] != esp:
                 errors_.append("leer el texto '%s' dio %s" % (p[1], p[2]))
-    if count_["peor_numerico"] > 1e-5:
-        errors_.append("la referencia no pasa el chequeo numérico del gradiente (%.2e)" % count_["peor_numerico"])
+    if count_["worst_numeric"] > 1e-5:
+        errors_.append("la referencia no pasa el chequeo numérico del gradiente (%.2e)" % count_["worst_numeric"])
     return errors_, count_
 
 
@@ -330,10 +330,10 @@ def main():
     if errors_:
         print("test_neuronalgames_python: FALLA\n  " + "\n  ".join(errors_[:12]))
         return 1
-    if count_["redes"] != 16:
-        print("test_neuronalgames_python: FALLA, se esperaban 16 redes y hay", count_["redes"])
+    if count_["networks"] != 16:
+        print("test_neuronalgames_python: FALLA, se esperaban 16 redes y hay", count_["networks"])
         return 1
-    for pref in ("INICIO", "CALC", "FINAL", "MUTADA", "HIJA", "ENTRENO"):
+    for pref in ("START", "CALC", "FINAL", "MUTADA", "CHILD", "ENTRENO"):
         bad_one = list(lines_)
         for k, l in enumerate(bad_one):
             if l.startswith(pref + " "):
@@ -360,7 +360,7 @@ def main():
             print("test_neuronalgames_python: FALLA, la autocomprobación no notó un cambio en", pref)
             return 1
     print("test_neuronalgames_python: OK (16 redes: inicio, cálculo, entrenamiento, mutación, cruce y guardado; "
-          "gradiente de la referencia contra derivadas numéricas: %.1e; XOR aprendido)" % count_["peor_numerico"])
+          "gradiente de la referencia contra derivadas numéricas: %.1e; XOR aprendido)" % count_["worst_numeric"])
     return 0
 
 

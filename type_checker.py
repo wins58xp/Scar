@@ -36,11 +36,11 @@ from parser import (mark_generic_new, Parser,
     BinOp, UnaryOp, Call, MethodCall, FieldAccess, IndexExpr, SliceExpr, StructLit, SpawnExpr, ArrayLit, ConstDecl, ConstTable, IfExpr, is_panic_stmt,
     TryExpr, PrintExpr, block_always_returns,
     BreakStmt, ContinueStmt, block_never_falls_through, Node, child_nodes, _NON_CHILD_ATTRS,
-    EnumDecl, EnumNew, EnumTag, EnumPayload,
+    EnumDecl, EnumNew, EnumTag, EnumPayload, NoValue,
 )
 from types_ import SCALAR_TYPES, SCALAR_TYPES_STR, NUMERIC_TYPES  # familias de tipos (types_.py)
 from types_ import (T_U8, T_U32, T_U64, T_I16, T_I8, UNSIGNED_TYPES, LITERAL_ADAPTS, widens_to, int_literal_fits, INT_RANGES)
-from types_ import INTEGER_TYPES, CRELU_RESULT as _CRELU_RESULTADO, vec_arg_is_read
+from types_ import INTEGER_TYPES, CRELU_RESULT, vec_arg_is_read
 from types_ import (TypeAnn, T_I32, T_I64, T_F32, T_F64, T_STR, T_BOOL, T_VOID,
                     int_literal_type, MATH_F32, numeric_result, numeric_mix_ok, f32_literal,
                     RESULT, OPTION_MARK, TASK_MARK, CHAN_MARK, VEC_MARK, MAP_MARK, PIPE_MARK,
@@ -54,11 +54,14 @@ import lend
 from arrays import lower_arrays
 from constants import lower_constants
 from enum_match import lower_enums, lower_main_result
-from if_expr import lower_continue as bajar_if_expr, any_if_expr
-from continue_stmt import lower_continue as bajar_continue
+from if_expr import lower_if_expr, any_if_expr
+from continue_stmt import lower_continue
 import places
 import slices
+import task_calls
+import place_names
 import re
+import copy
 import types_
 
 # El i32 más grande. Un literal entero mayor es un error.
@@ -255,6 +258,9 @@ BUILTIN_FN_TYPES = {
     # pin_free_core(): un núcleo que ninguna otra tarea ni otro proceso
     # tenga; da cuál (0 a n - 1) o -1 (en el intérprete, siempre -1)
     "pin_free_core": ([], T_I32),
+    # cpu_count(): los núcleos que el programa puede usar (los mismos que mira el runtime para
+    # repartir las tareas), con o sin tareas
+    "cpu_count": ([], T_I32),
     # arg(i): el i-ésimo argumento del programa en la línea de
     # comandos, contando desde 0 (el nombre del programa no es un argumento:
     # `scar run f.scar -- 1000` y `./f 1000` dan arg(0) = Some("1000") en los
@@ -348,7 +354,7 @@ class TypeEnv:
         self.borrowed = set()
         # El dato compuesto que liga un brazo de match sobre un enum (paso 2b
         # de la 2.7, enum_match._ligaduras) es una vista de adentro del valor:
-        # q -> ("var", "c") o ("camino", "x.forma"). Mover q (o una parte)
+        # q -> ("var", "c") o ("path", "x.forma"). Mover q (o una parte)
         # mueve el valor entero, y el valor no queda en un estado que se pueda
         # volver a leer (la casilla del dato vacía).
         self.enum_payload_of = {}
@@ -416,7 +422,7 @@ class TypeEnv:
                     owner_name = self._owner(src)
                     if owner_name is not None:
                         owner_name.moved_by_payload.add(src)
-                elif type_src == "camino":
+                elif type_src == "path":
                     self.mark_moved_path(src)
                 break
             if name in env.vars:
@@ -436,7 +442,7 @@ class TypeEnv:
     def payload_source(self, name):
         """Si `name` es el dato que ligó un brazo de match (también el de un
         `while let`, que es un match desde el Paso 6d.1; ver enum_payload_of):
-        ("var", "o"), ("camino", "c.quiza") o ("elemento", ""); si no, None."""
+        ("var", "o"), ("path", "c.quiza") o ("element", ""); si no, None."""
         env = self
         while env is not None:
             if name in env.enum_payload_of:
@@ -623,6 +629,84 @@ class Checker:
             self.consumed_reasons.setdefault(fname, {}).update(reasons.get(fname, {}))
         return self._instance_consumed[key]
 
+    def _not_plain(self, ty, path, seen=()):
+        """El camino (`.pos.x`) de lo primero que impide copiar un valor de tipo `ty` con `.copy()`
+        (un Vec, un str, un Map...), con su tipo; None si por dentro solo tiene números, bool,
+        Array de eso o structs así."""
+        if ty.name in SCALAR_TYPES:
+            return None
+        if ty.name in self.arrays:
+            return self._not_plain(self.arrays[ty.name][0], path + "[i]", seen)
+        if ty.name in self.structs and ty.name not in seen:
+            fields = self.structs[ty.name]
+            params = self.struct_type_params.get(ty.name, [])
+            for fname, fty in fields.items():
+                if params:
+                    fty = self._substitute_type_params(fty, ty.name, ty.args)
+                bad = self._not_plain(fty, f"{path}.{fname}", seen + (ty.name,))
+                if bad is not None:
+                    return bad
+            return None
+        return path, ty
+
+    def _plain_copy(self, expr, obj_ty):
+        """`x.copy()` de un struct (o un Array) que por dentro solo tiene números, bool, Array de eso o
+        structs así, sin un método copy propio (ese ya se llamó): el nodo pasa a ser, en su lugar, el
+        valor nuevo escrito entero, `T { a: x.a, pos: x.pos.copy() }` (`[x[0], x[1], ...]` en un Array).
+        Leer esos campos es leer números, así que vale igual para `v[i].copy()`. Para el intérprete y el
+        C es un struct literal de siempre. False si no se puede (y ya dio el error)."""
+        if expr.args:
+            self._fail(tr("'.copy()' takes no arguments", "'.copy()' no lleva argumentos"), expr)
+            return False
+        bad = self._not_plain(obj_ty, "")
+        if bad is not None:
+            where, ty = bad
+            what = tr(f"has '{where[1:]}', a {ty!r}", f"tiene '{where[1:]}', un {ty!r}") if where else ""
+            self._fail(tr(f"'.copy()' copies a value that inside has only numbers, bool, Arrays of those or "
+                          f"structs like that, and {obj_ty!r} {what}: that one has an owner, so the copy is "
+                          f"written by hand (or with an impl that has its own copy)",
+                          f"'.copy()' copia un valor que por dentro solo tiene números, bool, Arrays de eso o "
+                          f"structs así, y {obj_ty!r} {what}: eso tiene dueño, así que la copia se escribe a "
+                          f"mano (o con un impl que tenga su copy propio)"), expr)
+            return False
+        if not Parser._is_place(expr.obj):
+            self._fail(tr("'.copy()' copies a value stored in a variable, a field or an element; this one is "
+                          "already new: use it as it is",
+                          "'.copy()' copia un valor guardado en una variable, un campo o un elemento; este ya es "
+                          "nuevo: úsalo tal cual"), expr)
+            return False
+        place = expr.obj
+        position = {k: getattr(expr, k) for k in ("line", "col", "source_file") if hasattr(expr, k)}
+
+        def at(node):
+            for k, v in position.items():
+                setattr(node, k, v)
+            return node
+
+        def copy_of(node, ty):
+            if ty.name in SCALAR_TYPES:
+                return node
+            return at(MethodCall(node, "copy", []))
+
+        if obj_ty.name in self.arrays:
+            elem, n = self.arrays[obj_ty.name]
+            items = [copy_of(at(IndexExpr(copy.deepcopy(place), at(NumLit(k)))), elem) for k in range(n)]
+            fresh = at(ArrayLit(items))
+            fresh.table_type = TypeAnn(obj_ty.name)
+        else:
+            fields = self.structs[obj_ty.name]
+            params = self.struct_type_params.get(obj_ty.name, [])
+            values = {}
+            for fname, fty in fields.items():
+                if params:
+                    fty = self._substitute_type_params(fty, obj_ty.name, obj_ty.args)
+                values[fname] = copy_of(at(FieldAccess(copy.deepcopy(place), fname)), fty)
+            fresh = at(StructLit(obj_ty.name, values))
+        expr.__dict__.clear()
+        expr.__class__ = type(fresh)
+        expr.__dict__.update(fresh.__dict__)
+        return True
+
     def _method_call(self, expr, obj_ty):
         """`x.m(a)` with x of a type that has the method m (an `impl`): the node
         becomes, in place, the call `Tipo.m(x, a)`, and from here on it is an
@@ -711,10 +795,10 @@ class Checker:
         struct_names = {it.name for it in program.items if isinstance(it, StructDecl)}
         for _ in range(8):
             table = slices.resolve_returned(program.items)
-            tabla2 = slices.resolve_carried(program.items, table, struct_names)
+            carried_table = slices.resolve_carried(program.items, table, struct_names)
 
-            def name_of(call, table=table, tabla2=tabla2):
-                if isinstance(call.callee, Ident) and (table.get(call.callee.name) or tabla2.get(call.callee.name)):
+            def name_of(call, table=table, carried_table=carried_table):
+                if isinstance(call.callee, Ident) and (table.get(call.callee.name) or carried_table.get(call.callee.name)):
                     return call.callee.name
                 return None
 
@@ -746,8 +830,9 @@ class Checker:
         # Qué parámetros Vec prestados nunca cambian de largo: a esos se les puede
         # pasar un pedazo v[a..b]
         self.fixed_reasons = {}
-        self.vec_fijos = resolve_fixed_vecs(program.items, self.borrowed_containers,
-                                           reasons=self.fixed_reasons)
+        self._fixed_tasks = {}   # las task que reciben un pedazo para escribir (lend.py)
+        self.fixed_vecs = resolve_fixed_vecs(program.items, self.borrowed_containers,
+                                           reasons=self.fixed_reasons, tasks=self._fixed_tasks)
         # De qué parámetros toma un pedazo cada fn (o se los pasa a otra que lo
         # hace): en una llamada, ese Vec no puede llegar además por otro lado que
         # le cambie el largo
@@ -764,8 +849,8 @@ class Checker:
             self._lend_tables = lend.Tables(program.items, self.structs, self.struct_type_params, self.enums,
                                             self.enum_type_params, self.arrays, self._method_names, BUILTIN_NAMES)
             self._read_only, self._read_only_reasons = lend.resolve_read_only(self._lend_tables)
-            lending, alias = lend.resolve_lending(self._lend_tables)
-            lend.check_calls(self._lend_tables, self._read_only, lending, alias, self._fail)
+            lending, writing, alias = lend.resolve_lending(self._lend_tables)
+            lend.check_calls(self._lend_tables, self._read_only, lending, writing, alias, self._fail)
         self.consumed_reasons = {}
         self._consume_fns = fns
         self._instance_consumed = {}
@@ -785,9 +870,11 @@ class Checker:
             self._fail(msg, node)
         for decl, st in slices.tasks_returning_slices(program.items, self.returned_fns, self.carried, struct_names):
             self._fail(tr(f"task {decl.name}() returns a slice, or something that keeps one: when the task ends, the Vec it looks at is "
-                          f"let go, and the slice would be pointing at nothing. Return a new Vec with those elements",
+                          f"let go, and the slice would be pointing at nothing. Return a new Vec, or lend the Vec to the task so it "
+                          f"writes there ('lend mut v {{ spawn {decl.name}(v[a..b]) }}')",
                           f"la tarea {decl.name}() devuelve un pedazo, o algo que guarda uno: cuando la tarea termina, el Vec que mira se "
-                          f"suelta, y el pedazo quedaría apuntando a nada. Devuelve un Vec nuevo con esos elementos"), st)
+                          f"suelta, y el pedazo quedaría apuntando a nada. Devuelve un Vec nuevo, o préstale el Vec a la tarea para que "
+                          f"escriba ahí ('lend mut v {{ spawn {decl.name}(v[a..b]) }}')"), st)
         together = {n: set(f) for n, f in self.returned_fns.items()}
         for n, entries in self.carried.items():
             together.setdefault(n, set()).update((k, suf) for _, k, suf in entries)
@@ -996,7 +1083,7 @@ class Checker:
         struct donde aparece. Antes un tipo mal escrito (`Vec<Pnto>`,
         `Option<Optoin<i32>>`) pasaba el check: el intérprete lo corría como
         un tipo opaco y el backend de C recién fallaba al generar el código.
-        Lo encontró scripts/fuzz_robustez.py."""
+        Lo encontró scripts/fuzz_robustness.py."""
         known = self.LANGUAGE_TYPES | set(self.structs) | set(self.enums) | set(self.extern_types)
         for item in program.items:
             scope = known | set(getattr(item, "type_params", None) or ())
@@ -1384,7 +1471,7 @@ class Checker:
                            f"(no spaces, quotes, slashes or a leading '-'), for example from \"m\"",
                     f"nombre de librería inválido \"{lib}\": solo letras, dígitos y _ . + - "
                            f"(sin espacios, comillas, barras ni un '-' al principio), por ejemplo from \"m\""), item)
-                item.library = "_invalida_"
+                item.library = "_invalid_"
         for item in program.items:
             if isinstance(item, ExternLibDecl):
                 if item.library in self.in_process:
@@ -1697,7 +1784,7 @@ class Checker:
         ret_ty = decl.return_type or T_VOID
         # los pedazos guardados en una variable (`let p = v[a..b]`): su vida y la
         # del Vec que miran (slices.py)
-        slices.SliceChecker(self.functions, getattr(self, "vec_fijos", {}), getattr(self, "fixed_reasons", {}),
+        slices.SliceChecker(self.functions, getattr(self, "fixed_vecs", {}), getattr(self, "fixed_reasons", {}),
                         getattr(self, "borrowed_containers", {}), getattr(self, "still", {}),
                         getattr(self, "still_reasons", {}), self._fail,
                         returned=getattr(self, "returned_fns", {}),
@@ -1766,7 +1853,7 @@ class Checker:
         # cuál se llama, así que los demás parámetros no pueden ser de los que
         # podrían cambiarlo
         views = getattr(self, "views", {}).get(name, ())
-        fixed = getattr(self, "vec_fijos", {}).get(name, ())
+        fixed = getattr(self, "fixed_vecs", {}).get(name, ())
         for j in sorted(views):
             for k, p in enumerate(target.params):
                 t = p.type_ann
@@ -1848,7 +1935,7 @@ class Checker:
                 ancestors.append(e)
             e = e.parent
         snapshot = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
-        states = []
+        states, live = [], []
         for i, branch in enumerate(branches):
             if i > 0:
                 for a, (mv, br, oa) in zip(ancestors, snapshot):
@@ -1856,6 +1943,8 @@ class Checker:
             short = branch(env.child())
             state = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
             states.append(snapshot if short else state)
+            if not short:
+                live.append(state)
         for j, a in enumerate(ancestors):
             base_mv, base_br, base_oa = snapshot[j]
             moved = [est[j][0] for est in states]
@@ -1863,7 +1952,10 @@ class Checker:
             common = set.intersection(*[set(m) for m in moved]) if moved else set()
             for n in (all_items - common) - base_mv:
                 self._conditional_move.add((id(a), n))
-            a.moved = base_mv | all_items
+            # algo que ya estaba movido y recibe un valor en todas las ramas que siguen de largo queda con
+            # valor (el temporal sin valor de un if que da una Gpu: parser.NoValue)
+            still = set().union(*[est[j][0] for est in live]) if live else base_mv
+            a.moved = (base_mv & still) | (all_items - base_mv)
             a.borrowed = base_br | set().union(*[est[j][1] for est in states])
             a.owned_alloc = base_oa | set().union(*[est[j][2] for est in states])
 
@@ -2020,6 +2112,11 @@ class Checker:
         stack = [expr]
         while stack:
             n = stack.pop()
+            if isinstance(n, IndexExpr) and getattr(n, "temp_obj", False):
+                # el Vec de `[a, b][i]` va a una variable antes (if_expr.py): solo se mira lo de adentro
+                stack.append(n.index)
+                stack.extend(x for x in child_nodes(n.obj) if isinstance(x, (Node, list, tuple, dict)))
+                continue
             if isinstance(n, ArrayLit) or _is_array_new(n):
                 self._fail(tr(f"an array [..] cannot go in {where}: store it first "
                            f"in a variable (let v = [..])",
@@ -2055,6 +2152,11 @@ class Checker:
         def type_of(name):
             owner = env._owner(name)
             return None if owner is None else owner.vars[name]
+
+        def type_of_place(m):
+            m._in_place = True
+            return self._infer(m, env, fn, ret_ty)
+        lend.check_places(stmt, type_of_place, self._fail)
         returned = {n for n, f in self.returned_fns.items() if f} | {n for n, f in self.carried.items() if f}
         lend.check_body(stmt, fn.body, type_of, returned, self._lend_tables, self._read_only, self._read_only_reasons, self._fail)
         outer = self._lend_types
@@ -2094,6 +2196,12 @@ class Checker:
         return False
 
     def _check_stmt(self, stmt, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn):
+        if isinstance(stmt, LetStmt) and isinstance(stmt.expr, NoValue):
+            # el temporal de un if o un match que da una Gpu, un File...: nace sin valor (como
+            # algo movido) y cada rama le da uno; leerlo antes sería usarlo movido
+            env.define(stmt.name, stmt.expr.type_ann, mut=True)
+            env.mark_moved(stmt.name)
+            return False
         if isinstance(stmt, LetStmt):
             if stmt.declared_type is not None and self._chan_with_task(stmt.declared_type):
                 self._fail(tr(f"a channel cannot carry the handle of a task "
@@ -2259,14 +2367,14 @@ class Checker:
                 if isinstance(e, IndexExpr):
                     # el dato de un elemento de un Vec (`match v[i]`, pieza 4): sigue
                     # siendo del Vec, así que es prestado (no se lo puede llevar)
-                    env.enum_payload_of[stmt.name] = ("elemento", "")
+                    env.enum_payload_of[stmt.name] = ("element", "")
                     env.mark_borrowed(stmt.name)
                 elif isinstance(value, Ident):
                     env.enum_payload_of[stmt.name] = ("var", value.name)
                 elif isinstance(value, FieldAccess):
                     path_of = self._field_access_path(value)
                     if path_of is not None:
-                        env.enum_payload_of[stmt.name] = ("camino", path_of)
+                        env.enum_payload_of[stmt.name] = ("path", path_of)
             if (self._is_fresh_str_concat(stmt.expr, ty)
                     or self._is_fresh_try_str(stmt.expr, env, fn, ret_ty)
                     or self._is_str_owned_call(stmt.expr, ty)):
@@ -2455,8 +2563,8 @@ class Checker:
             # el estado de afuera del loop en este punto: es uno de los
             # estados con que se puede llegar a lo que sigue al loop
             loop = self._loops[-1]
-            loop["salidas"].append([(set(a.moved), set(a.borrowed), set(a.owned_alloc))
-                                    for a in loop["ancestros"]])
+            loop["exits"].append([(set(a.moved), set(a.borrowed), set(a.owned_alloc))
+                                    for a in loop["ancestors"]])
             return
         if isinstance(stmt, LendStmt):
             self._check_lend(stmt, env, fn, ret_ty)
@@ -2495,10 +2603,12 @@ class Checker:
                 return  # `for x in n` sobre algo que no recorre: el error ya está dicho
             if getattr(stmt, "for_x", None):
                 self._for_copy(stmt, env)
+            # (un if que da un valor sí: if_expr.py saca lo que el rango necesita a antes del for, que lo
+            # calcula una sola vez)
             self._no_fix(stmt.start, tr("the range of a 'for'",
-                "el rango de un 'for'"))
+                "el rango de un 'for'"), value_if=True)
             self._no_fix(stmt.end, tr("the range of a 'for'",
-                "el rango de un 'for'"))
+                "el rango de un 'for'"), value_if=True)
             start_ty = self._infer(stmt.start, env, fn, ret_ty)
             end_ty = self._infer(stmt.end, env, fn, ret_ty)
             var_ty = T_I32
@@ -2540,10 +2650,10 @@ class Checker:
 
     @staticmethod
     def _exportable_text():
-        escalares = "/".join(SCALAR_TYPES)
+        scalars = "/".join(SCALAR_TYPES)
         return (", ".join(SCALAR_TYPES_STR)
-                + tr(f", a struct with fields {escalares} or a Vec of {escalares}",
-                     f", un struct con campos {escalares} o un Vec de {escalares}"))
+                + tr(f", a struct with fields {scalars} or a Vec of {scalars}",
+                     f", un struct con campos {scalars} o un Vec de {scalars}"))
 
     def _check_exported(self, decl):
         """Una `export fn` se llama desde otro lenguaje (C, Python
@@ -2597,7 +2707,7 @@ class Checker:
             e = e.parent
         before = [set(a.moved) for a in ancestors]
         input_ = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
-        self._loops.append({"ancestros": ancestors, "salidas": []})
+        self._loops.append({"ancestors": ancestors, "exits": []})
         try:
             self._check_block(body, inner_env, fn, ret_ty)
         finally:
@@ -2612,7 +2722,7 @@ class Checker:
         # solo contaba (2): `xs.push(d); while c { d = D {} }; print(d.a)`
         # pasaba el checker y, con c falso de entrada, el nativo leía d ya
         # liberada.
-        states = [input_] + loop["salidas"]
+        states = [input_] + loop["exits"]
         if keeps:
             states.append([(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors])
         for k, a in enumerate(ancestors):
@@ -2632,13 +2742,12 @@ class Checker:
           acaba de dar y está bien (`while c { v = nuevo(); xs.push(v) }`);
         - si en la primera pasada se movió solo en una rama de un `if`
           (movimiento condicional), cuántas vueltas lo mueven depende de los
-          datos: se acepta, y cada uso que puede encontrarlo movido lleva
-          una comprobación en tiempo de ejecución (`verificar_movida`, un
-          panic igual en los dos backends)."""
+          datos y dos de ellas lo moverían dos veces: también es un error, con
+          un mensaje que dice cómo moverlo una sola vez (break, un Option, o
+          darle otro valor en la misma rama)."""
         params = {pp.name for pp in fn.params} if fn is not None else set()
-        # un campo movido ("v.x") sigue con la regla simple (error, salvo
-        # el de un parámetro en una sola rama); la segunda pasada es para
-        # variables enteras
+        # un campo movido ("v.x") sigue con la regla simple (error); la
+        # segunda pasada es para variables enteras
         self._simple_loop_error(stmt, ancestors, before, params, only_fields=self._loop_pass is None and body is not None)
         new = {}
         for a, mv in zip(ancestors, before):
@@ -2657,9 +2766,9 @@ class Checker:
         saved = [(set(a.moved), set(a.borrowed), set(a.owned_alloc)) for a in ancestors]
         n_errors = len(self.errors)
         self._loop_pass = {"cond": {n for n, c in new.items() if c},
-                        "defi": {n for n, c in new.items() if not c},
-                        "errores": [], "vistas": set(), "loop": stmt}
-        self._loops.append({"ancestros": ancestors, "salidas": []})
+                        "always": {n for n, c in new.items() if not c},
+                        "errors": [], "seen": set(), "loop": stmt}
+        self._loops.append({"ancestors": ancestors, "exits": []})
         try:
             if isinstance(stmt, WhileStmt):
                 self._infer(stmt.cond, inner_env.parent, fn, ret_ty)
@@ -2671,18 +2780,15 @@ class Checker:
             del self.errors[n_errors:]
             for a, (mv, br, oa) in zip(ancestors, saved):
                 a.moved, a.borrowed, a.owned_alloc = mv, br, oa
-        self.errors.extend(iteration["errores"])
+        self.errors.extend(iteration["errors"])
 
     def _simple_loop_error(self, stmt, ancestors, before, params, only_fields=False):
-        """La regla simple: lo que la vuelta deja movido (salvo un
-        parámetro movido en una sola rama) es un error. Con `solo_campos`,
+        """La regla simple: lo que la vuelta deja movido es un error. Con `solo_campos`,
         solo para los campos movidos ("v.x"); las variables enteras las
         sigue la segunda pasada (_check_vuelta_siguiente)."""
         for a, mv in zip(ancestors, before):
             new = sorted(n for n in a.moved - mv
-                            if (not only_fields or "." in n or n in a.moved_by_payload)
-                            and not ((id(a), n) in self._conditional_move and n.split(".")[0] in params
-                                     and n not in a.moved_by_payload))
+                            if (not only_fields or "." in n or n in a.moved_by_payload))
             for n in new:
                 node, reason = self._moved_where.get(n.split(".")[0], (stmt, None))
                 if node is None:
@@ -2712,16 +2818,32 @@ class Checker:
         v = self._loop_pass
         if v is None:
             return False
-        if name in v["cond"]:
-            expr.check_moved_flag = True
-            return True
-        if name in v["defi"]:
-            if name not in v["vistas"]:
-                v["vistas"].add(name)
+        if name in v["cond"] or name in v["always"]:
+            if name not in v["seen"]:
+                v["seen"].add(name)
                 node, reason = self._moved_where.get(name, (None, None))
                 line = getattr(node, "line", None)
                 loop_l = getattr(v["loop"], "line", None)
                 of_loop = tr(f" the loop on line {loop_l}", f" del loop de la línea {loop_l}") if loop_l else ""
+                if name in v["cond"]:
+                    # se mueve solo en algunas vueltas (en una rama de un if): cuántas
+                    # depende de los datos, y dos de esas vueltas lo moverían dos veces
+                    where = tr(f"on line {line}", f"en la línea {line}") if line else tr("here", "acá")
+                    v["errors"].append(TypeError_(
+                        tr(f"'{name}' is moved {where}, inside{of_loop}, in only some iterations "
+                           f"(inside an if), and a later iteration could move it again"
+                           + (f" ({reason})." if reason else ".")
+                           + " It is fixed by leaving the loop right after moving it (break), keeping it in "
+                           f"an Option to take it out only once, or giving it another value in the same branch",
+                           f"'{name}' se mueve {where}, adentro{of_loop}, solo en algunas vueltas "
+                           f"(adentro de un if), y una vuelta siguiente podría volver a moverlo"
+                           + (f" ({reason})." if reason else ".")
+                           + " Se arregla saliendo del loop justo después de moverlo (break), guardándolo en "
+                           f"un Option para sacarlo una sola vez, o dándole otro valor en la misma rama"),
+                        getattr(node, "line", None) or getattr(expr, "line", None),
+                        getattr(node, "col", None) if node is not None else getattr(expr, "col", None),
+                        getattr(node, "source_file", None) if node is not None else getattr(expr, "source_file", None)))
+                    return True
                 if line is None or line == getattr(expr, "line", None):
                     # se mueve y se vuelve a usar en el mismo lugar (`xs.push(v)`)
                     text = (tr(f"'{name}' is moved here, inside{of_loop}, but it is from outside: the "
@@ -2733,7 +2855,7 @@ class Checker:
                              f"next iteration it is used here before getting another value",
                         f"'{name}' se mueve en la línea {line}, adentro{of_loop}, y en la "
                              f"vuelta siguiente se usa acá antes de darle otro valor"))
-                v["errores"].append(TypeError_(
+                v["errors"].append(TypeError_(
                     text + (f" ({reason})." if reason else ".")
                     + tr(" It is fixed by moving it only once outside the loop, keeping a "
                     f"copy, or giving it another value before using it in each iteration",
@@ -2876,15 +2998,15 @@ class Checker:
                       f"'for x in v'. Su largo no cambia nunca; si tiene que cambiar, usa un Vec"), expr)
         return elem
 
-    def _fail_i64_f64(self, expr, l=None, r=None, que=None):
+    def _fail_i64_f64(self, expr, l=None, r=None, what=None):
         """Dos números que no se mezclan solos: i64 con f64, o f32 con un entero."""
-        que = que or f"'{expr.op}'"
+        what = what or f"'{expr.op}'"
         if l is not None and r is not None and "f32" in (l.name, r.name):
             integer = r.name if l.name == "f32" else l.name
             self._fail(
-                tr(f"{que} between f32 and {integer}: convert the integer with to_f32() (an f32 "
+                tr(f"{what} between f32 and {integer}: convert the integer with to_f32() (an f32 "
                 f"stores exact integers only up to 16777216)",
-                    f"{que} entre f32 y {integer}: convierte el entero con to_f32() (un f32 "
+                    f"{what} entre f32 y {integer}: convierte el entero con to_f32() (un f32 "
                 f"guarda enteros exactos solo hasta 16777216)"), expr)
             return
         if l is not None and r is not None and l.name in INTEGER_TYPES and r.name in INTEGER_TYPES:
@@ -2895,25 +3017,25 @@ class Checker:
                           if all(x.name == t or widens_to(x.name, t) for x in (l, r))), None)
             if common is None:
                 self._fail(
-                    tr(f"{que} between {l.name} and {r.name}: neither converts to the other on its own, and there is no "
+                    tr(f"{what} between {l.name} and {r.name}: neither converts to the other on its own, and there is no "
                     f"integer where both fit. Convert one to the other's type: "
                     f"to_{l.name}() or to_{r.name}() (they panic if the value does not fit)",
-                        f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro, y no hay "
+                        f"{what} entre {l.name} y {r.name}: ninguno pasa solo al otro, y no hay "
                     f"un entero donde quepan los dos. Convierte uno al tipo del otro: "
                     f"to_{l.name}() o to_{r.name}() (son un panic si el valor no cabe)"), expr)
                 return
             self._fail(
-                tr(f"{que} between {l.name} and {r.name}: neither converts to the other on its own (it might not "
+                tr(f"{what} between {l.name} and {r.name}: neither converts to the other on its own (it might not "
                 f"fit). Convert both with to_{common}(), or one to the other's type "
                 f"(to_{l.name}() or to_{r.name}(), which panic if it does not fit)",
-                    f"{que} entre {l.name} y {r.name}: ninguno pasa solo al otro (podría no "
+                    f"{what} entre {l.name} y {r.name}: ninguno pasa solo al otro (podría no "
                 f"caber). Convierte los dos con to_{common}(), o uno al tipo del otro "
                 f"(to_{l.name}() o to_{r.name}(), que son un panic si no cabe)"), expr)
             return
         self._fail(
-            tr(f"{que} between i64 and f64: convert one of them with to_f64() or "
+            tr(f"{what} between i64 and f64: convert one of them with to_f64() or "
             f"to_i64() (from i64 to f64 precision can be lost)",
-                f"{que} entre i64 y f64: convierte uno de los dos con to_f64() o "
+                f"{what} entre i64 y f64: convierte uno de los dos con to_f64() o "
             f"to_i64() (de i64 a f64 se puede perder precisión)"), expr)
 
     def _literal_to_type(self, expr, kind, beside=False):
@@ -2946,13 +3068,27 @@ class Checker:
     def _literal_to_f32(self, expr):
         """Un literal toma el tipo que se espera: si `expr` es un número escrito
         (`0.5`, `2`, `-1.5`), queda marcado como f32 con su valor ya redondeado
-        (Node.lit_f32) y devuelve True. Uno entero tiene que caber exacto."""
+        (Node.lit_f32) y devuelve True. Uno entero tiene que caber exacto. Lo
+        mismo una cuenta hecha solo de números escritos (`0.0416667 / 24.0`) o
+        un if que da uno de ellos (`if c { 1.0 } else { 0.5 }`): cada número
+        es f32 y la cuenta se hace en f32 (_f32_literal_parts)."""
         if _is_number(expr):
             v = expr.value
         elif (isinstance(expr, UnaryOp) and expr.op == "-" and _is_number(expr.expr)):
             v = -expr.expr.value
         else:
-            return False
+            parts = self._f32_literal_parts(expr)
+            if not parts:
+                return False
+            for node in parts:
+                if isinstance(node, IfExpr):
+                    node.if_type = T_F32
+                elif not isinstance(node, (BinOp, UnaryOp)) or (
+                        isinstance(node, UnaryOp) and _is_number(node.expr)):
+                    self._literal_to_f32(node)
+                if hasattr(node, "seen_type"):
+                    node.seen_type = T_F32    # if_expr.bajar anota con esto sus temporales
+            return True
         r = f32_literal(v)
         if r is None:
             if isinstance(v, float):
@@ -2969,6 +3105,107 @@ class Checker:
         expr.lit_f32 = r
         expr.int_type = None
         return True
+
+    def _f32_literal_parts(self, expr):
+        """Si `expr` es una cuenta (+ - * / %) o un if con valor hecho solo de números escritos, sus
+        partes (los números, las cuentas y los if); si no, None. Una cuenta entre dos enteros no
+        entra (`7 / 2` es 3 y no 3.5: pasarla a f32 cambiaría lo que vale)."""
+        def ints_only(e):
+            if _is_number(e):
+                return not isinstance(e.value, float)
+            if isinstance(e, UnaryOp) and e.op == "-":
+                return ints_only(e.expr)
+            if isinstance(e, BinOp):
+                return ints_only(e.left) and ints_only(e.right)
+            return False
+
+        def parts(e):
+            if _is_number(e) or (isinstance(e, UnaryOp) and e.op == "-" and _is_number(e.expr)):
+                return [e]
+            if isinstance(e, UnaryOp) and e.op == "-":
+                inner = parts(e.expr)
+                return inner + [e] if inner else None
+            if isinstance(e, BinOp) and e.op in ("+", "-", "*", "/", "%"):
+                if ints_only(e):
+                    return None
+                left, right = parts(e.left), parts(e.right)
+                return left + right + [e] if left and right else None
+            if isinstance(e, IfExpr):
+                values = self._if_values(e)
+                if not values:
+                    return None
+                out = []
+                for v in values:
+                    p = parts(v)
+                    if not p:
+                        return None
+                    out += p
+                return out + [e]
+            return None
+        if _is_number(expr) or (isinstance(expr, UnaryOp) and _is_number(expr.expr)):
+            return None
+        return parts(expr)
+
+    def _if_gives_places(self, expr):
+        """Cada rama de un if con valor termina en un lugar (una variable o un campo suyo): un if así
+        puede prestar lo que da en vez de moverlo."""
+        values = self._if_values(expr)
+        if not values:
+            return False
+        for v in values:
+            if isinstance(v, IfExpr):
+                if not self._if_gives_places(v):
+                    return False
+                continue
+            while isinstance(v, FieldAccess):
+                v = v.obj
+            if not isinstance(v, Ident):
+                return False
+        return True
+
+    @staticmethod
+    def _if_values(expr):
+        """Las expresiones que da cada rama de un if con valor (las que terminan en panic no dan)."""
+        out = []
+        for block in (expr.then_block, expr.else_block):
+            last = block.stmts[-1] if block is not None and block.stmts else None
+            if isinstance(last, ExprStmt) and not is_panic_stmt(last):
+                out.append(last.expr)
+            elif last is None or not (is_panic_stmt(last) or isinstance(last, (ReturnStmt, BreakStmt))):
+                return []
+        return out
+
+    def _array_elem_type(self, elems, kinds, inner):
+        """El tipo de los elementos de `[a, b, c]` sin anotación: el de los que no son números
+        escritos, y los números escritos toman ese tipo si se adaptan a él (`[0.0, x]` con x: f32 es
+        un Vec<f32>, como `x * 0.5`); si no, se amplía como una cuenta (`[n, 2.5]` con n: i32 es f64)."""
+        typed = [t for e, t in zip(elems, kinds) if not self._is_written_number(e)]
+        if not typed or len(typed) == len(kinds):
+            return inner
+        base = typed[0]
+        for t in typed[1:]:
+            if base != t and base.is_numeric() and t.is_numeric() and numeric_mix_ok(base, t):
+                base = numeric_result(base, t)
+        for e, t in zip(elems, kinds):
+            if not self._is_written_number(e) or t == base or not (base.is_numeric() and t.is_numeric()):
+                continue
+            decimal = isinstance(self._number_value(e), float)
+            if base.name in LITERAL_ADAPTS and not (decimal and base.name != "f32"):
+                continue      # se adapta al compararlo (_is_compatible)
+            if numeric_mix_ok(base, t):
+                base = numeric_result(base, t)
+        return base
+
+    def _is_written_number(self, e):
+        return self._number_value(e) is not None or bool(self._f32_literal_parts(e))
+
+    @staticmethod
+    def _number_value(e):
+        if _is_number(e):
+            return e.value
+        if isinstance(e, UnaryOp) and e.op == "-" and _is_number(e.expr):
+            return -e.expr.value
+        return None
 
     def _adjacent_literals(self, expr, l, r, kinds=LITERAL_ADAPTS):
         """En `a op b` con un lado de un tipo de `tipos` (de LITERAL_SE_ADAPTA:
@@ -3372,13 +3609,13 @@ class Checker:
             return False
         return self._is_ownable_inner(inner)
 
-    def _check_write_bytes(self, expr, arg_types, que):
+    def _check_write_bytes(self, expr, arg_types, what):
         """`.write_bytes(v)` escribe los valores de un Vec<u8>, o de un
         Vec<i32> (cada uno tiene que estar en 0..255, si no es un panic), como
         bytes. El Vec se presta: sigue siendo de quien llama."""
         if len(arg_types) != 1 or arg_types[0] not in (TypeAnn(VEC_MARK, [T_U8]), TypeAnn(VEC_MARK, [T_I32])):
-            self._fail(tr(f"{que}.write_bytes expects a Vec<u8>, or a Vec<i32> of bytes (0..255), got {arg_types}",
-                f"{que}.write_bytes espera un Vec<u8>, o un Vec<i32> de bytes (0..255), se dio {arg_types}"), expr)
+            self._fail(tr(f"{what}.write_bytes expects a Vec<u8>, or a Vec<i32> of bytes (0..255), got {arg_types}",
+                f"{what}.write_bytes espera un Vec<u8>, o un Vec<i32> de bytes (0..255), se dio {arg_types}"), expr)
 
     def _check_comp_args(self, expr, arg_types, expected):
         """Los argumentos de un método de Shared: cuántos y de qué tipo (un
@@ -3392,10 +3629,10 @@ class Checker:
             return
         for k, (esp, given) in enumerate(zip(expected, arg_types)):
             if not self._is_compatible(esp, given, expr.args[k]):
-                que = tr("the index", "el índice") if esp == T_I32 else tr("the value", "el valor")
+                what = tr("the index", "el índice") if esp == T_I32 else tr("the value", "el valor")
                 self._fail(
-                    tr(f"Shared.{expr.method}(): {que} must be {esp!r}, got {given!r}",
-                        f"Shared.{expr.method}(): {que} debe ser {esp!r}, se dio {given!r}"),
+                    tr(f"Shared.{expr.method}(): {what} must be {esp!r}, got {given!r}",
+                        f"Shared.{expr.method}(): {what} debe ser {esp!r}, se dio {given!r}"),
                     expr.args[k])
 
     def _check_read_bytes(self, expr, arg_types, who):
@@ -3421,6 +3658,16 @@ class Checker:
             return isinstance(fexpr, Ident) and env.is_owned_alloc(fexpr.name)
         if actual.is_copy() or self._type_param_bound_ops(actual, fn):
             return False
+        return True
+
+    def _first_use_after_move(self, name):
+        """Un uso de algo movido se dice una vez por movida: los usos que siguen son el mismo error."""
+        node = self._moved_where.get(name, (None, None))[0]
+        key = (name, id(node) if node is not None else None)
+        said = self.__dict__.setdefault("_moved_said", set())
+        if key in said:
+            return False
+        said.add(key)
         return True
 
     def _moved_where_text(self, name):
@@ -3501,7 +3748,7 @@ class Checker:
         # reventaba en runtime (snake_complete.scar, ASan "Freed heap
         # region"); ahora es un error de compilación, igual que cualquier
         # otro uso indebido que este checker ya rechaza.
-        if env.is_borrowed(root_name) and (env.payload_source(root_name) or ("",))[0] == "elemento":
+        if env.is_borrowed(root_name) and (env.payload_source(root_name) or ("",))[0] == "element":
             self._fail(
                 tr(f"cannot take '{root_name}': it is data of an element of a Vec (the Vec "
                    f"is still its owner, and taking it would leave a hole in the element). "
@@ -3533,18 +3780,15 @@ class Checker:
             return
         if not arg_ty.is_copy() or (arg_ty.name == "str" and env.is_owned_alloc(root_name)):
             main_source = env.payload_source(root_name)
+            if not env.is_moved(root_name):
+                # moverla otra vez ya es el error de usarla movida: dice dónde se movió primero
+                self._moved_where[root_name] = (arg_expr, self._move_reason)
             env.mark_moved(root_name)
-            self._moved_where[root_name] = (arg_expr, self._move_reason)
             if main_source is not None and env.is_enum_payload(root_name):
                 # el valor del match queda movido aquí (ver dato_de_enum)
                 reason = self._move_reason or tr(f"it took '{root_name}', data of its own",
                     f"se llevó '{root_name}', un dato suyo")
                 self._moved_where[main_source[1].split(".")[0]] = (arg_expr, reason)
-            if (self._loop_pass is not None and root_name in self._loop_pass["cond"]
-                    and isinstance(arg_expr, Ident)):
-                # el nativo apaga el flag de dueña; el intérprete
-                # deja la variable marcada como movida
-                arg_expr.records_move = True
 
     @staticmethod
     def _method_expected(obj_ty: TypeAnn, method_name: str) -> list:
@@ -3697,15 +3941,55 @@ class Checker:
                 return f"'{name}()'"
         return "esto"
 
+    def _gpu_fn_for_cpu(self, target):
+        """Una gpu fn que una fn común puede llamar: recibe y devuelve solo números, bool o structs de eso
+        (como las que se pasan a un launch). Con un GpuVec no: acá nadie cuida los choques ni espera a la
+        tarjeta. Corre el mismo C que usa un launch sin tarjeta: da los mismos bits."""
+        def plain(ty, seen=()):
+            if ty is None or ty.name in seen:
+                return ty is None
+            if ty.name in SCALAR_TYPES:
+                return True
+            fields = self.structs.get(ty.name)
+            return (fields is not None and not ty.args and ty.name not in self.arrays
+                    and all(plain(f, seen + (ty.name,)) for f in fields.values()))
+        return (all(plain(p.type_ann) for p in target.params)
+                and (target.return_type is None or plain(target.return_type))
+                and all(self._gpu_fn_for_cpu(self.functions[c]) for c in self._gpu_callees(target)
+                        if c in self.functions and c != target.name))
+
+    def _gpu_callees(self, target):
+        """Las gpu fn que llama `target` (una gpu fn no recursa: no hay ciclos)."""
+        out = set()
+        stack = [target.body]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, Call) and isinstance(n.callee, Ident):
+                callee = self.functions.get(n.callee.name)
+                if callee is not None and callee.is_gpu:
+                    out.add(n.callee.name)
+            if isinstance(n, (Node, list, tuple, dict)):
+                stack.extend(x for x in child_nodes(n) if isinstance(x, (Node, list, tuple, dict)))
+        return out
+
     def _infer_node(self, expr, env: TypeEnv, fn: FnDecl, ret_ty: TypeAnn, expected_ty: TypeAnn = None) -> TypeAnn:
         if isinstance(expr, ConstTable):
             return TypeAnn(self.tables[expr.name].name)
         if isinstance(expr, (Call, Ident)) and not (fn is not None and fn.is_gpu):
             name = expr.name if isinstance(expr, Ident) else getattr(expr.callee, "name", None)
             target = self.functions.get(name)
-            if target is not None and target.is_gpu and env._owner(name) is None:
-                self._fail(tr(f"'{name}' is a gpu fn: it runs with g.launch({name}, n, ...), or from another gpu fn",
-                              f"'{name}' es una gpu fn: corre con g.launch({name}, n, ...), o desde otra gpu fn"), expr)
+            if (target is not None and target.is_gpu and env._owner(name) is None
+                    and not (isinstance(expr, Call) and self._gpu_fn_for_cpu(target))):
+                if isinstance(expr, Call):
+                    self._fail(tr(f"'{name}' is a gpu fn that touches a GpuVec (or takes or gives something that is not a "
+                                  f"number, bool or a struct of those): it runs with g.launch({name}, n, ...), or from "
+                                  f"another gpu fn. Out here nobody checks the clashes nor waits for the card",
+                                  f"'{name}' es una gpu fn que toca un GpuVec (o recibe o da algo que no es un número, "
+                                  f"bool o un struct de eso): corre con g.launch({name}, n, ...), o desde otra gpu fn. "
+                                  f"Acá afuera nadie revisa los choques ni espera a la tarjeta"), expr)
+                else:
+                    self._fail(tr(f"'{name}' is a gpu fn: it is called, or it runs with g.launch({name}, n, ...)",
+                                  f"'{name}' es una gpu fn: se llama, o corre con g.launch({name}, n, ...)"), expr)
                 return target.return_type or T_I32
         if _is_array_new(expr):
             return self._infer_array_new(expr, expected_ty)
@@ -3747,20 +4031,18 @@ class Checker:
         if isinstance(expr, BoolLit):
             return T_BOOL
         if isinstance(expr, Ident):
-            if env.is_moved(expr.name) and not self._use_in_loop(expr.name, expr):
+            if (env.is_moved(expr.name) and not self._use_in_loop(expr.name, expr)
+                    and self._first_use_after_move(expr.name)):
+                where = self._moved_where_text(expr.name)
                 self._fail(
-                    tr(f"use of '{expr.name}' after it was moved (when crossing "
-                    f"a task boundary with 'spawn'/'chan.send()', when storing it "
-                    f"in a container, or when passing it to another variable with 'let'/'=') "
-                    f"— once something is moved, the "
-                    f"original owner loses access (this is how the data race / "
-                    f"the invisible alias is avoided)",
-                        f"uso de '{expr.name}' después de haber sido movida (al cruzar "
-                    f"el límite de una tarea con 'spawn'/'chan.send()', al guardarla "
-                    f"en un contenedor, o al pasarla a otra variable con 'let'/'=') "
-                    f"— una vez que algo se mueve, el "
-                    f"dueño original pierde acceso (así se evita la carrera de "
-                    f"datos / el alias invisible)") + self._moved_where_text(expr.name),
+                    tr(f"use of '{expr.name}' after it was moved: what received it is its owner "
+                       f"now, and '{expr.name}' can no longer be used",
+                       f"uso de '{expr.name}' después de haber sido movida: lo que la recibió es "
+                       f"ahora su dueño, y '{expr.name}' ya no se puede usar")
+                    + (where or tr(" (a value moves when it goes to a task or a channel, into a "
+                                   "container, or to another variable with 'let'/'=')",
+                                   " (un valor se mueve cuando va a una tarea o un canal, a un "
+                                   "contenedor, o a otra variable con 'let'/'=')")),
                     expr,
                 )
             loose = env.moved_paths_under(expr.name)
@@ -4042,6 +4324,8 @@ class Checker:
                 elif (annotated is None and inner != t and inner.is_numeric()
                       and t.is_numeric() and numeric_mix_ok(inner, t)):
                     inner = numeric_result(inner, t)
+            if annotated is None:
+                inner = self._array_elem_type(expr.elems, kinds, inner)
             for e, t in zip(expr.elems, kinds):
                 if not self._is_compatible(inner, t, e):
                     self._fail(tr(f"the elements of an array must all be of the same "
@@ -4293,6 +4577,14 @@ class Checker:
                     and field_ty.name not in self._PLACE_SCALARS):
                 # `let s = v[i].nombre`, `v[i].lista = otra`: sacaría (o pisaría) algo
                 # con dueño de adentro de un Vec sin decirlo
+                if getattr(expr, "_place_to_fn", None) is not None:
+                    self._fail(tr(f"'.{expr.field}' ({field_ty!r}) of an element of a Vec is lent to a fn "
+                                  f"only to be read{self._place_to_fn_text(expr)}. To take it out whole use "
+                                  f"'v.replace(i, other)'",
+                                  f"'.{expr.field}' ({field_ty!r}) de un elemento de un Vec se presta a una fn "
+                                  f"solo para leerlo{self._place_to_fn_text(expr)}. Para sacarlo entero usa "
+                                  f"'v.replace(i, otro)'"), expr)
+                    return field_ty
                 self._fail(
                     tr(f"from an element of a Vec, for now only number or bool fields are read and written, "
                     f"and '.{expr.field}' is {field_ty!r}: it can be indexed or you can call len/get/"
@@ -4314,6 +4606,10 @@ class Checker:
             if isinstance(expr.obj, (IndexExpr, FieldAccess)):
                 # `m[i][j]`, `red[i].pesos[j]`: lo de adentro es un lugar
                 expr.obj._in_place = True
+            if getattr(expr, "temp_obj", False) and Parser._is_place(expr.obj):
+                # `mitad(w)[0]`: slices.lift_calls ya subió la llamada a un let (es un pedazo de w);
+                # no hay un Vec recién hecho que guardar
+                expr.temp_obj = False
             obj_ty = self._infer(expr.obj, env, fn, ret_ty)
             idx_ty = self._infer(expr.index, env, fn, ret_ty)
             if obj_ty.name == VEC_MARK:
@@ -4326,13 +4622,16 @@ class Checker:
                 if idx_ty != T_I32:
                     self._fail(tr(f"the '[...]' index must be i32, got {idx_ty!r}{self._hint(T_I32, idx_ty)}",
                         f"el índice de '[...]' debe ser i32, se dio {idx_ty!r}{self._hint(T_I32, idx_ty)}"), expr.index)
-                if not Parser._is_place(expr.obj):
-                    # un Vec temporal (`crear()[0]`) no tiene dueña que lo suelte
-                    # después de leerlo: por ahora, el Vec va en una variable
+                if not Parser._is_place(expr.obj) and not getattr(expr, "temp_obj", False):
+                    # (if_expr.py guarda el Vec recién hecho en una variable antes de la sentencia, y la
+                    # variable lo suelta al cerrar su bloque: `[10, 20, 30][i]`, `two()[1]`)
                     self._fail(tr("'v[i]' works on a Vec stored in a variable or in a field: "
                                "store the result first (`let v = ...`) and then index",
                         "'v[i]' es sobre un Vec guardado en una variable o en un campo: "
                                "guarda primero el resultado (`let v = ...`) y después indexa"), expr)
+                    return elem
+                if elem == T_STR:
+                    # el texto de un Vec<str>: se lee como el de un campo (`q.name`); guardarlo copia
                     return elem
                 if elem.name not in SCALAR_TYPES and not self._type_param_bound_ops(elem, fn):
                     # (un T con bound Numeric siempre es un número: vale.) Un
@@ -4439,16 +4738,17 @@ class Checker:
             if from_for is not None and not self._iterable(elem):
                 var, text = from_for
                 if self._type_param_bound_ops(elem, fn) or elem.name in getattr(fn, "type_params", ()):
-                    que = tr(f"a {obj_ty!r} inside a generic fn", f"un {obj_ty!r} adentro de una fn genérica")
+                    what = tr(f"a {obj_ty!r} inside a generic fn", f"un {obj_ty!r} adentro de una fn genérica")
                 else:
-                    que = tr(f"a {obj_ty!r}", f"un {obj_ty!r}")
+                    what = tr(f"a {obj_ty!r}", f"un {obj_ty!r}")
                 expr._for_failed = True
-                self._fail(tr(f"'for {var} in {text}' does not walk {que} yet (it walks a Vec of numbers, "
+                read = f"{text}[i]" if elem == T_STR else f"{text}.get(i)"
+                self._fail(tr(f"'for {var} in {text}' does not walk {what} yet (it walks a Vec of numbers, "
                            f"bool, structs or Vec): walk the indices, 'for i in 0..{text}.len()', and read "
-                           f"each element with '{text}.get(i)'",
-                    f"'for {var} in {text}' todavía no recorre {que} (recorre un Vec de números, "
+                           f"each element with '{read}'",
+                    f"'for {var} in {text}' todavía no recorre {what} (recorre un Vec de números, "
                            f"bool, structs o Vec): recorre los índices, 'for i in 0..{text}.len()', y lee "
-                           f"cada elemento con '{text}.get(i)'"), expr)
+                           f"cada elemento con '{read}'"), expr)
                 return obj_ty
             if not self._slice_element(elem):
                 self._fail(tr(f"for now 'v[a..b]' is for a Vec of numbers, bool, str, structs or Vec, "
@@ -4501,6 +4801,8 @@ class Checker:
             for j_arg in expr.lent:
                 if isinstance(call.args[j_arg], (IndexExpr, FieldAccess)):
                     call.args[j_arg]._in_place = True   # se presta donde está: `spawn t(capas[i])`
+                elif isinstance(call.args[j_arg], SliceExpr):
+                    self._check_spawn_slice(expr, target, j_arg)
             ret_generic = self._check_call_args(target, call.args, env, fn, ret_ty, call_node=expr)
             # Regla de ownership (invariante de región): todo argumento no-Copy que se
             # pasa a spawn cruza el límite de la tarea y su propiedad se transfiere.
@@ -4613,7 +4915,7 @@ class Checker:
                 # no deja guardar una que se quede con él), y quien llama lo sigue
                 # teniendo. Antes se movía.
                 expr._param_types_ann = param_types
-                self._check_view_aliases(fname, None, expr)
+                self._check_view_aliases(fname, None, expr, env)
                 return ret_type
             if fname == "chan_new":
                 # Única builtin de aridad variable: 0 args (sin límite,
@@ -4857,7 +5159,7 @@ class Checker:
                         break
                     res = numeric_result(tys[0], tys[1])
                     if res is None:
-                        self._fail_i64_f64(expr, tys[0], tys[1], que=f"'{fname}'")
+                        self._fail_i64_f64(expr, tys[0], tys[1], what=f"'{fname}'")
                         return T_F32 if T_F32 in tys else T_I64
                     for a, t in zip(expr.args, tys):
                         self._is_compatible(res, t, a)
@@ -4884,17 +5186,17 @@ class Checker:
                         f"'{fname}' espera 2 argumentos, se dieron {len(expr.args)}"), expr)
                     return T_U8
                 tys = [self._infer(a, env, fn, ret_ty) for a in expr.args]
-                sin = [t for t in tys if t.name in UNSIGNED_TYPES and not t.args]
-                if not sin:
+                unsigned_ones = [t for t in tys if t.name in UNSIGNED_TYPES and not t.args]
+                if not unsigned_ones:
                     self._fail(tr(f"'{fname}' is for unsigned integers ({', '.join(UNSIGNED_TYPES)}): it wraps around "
                                f"instead of panicking. Got {tys[0]!r} and {tys[1]!r}",
                         f"'{fname}' es para enteros sin signo ({', '.join(UNSIGNED_TYPES)}): da la vuelta "
                                f"en vez de un panic. Se dio {tys[0]!r} y {tys[1]!r}"), expr)
                     return T_U8
                 # el más ancho de los dos: un u8 pasa solo a u32 (como en `x + d`)
-                res = sin[0]
-                if len(sin) == 2 and widens_to(sin[0].name, sin[1].name):
-                    res = sin[1]
+                res = unsigned_ones[0]
+                if len(unsigned_ones) == 2 and widens_to(unsigned_ones[0].name, unsigned_ones[1].name):
+                    res = unsigned_ones[1]
                 for a, t in zip(expr.args, tys):
                     if t == res or self._literal_to_type(a, res.name):
                         continue
@@ -5007,6 +5309,13 @@ class Checker:
                            f"la misma sentencia. Guárdalo antes con 'let p = {fname}(...)' y usa 'p'"),
                            expr)
             for j, (p, arg_expr) in enumerate(zip(target.params, expr.args)):
+                if (isinstance(arg_expr, IfExpr) and self._if_gives_places(arg_expr)
+                        and (self._borrowed_struct(fname, target, j)
+                             or j in getattr(self, "borrowed_containers", {}).get(fname, ()))
+                        and all(_trivial_arg(a) for k, a in enumerate(expr.args) if k != j)):
+                    # `f(if c { a } else { b })` con f que solo lee: el if presta, no mueve. if_expr.py
+                    # lleva la llamada a cada rama (`if c { f(a) } else { f(b) }`)
+                    arg_expr.lends_to_call = expr
                 # un lugar (`p.lista`, `m[i]`) pasado a un Vec/Map prestado se presta
                 # en su sitio
                 if (j in getattr(self, "borrowed_containers", {}).get(fname, ())
@@ -5018,11 +5327,15 @@ class Checker:
                     # un parámetro struct que la fn no se queda ni devuelve: se
                     # presta en su sitio, como un struct en una variable
                     arg_expr._in_place = True
-                elif isinstance(arg_expr, IndexExpr) and Parser._is_place(arg_expr):
+                elif (isinstance(arg_expr, FieldAccess) and self._goes_through_index(arg_expr.obj)
+                        and Parser._is_place(arg_expr) and self._borrowed_struct(fname, target, j)):
+                    # un campo struct de un elemento (`f(v[0].p)`): igual, se presta donde está
+                    arg_expr._in_place = True
+                elif isinstance(arg_expr, (IndexExpr, FieldAccess)) and Parser._is_place(arg_expr):
                     arg_expr._place_to_fn = (fname, self._why_not_lend(fname, target, j))
                 if isinstance(arg_expr, SliceExpr):
                     self._check_slice_arg(fname, target, j, arg_expr, expr)
-            self._check_view_aliases(fname, target, expr)
+            self._check_view_aliases(fname, target, expr, env)
             generic_ret = self._check_call_args(target, expr.args, env, fn, ret_ty, call_node=expr)
             # Mismo mecanismo que usan spawn/chan.send()/.push()/.set()
             # (_move_if_needed) -- una `fn`/`task` normal (llamada directa,
@@ -5121,7 +5434,7 @@ class Checker:
             # rule of any argument (`v[i].area()` lends `v[i]` like `area(v[i])`).
             # Its type is looked at first as a place; if the method turns out to
             # be a builtin one, the receiver is looked at again as before.
-            speculative = (expr.method in getattr(self, "_method_names", ())
+            speculative = ((expr.method in getattr(self, "_method_names", ()) or expr.method == "copy")
                            and isinstance(expr.obj, (IndexExpr, FieldAccess))
                            and not getattr(expr.obj, "_in_place", False))
             if speculative:
@@ -5131,6 +5444,10 @@ class Checker:
                 del expr.obj._in_place
             if self._method_call(expr, obj_ty) is not None:
                 return self._infer_node(expr, env, fn, ret_ty, expected_ty)
+            if expr.method == "copy" and (obj_ty.name in self.structs or obj_ty.name in self.arrays):
+                if self._plain_copy(expr, obj_ty):
+                    return self._infer_node(expr, env, fn, ret_ty, expected_ty)
+                return obj_ty
             if speculative:
                 obj_ty = self._infer(expr.obj, env, fn, ret_ty)
             if obj_ty.name == GPU_MARK and expr.method == "launch":
@@ -5476,8 +5793,8 @@ class Checker:
                     # exacta. Para la salida de una red NNUE: Vec<i16> da i32 y
                     # Vec<i32> da i64; panic si tope < 0, si los largos no son
                     # iguales o si la suma no cabe en el tipo del resultado.
-                    res = TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
-                    if inner.name not in _CRELU_RESULTADO:
+                    res = TypeAnn(CRELU_RESULT.get(inner.name, "i32"))
+                    if inner.name not in CRELU_RESULT:
                         self._fail(tr(f"'.dot_crelu()' is for a Vec<i16> or a Vec<i32>, and this one is {obj_ty!r}",
                             f"'.dot_crelu()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}"), expr)
                         return res
@@ -5519,23 +5836,23 @@ class Checker:
                             "c.accumulate_product(a, b, m, k, n) lleva 5 argumentos, "
                                    f"se dieron {len(arg_types)}"), expr)
                         return T_VOID
-                    for j, que in ((0, "a"), (1, "b")):
+                    for j, what in ((0, "a"), (1, "b")):
                         if arg_types[j] != obj_ty:
-                            self._fail(tr(f"in c.accumulate_product(a, b, m, k, n), {que} must be another {obj_ty!r}, "
+                            self._fail(tr(f"in c.accumulate_product(a, b, m, k, n), {what} must be another {obj_ty!r}, "
                                        f"got {arg_types[j]!r}",
-                                f"en c.accumulate_product(a, b, m, k, n), {que} tiene que ser otro {obj_ty!r}, "
+                                f"en c.accumulate_product(a, b, m, k, n), {what} tiene que ser otro {obj_ty!r}, "
                                        f"se dio {arg_types[j]!r}"), expr.args[j])
                         elif not Parser._is_place(expr.args[j]) and not isinstance(expr.args[j], SliceExpr):
-                            self._fail(tr(f"the Vec {que} of c.accumulate_product(a, b, m, k, n) must be in a "
-                                       f"variable or in a field: store the result first (`let {que} = ...`)",
-                                f"el Vec {que} de c.accumulate_product(a, b, m, k, n) tiene que estar en una "
-                                       f"variable o en un campo: guarda primero el resultado (`let {que} = ...`)"),
+                            self._fail(tr(f"the Vec {what} of c.accumulate_product(a, b, m, k, n) must be in a "
+                                       f"variable or in a field: store the result first (`let {what} = ...`)",
+                                f"el Vec {what} de c.accumulate_product(a, b, m, k, n) tiene que estar en una "
+                                       f"variable o en un campo: guarda primero el resultado (`let {what} = ...`)"),
                                        expr.args[j])
-                    for j, que in ((2, "m"), (3, "k"), (4, "n")):
+                    for j, what in ((2, "m"), (3, "k"), (4, "n")):
                         if not self._is_compatible(T_I32, arg_types[j], expr.args[j]):
-                            self._fail(tr(f"{que} of c.accumulate_product(a, b, m, k, n) is an i32, got "
+                            self._fail(tr(f"{what} of c.accumulate_product(a, b, m, k, n) is an i32, got "
                                        f"{arg_types[j]!r}{self._hint(T_I32, arg_types[j])}",
-                                f"{que} de c.accumulate_product(a, b, m, k, n) es un i32, se dio "
+                                f"{what} de c.accumulate_product(a, b, m, k, n) es un i32, se dio "
                                        f"{arg_types[j]!r}{self._hint(T_I32, arg_types[j])}"), expr.args[j])
                     if not Parser._is_place(expr.obj) and not isinstance(expr.obj, SliceExpr):
                         self._fail(tr("'.accumulate_product()' changes the Vec in place: it must be in a "
@@ -5765,7 +6082,7 @@ class Checker:
         origen antes o durante la llamada. Si vale, lo marca; si no, deja el
         motivo para el error del pedazo."""
         p = target.params[j]
-        if j not in getattr(self, "vec_fijos", {}).get(fname, ()):
+        if j not in getattr(self, "fixed_vecs", {}).get(fname, ()):
             if j in getattr(self, "borrowed_containers", {}).get(fname, ()):
                 because = self.fixed_reasons.get(fname, {}).get(j)
                 piece._slice_no = (tr(f"a slice cannot be passed to {fname}() in '{p.name}': "
@@ -5784,7 +6101,20 @@ class Checker:
             return
         piece._slice_ok = True
 
-    def _check_view_aliases(self, fname, target, call):
+    def _check_spawn_slice(self, spawn, target, j):
+        """Un pedazo prestado a una task (`spawn t(v[a..b])` en un lend). Si es para leer, que la task solo lo lea ya lo
+        mira lend.py; si es para escribir, no le cambia el largo ni se lo queda."""
+        piece, name = spawn.call.args[j], target.name
+        if j in spawn.pieces and j < len(target.params) and j not in self._fixed_tasks.get(name, ()):
+            because = self.fixed_reasons.get(name, {}).get(j)
+            param = target.params[j].name
+            piece._slice_no = (tr(f"a slice cannot be given to {name}() in '{param}': it may change its length or keep it",
+                                  f"a {name}() no se le puede dar un pedazo en '{param}': puede cambiarle el largo o quedárselo")
+                               + (f" ({because})" if because else ""))
+            return
+        piece._slice_ok = True
+
+    def _check_view_aliases(self, fname, target, call, env):
         """En una llamada, un Vec que la fn va a mirar por un pedazo (el argumento
         es un pedazo, o la fn toma uno de ese parámetro) no puede llegar además por
         otro argumento que le cambie el largo o lo suelte: el pedazo quedaría
@@ -5799,7 +6129,8 @@ class Checker:
         parámetro agranda `m`, esa dirección queda apuntando al buffer viejo.
         `target` es None en una llamada a través de un valor fn (no se sabe a cuál
         se llama: no hay parámetros quietos)."""
-        fixed = self.vec_fijos.get(fname, ()) if target is not None else ()
+        self._alias_env = env   # para saber qué nombra cada llamada de adentro (_apart)
+        fixed = self.fixed_vecs.get(fname, ()) if target is not None else ()
         views = self.views.get(fname, ()) if target is not None else ()
         still = self.still.get(fname, ()) if target is not None else ()
         deep_views = self.deep_views.get(fname, ()) if target is not None else ()
@@ -5854,6 +6185,8 @@ class Checker:
         if self._simple_read(other) and k < len(kinds) and \
                 getattr(kinds[k], "name", None) in SCALAR_TYPES_STR:
             return False  # un número leído antes de la llamada (v.len(), v[0])
+        if co is None and self._apart(other, cam[0]):
+            return False  # lo que da una fn que no le cambia el largo a nada, y no guarda un pedazo
         if is_slice:
             arg._slice_ok = False
             arg._slice_no = (tr(f"cannot pass a slice of '{cam[0]}' and, in the same call, "
@@ -5908,6 +6241,28 @@ class Checker:
             return any(Checker._mentions_name(h, name) for h in expr.values())
         return False
 
+    def _apart(self, expr, name):
+        """¿`expr` es algo nuevo, que no mira nada de `name`, y calcularlo no le cambia el largo ni suelta nada de él? El
+        resultado de una fn con nombre que no devuelve un pedazo (ni algo que guarda uno) y que recibe lo de `name` en
+        parámetros quietos (slices.py): `ver(l, todo(l.d))`."""
+        if isinstance(expr, (BinOp, UnaryOp, MethodCall)) and self._simple_read(expr):
+            return True   # una cuenta, o un largo: un valor nuevo
+        if isinstance(expr, BinOp):
+            return all(not self._mentions_name(h, name) or self._simple_read(h) or self._apart(h, name) for h in (expr.left, expr.right))
+        if not isinstance(expr, Call) or not isinstance(expr.callee, Ident):
+            return False
+        g = expr.callee.name
+        if self._alias_env._owner(g) is not None:
+            return False   # una variable que guarda una fn: no se sabe cuál (y puede llamarse como otra)
+        decl = self.functions.get(g)
+        if decl is None or decl.is_task or self.returned_fns.get(g) or self.carried.get(g):
+            return False
+        still = self.still.get(g, ())
+        copied = {k for k, p in enumerate(decl.params) if getattr(p.type_ann, "name", None) in SCALAR_TYPES_STR}
+        return all(not self._mentions_name(a, name) or self._apart(a, name) or (k in copied and self._simple_read(a))
+                   or (k in still and slices.path_of(a.obj if isinstance(a, SliceExpr) else a) is not None)
+                   for k, a in enumerate(expr.args))
+
     @staticmethod
     def _simple_read(expr):
         """True si `expr` solo lee: variables, campos, índices, números,
@@ -5947,13 +6302,13 @@ class Checker:
         names = {"accumulate_from": "d.accumulate_from(o, w1, s1, w2, s2, w3, s3)",
                    "dot_crelu2": "a.dot_crelu2(wa, b, wb, tope)", "prefetch": "v.prefetch()"}[m]
         how_many = {"accumulate_from": 7, "dot_crelu2": 4, "prefetch": 0}[m]
-        res = T_VOID if m != "dot_crelu2" else TypeAnn(_CRELU_RESULTADO.get(inner.name, "i32"))
+        res = T_VOID if m != "dot_crelu2" else TypeAnn(CRELU_RESULT.get(inner.name, "i32"))
         if m == "prefetch":
             if inner.name not in SCALAR_TYPES:
                 self._fail(tr(f"'.prefetch()' is for a Vec of numbers or bool, and this one is {obj_ty!r}",
                     f"'.prefetch()' es para un Vec de números o de bool, y este es {obj_ty!r}"), expr)
                 return res
-        elif inner.name not in _CRELU_RESULTADO:
+        elif inner.name not in CRELU_RESULT:
             self._fail(tr(f"'.{m}()' is for a Vec<i16> or a Vec<i32>, and this one is {obj_ty!r}",
                 f"'.{m}()' es para un Vec<i16> o un Vec<i32>, y este es {obj_ty!r}"), expr)
             return res
@@ -6241,6 +6596,52 @@ class Checker:
         return self._substitute_type_params_list(target.return_type or T_VOID, type_params, bindings)
 
 
+def _trivial_arg(e):
+    """Un argumento que se puede escribir en cada rama de un if sin cambiar nada: un número, un texto,
+    un bool o un lugar sin índices (`x`, `p.campo`)."""
+    if isinstance(e, (NumLit, StrLit, BoolLit)):
+        return True
+    while isinstance(e, FieldAccess):
+        e = e.obj
+    return isinstance(e, Ident)
+
+
+def unused_variables(program):
+    """Los avisos de variables que se declaran con `let` y nunca se leen, en las fn del archivo
+    principal (los módulos de lib/ no son del programa). Un nombre que empieza con `_` es a
+    propósito. Por nombre, dentro de cada fn: si otra variable del mismo nombre se lee, no avisa."""
+    warnings = []
+    for item in program.items:
+        if not isinstance(item, FnDecl) or getattr(item, "source_file", None) or item.body is None:
+            continue
+        lets, reads = [], set()
+
+        def walk(node, target=False):
+            if isinstance(node, LetStmt):
+                lets.append(node)
+            if isinstance(node, Ident) and not target:
+                reads.add(node.name)
+            if isinstance(node, AssignStmt):
+                # `x = 5` no lee x; `v[i] = 5`, `p.x = 5` sí leen v y p
+                walk(node.target, target=isinstance(node.target, Ident))
+                walk(node.expr)
+                return
+            for child in child_nodes(node):
+                if isinstance(child, (Node, list, tuple, dict)):
+                    walk(child)
+        walk(item.body)
+        said = set()
+        for let in lets:
+            if let.name.startswith("_") or let.name in reads or let.name in said:
+                continue
+            said.add(let.name)
+            warnings.append(TypeError_(tr(
+                f"the variable '{let.name}' is never used: if that is on purpose, name it '_{let.name}'",
+                f"la variable '{let.name}' nunca se usa: si es a propósito, nómbrala '_{let.name}'"),
+                getattr(let, "line", None), getattr(let, "col", None)))
+    return warnings
+
+
 def check(program: Program):
     """Devuelve la lista de errores de tipo (vacía si el programa es válido).
 
@@ -6248,6 +6649,8 @@ def check(program: Program):
     programa que reciben después el intérprete y el codegen es el bajado. Un
     error de enum/match se devuelve solo, sin correr el resto del checker
     (ver el docstring de enum_match)."""
+    # antes de bajar nada: lo que escribió el programa
+    program.warnings = unused_variables(program)
     # las constantes primero: el resto ve sus valores
     # y después los Array<T, N>, que pueden tener una de largo: desde acá son structs
     errors = lower_constants(program, BUILTIN_NAMES) or lower_arrays(program)
@@ -6260,7 +6663,13 @@ def check(program: Program):
     if errors:
         return [TypeError_(e.msg, e.line, e.col, getattr(e, "source_file", None)) for e in errors]
     # `continue` se baja a if (continue_stmt.py): el resto no lo ve
-    bajar_continue(program)
+    lower_continue(program)
+    # `let o = a.pose` que después solo se lee: un préstamo (place_names.py)
+    place_names.lower(program)
+    # una task llamada sin `spawn` es, además, una fn (task_calls.py)
+    errors = task_calls.lower(program)
+    if errors:
+        return [TypeError_(e.msg, e.line, e.col, e.source_file) for e in errors]
     # Un `if` que da un valor se baja
     # (if_expr.bajar) después de un primer pase, que da los errores y el tipo
     # de cada uno; el checker vuelve a correr sobre el programa bajado, que es
@@ -6271,15 +6680,18 @@ def check(program: Program):
     checker._register_types = any_if
     errors = checker.check_program(program)
     if any_if and not errors:
-        errors_if = bajar_if_expr(program)
+        errors_if = lower_if_expr(program)
         if errors_if:
-            return [TypeError_(e.msg, e.line, e.col, e.source_file) for e in errors_if]
+            return [TypeError_(task_calls.real_names(program, e.msg), e.line, e.col, e.source_file) for e in errors_if]
         errors = Checker().check_program(program)
     # El valor de un match se lee una vez por brazo en el código
     # bajado; si está movido, el error sería el mismo varias veces.
     seen = set()
     unique = []
     for e in errors:
+        real = task_calls.real_names(program, e.msg)
+        if real != e.msg:
+            e = TypeError_(real, e.line, e.col, e.source_file)
         key = (str(e), getattr(e, "line", None), getattr(e, "col", None))
         if key not in seen:
             seen.add(key)

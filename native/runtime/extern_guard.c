@@ -1,7 +1,7 @@
 // scar_extern_guard_active/signum/env/fnname: in ScarThread (tls.c), with the
 // portable non-local jump layer (SCAR_SIGSETJMP / SCAR_SIGLONGJMP)
 
-@@FFI_STR_PROPIA@@static void scar_extern_sig_handler(int signum) {
+@@FFI_STR_OWNED@@static void scar_extern_sig_handler(int signum) {
     if (scar_extern_guard_active) {
         scar_extern_guard_active = 0;
         scar_extern_guard_signum = signum;

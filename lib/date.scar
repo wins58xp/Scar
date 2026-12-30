@@ -34,21 +34,21 @@ struct Date {
     second: i32
 }
 
-fn new(anio: i32, mes: i32, dia: i32, hora: i32, minuto: i32, segundo: i32) -> Date {
-    return Date { year: anio, month: mes, day: dia, hour: hora, minute: minuto, second: segundo }
+fn new(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
+    return Date { year: year, month: month, day: day, hour: hour, minute: minute, second: second }
 }
 
 # ---- calendario -------------------------------------------------------------------
 
-fn is_leap_year(anio: i32) -> bool {
-    return (anio % 4 == 0 and anio % 100 != 0) or anio % 400 == 0
+fn is_leap_year(year: i32) -> bool {
+    return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
 }
 
-fn days_in_month(anio: i32, mes: i32) -> i32 {
-    if mes == 2 {
-        return if is_leap_year(anio) { 29 } else { 28 }
+fn days_in_month(year: i32, month: i32) -> i32 {
+    if month == 2 {
+        return if is_leap_year(year) { 29 } else { 28 }
     }
-    if mes == 4 or mes == 6 or mes == 9 or mes == 11 {
+    if month == 4 or month == 6 or month == 9 or month == 11 {
         return 30
     }
     return 31
@@ -61,13 +61,13 @@ fn _div(a: i64, b: i64) -> i64 {
 }
 
 # Días desde el 1970-01-01 del año, mes y día dados (days_from_civil).
-fn days_from_civil(anio: i32, mes: i32, dia: i32) -> i64 {
-    let y = to_i64(if mes <= 2 { anio - 1 } else { anio })
+fn days_from_civil(year: i32, month: i32, day: i32) -> i64 {
+    let y = to_i64(if month <= 2 { year - 1 } else { year })
     let era = _div(y, 400)
     let yoe = y - era * 400
-    let m = to_i64(mes)
+    let m = to_i64(month)
     let mp = if m > 2 { m - 3 } else { m + 9 }
-    let doy = (153 * mp + 2) / 5 + to_i64(dia) - 1
+    let doy = (153 * mp + 2) / 5 + to_i64(day) - 1
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
     return era * 146097 + doe - 719468
 }
@@ -101,12 +101,12 @@ fn day_of_year(f: Date) -> i32 {
 
 # La fecha en UTC de un instante.
 fn from_seconds(s: i64) -> Date {
-    let dias = _div(s, 86400)
-    let resto = s - dias * 86400
-    let f = civil_from_days(dias)
-    f.hour = to_i32(resto / 3600)
-    f.minute = to_i32((resto % 3600) / 60)
-    f.second = to_i32(resto % 60)
+    let days = _div(s, 86400)
+    let rest = s - days * 86400
+    let f = civil_from_days(days)
+    f.hour = to_i32(rest / 3600)
+    f.minute = to_i32((rest % 3600) / 60)
+    f.second = to_i32(rest % 60)
     return f
 }
 
@@ -130,9 +130,9 @@ fn add_days(f: Date, n: i32) -> Date {
 # (31 de enero más un mes), queda el último del mes.
 fn add_months(f: Date, n: i32) -> Date {
     let total = f.year * 12 + (f.month - 1) + n
-    let anio = to_i32(_div(to_i64(total), 12))
-    let mes = total - anio * 12 + 1
-    return Date { year: anio, month: mes, day: min(f.day, days_in_month(anio, mes)), hour: f.hour,
+    let year = to_i32(_div(to_i64(total), 12))
+    let month = total - year * 12 + 1
+    return Date { year: year, month: month, day: min(f.day, days_in_month(year, month)), hour: f.hour,
                    minute: f.minute, second: f.second }
 }
 
@@ -157,8 +157,8 @@ fn utc() -> Zone {
 }
 
 # Un desfase fijo en minutos (-180 es UTC−3).
-fn fixed(minutos: i32) -> Zone {
-    return Zone { kind: 0, minutes: minutos }
+fn fixed(minutes: i32) -> Zone {
+    return Zone { kind: 0, minutes: minutes }
 }
 
 fn chile() -> Zone {
@@ -173,20 +173,20 @@ fn easter_island() -> Zone {
     return Zone { kind: 2, minutes: 0 }
 }
 
-# El primer domingo desde el día `desde` del mes, en días desde 1970.
-fn _domingo_desde(anio: i32, mes: i32, desde: i32) -> i64 {
-    let d = days_from_civil(anio, mes, desde)
-    let ds = weekday(Date { year: anio, month: mes, day: desde, hour: 0, minute: 0, second: 0 })
+# El primer domingo desde el día `start_at` del mes, en días desde 1970.
+fn _sunday_from(year: i32, month: i32, start_at: i32) -> i64 {
+    let d = days_from_civil(year, month, start_at)
+    let ds = weekday(Date { year: year, month: month, day: start_at, hour: 0, minute: 0, second: 0 })
     return d + to_i64((7 - ds) % 7)
 }
 
 # Si en el instante s es verano en Chile.
 fn chile_dst(s: i64) -> bool {
-    let anio = from_seconds(s).year
-    let termina = _domingo_desde(anio, 4, 2) * 86400 + 3 * 3600
-    let desde_sep = if anio == 2022 { 9 } else { 2 }
-    let empieza = _domingo_desde(anio, 9, desde_sep) * 86400 + 4 * 3600
-    return s < termina or s >= empieza
+    let year = from_seconds(s).year
+    let finishes = _sunday_from(year, 4, 2) * 86400 + 3 * 3600
+    let from_sep = if year == 2022 { 9 } else { 2 }
+    let begins = _sunday_from(year, 9, from_sep) * 86400 + 4 * 3600
+    return s < finishes or s >= begins
 }
 
 # Los minutos que la zona le suma a UTC en el instante s.
@@ -211,22 +211,22 @@ fn instant(f: Date, z: Zone) -> i64 {
     if z.kind == 0 {
         return l - to_i64(z.minutes) * 60
     }
-    let verano = if z.kind == 2 { 0 - 300 } else { 0 - 180 }
-    let invierno = verano - 60
-    let con_verano = offset(z, l - to_i64(verano) * 60) == verano
-    let con_invierno = offset(z, l - to_i64(invierno) * 60) == invierno
-    if con_verano and con_invierno {
+    let summer = if z.kind == 2 { 0 - 300 } else { 0 - 180 }
+    let winter = summer - 60
+    let with_summer = offset(z, l - to_i64(summer) * 60) == summer
+    let with_winter = offset(z, l - to_i64(winter) * 60) == winter
+    if with_summer and with_winter {
         # pasa dos veces: la primera (de las dos, la que sigue en verano)
-        return l - to_i64(verano) * 60
+        return l - to_i64(summer) * 60
     }
-    if con_verano {
-        return l - to_i64(verano) * 60
+    if with_summer {
+        return l - to_i64(summer) * 60
     }
-    if con_invierno {
-        return l - to_i64(invierno) * 60
+    if with_winter {
+        return l - to_i64(winter) * 60
     }
     # no existe (se adelantó el reloj): el desfase de antes, el de invierno
-    return l - to_i64(invierno) * 60
+    return l - to_i64(winter) * 60
 }
 
 # ---- texto -----------------------------------------------------------------------
@@ -235,7 +235,7 @@ fn _2(n: i32) -> str {
     return if n < 10 and n >= 0 { "0" + to_str(n) } else { to_str(n) }
 }
 
-fn _anio(n: i32) -> str {
+fn _year(n: i32) -> str {
     if n >= 0 and n < 1000 {
         let t = to_str(n)
         return if n < 10 { "000" + t } else if n < 100 { "00" + t } else { "0" + t }
@@ -243,30 +243,30 @@ fn _anio(n: i32) -> str {
     return to_str(n)
 }
 
-fn _desfase_texto(min: i32) -> str {
-    let signo = if min < 0 { "-" } else { "+" }
+fn _text_phase_shift(min: i32) -> str {
+    let sign = if min < 0 { "-" } else { "+" }
     let m = abs(min)
-    return signo + _2(m / 60) + ":" + _2(m % 60)
+    return sign + _2(m / 60) + ":" + _2(m % 60)
 }
 
 # "2026-10-26T19:30:00Z": el instante en UTC, en ISO 8601.
 fn iso(s: i64) -> str {
     let f = from_seconds(s)
-    return _anio(f.year) + "-" + _2(f.month) + "-" + _2(f.day) + "T" + _2(f.hour) + ":" + _2(f.minute) + ":"
+    return _year(f.year) + "-" + _2(f.month) + "-" + _2(f.day) + "T" + _2(f.hour) + ":" + _2(f.minute) + ":"
         + _2(f.second) + "Z"
 }
 
 # "2026-10-26T16:30:00-03:00": el instante en la zona z, con su desfase.
 fn iso_local(s: i64, z: Zone) -> str {
     let f = local(s, z)
-    return _anio(f.year) + "-" + _2(f.month) + "-" + _2(f.day) + "T" + _2(f.hour) + ":" + _2(f.minute) + ":"
-        + _2(f.second) + _desfase_texto(offset(z, s))
+    return _year(f.year) + "-" + _2(f.month) + "-" + _2(f.day) + "T" + _2(f.hour) + ":" + _2(f.minute) + ":"
+        + _2(f.second) + _text_phase_shift(offset(z, s))
 }
 
-fn _numero(t: str, desde: i32, cuantos: i32) -> i32 {
+fn _number(t: str, start_at: i32, count: i32) -> i32 {
     let mut n = 0
-    for k in 0..cuantos {
-        let c = ord(t[desde + k])
+    for k in 0..count {
+        let c = ord(t[start_at + k])
         if c < 48 or c > 57 {
             return 0 - 1
         }
@@ -281,35 +281,35 @@ fn _numero(t: str, desde: i32, cuantos: i32) -> i32 {
 fn parse_iso(t0: str) -> Result<i64> {
     let mut t = t0
     while len(t) > 0 and (t[len(t) - 1] == " " or t[len(t) - 1] == "\n") {
-        t = _pedazo(t, 0, len(t) - 1)
+        t = _slice(t, 0, len(t) - 1)
     }
     let n = len(t)
-    let mal = "no se pudo leer '" + t0 + "' como fecha ISO 8601"
+    let wrong = "no se pudo leer '" + t0 + "' como fecha ISO 8601"
     if n < 10 or t[4] != "-" or t[7] != "-" {
-        return Err(mal)
+        return Err(wrong)
     }
-    let anio = _numero(t, 0, 4)
-    let mes = _numero(t, 5, 2)
-    let dia = _numero(t, 8, 2)
-    if anio < 0 or mes < 1 or mes > 12 or dia < 1 or dia > days_in_month(anio, mes) {
-        return Err(mal)
+    let year = _number(t, 0, 4)
+    let month = _number(t, 5, 2)
+    let day = _number(t, 8, 2)
+    if year < 0 or month < 1 or month > 12 or day < 1 or day > days_in_month(year, month) {
+        return Err(wrong)
     }
-    let mut hora = 0
-    let mut minuto = 0
-    let mut segundo = 0
+    let mut hour = 0
+    let mut minute = 0
+    let mut second = 0
     let mut i = 10
     if i < n and (t[i] == "T" or t[i] == " ") {
         if i + 6 > n or t[i + 3] != ":" {
-            return Err(mal)
+            return Err(wrong)
         }
-        hora = _numero(t, i + 1, 2)
-        minuto = _numero(t, i + 4, 2)
+        hour = _number(t, i + 1, 2)
+        minute = _number(t, i + 4, 2)
         i = i + 6
         if i < n and t[i] == ":" {
             if i + 3 > n {
-                return Err(mal)
+                return Err(wrong)
             }
-            segundo = _numero(t, i + 1, 2)
+            second = _number(t, i + 1, 2)
             i = i + 3
             if i < n and (t[i] == "." or t[i] == ",") {
                 i = i + 1
@@ -318,38 +318,38 @@ fn parse_iso(t0: str) -> Result<i64> {
                 }
             }
         }
-        if hora < 0 or hora > 23 or minuto < 0 or minuto > 59 or segundo < 0 or segundo > 59 {
-            return Err(mal)
+        if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59 {
+            return Err(wrong)
         }
     }
-    let mut zona_min = 0
+    let mut zone_min = 0
     if i < n {
         if t[i] == "Z" and i + 1 == n {
-            zona_min = 0
+            zone_min = 0
         } else if (t[i] == "+" or t[i] == "-") and (i + 6 == n or i + 5 == n or i + 3 == n) {
-            let hh = _numero(t, i + 1, 2)
+            let hh = _number(t, i + 1, 2)
             let mut mm = 0
             if i + 6 == n {
                 if t[i + 3] != ":" {
-                    return Err(mal)
+                    return Err(wrong)
                 }
-                mm = _numero(t, i + 4, 2)
+                mm = _number(t, i + 4, 2)
             } else if i + 5 == n {
-                mm = _numero(t, i + 3, 2)
+                mm = _number(t, i + 3, 2)
             }
             if hh < 0 or mm < 0 or hh > 23 or mm > 59 {
-                return Err(mal)
+                return Err(wrong)
             }
-            zona_min = (hh * 60 + mm) * (if t[i] == "-" { 0 - 1 } else { 1 })
+            zone_min = (hh * 60 + mm) * (if t[i] == "-" { 0 - 1 } else { 1 })
         } else {
-            return Err(mal)
+            return Err(wrong)
         }
     }
-    let f = Date { year: anio, month: mes, day: dia, hour: hora, minute: minuto, second: segundo }
-    return Ok(to_seconds(f) - to_i64(zona_min) * 60)
+    let f = Date { year: year, month: month, day: day, hour: hour, minute: minute, second: second }
+    return Ok(to_seconds(f) - to_i64(zone_min) * 60)
 }
 
-fn _pedazo(s: str, a: i32, b: i32) -> str {
+fn _slice(s: str, a: i32, b: i32) -> str {
     let mut r = ""
     for i in a..b {
         r = r + s[i]
@@ -358,9 +358,9 @@ fn _pedazo(s: str, a: i32, b: i32) -> str {
 }
 
 fn day_name(d: i32) -> str {
-    let nombres = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
+    let names = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
     let mut r = ""
-    match nombres.get(d) {
+    match names.get(d) {
         Some(x) => { r = x + "" }
         None => {}
     }
@@ -368,10 +368,10 @@ fn day_name(d: i32) -> str {
 }
 
 fn month_name(m: i32) -> str {
-    let nombres = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+    let names = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
                    "octubre", "noviembre", "diciembre"]
     let mut r = ""
-    match nombres.get(m - 1) {
+    match names.get(m - 1) {
         Some(x) => { r = x + "" }
         None => {}
     }
@@ -382,16 +382,16 @@ fn month_name(m: i32) -> str {
 # %M minuto, %S segundo (con dos cifras), %j día del año (tres), %A el día de
 # la semana y %B el mes en español ("lunes", "octubre"), %a y %b sus tres
 # primeras letras ("lun", "oct"), %% un %. Lo demás va tal cual.
-fn format(f: Date, plantilla: str) -> str {
-    let n = len(plantilla)
+fn format(f: Date, template: str) -> str {
+    let n = len(template)
     let mut r = ""
     let mut i = 0
     while i < n {
-        let c = plantilla[i]
+        let c = template[i]
         if c == "%" and i + 1 < n {
-            let k = plantilla[i + 1]
+            let k = template[i + 1]
             if k == "Y" {
-                r = r + _anio(f.year)
+                r = r + _year(f.year)
             } else if k == "m" {
                 r = r + _2(f.month)
             } else if k == "d" {
@@ -408,11 +408,11 @@ fn format(f: Date, plantilla: str) -> str {
             } else if k == "A" {
                 r = r + day_name(weekday(f))
             } else if k == "a" {
-                r = r + _pedazo(day_name(weekday(f)), 0, 3)
+                r = r + _slice(day_name(weekday(f)), 0, 3)
             } else if k == "B" {
                 r = r + month_name(f.month)
             } else if k == "b" {
-                r = r + _pedazo(month_name(f.month), 0, 3)
+                r = r + _slice(month_name(f.month), 0, 3)
             } else if k == "%" {
                 r = r + "%"
             } else {

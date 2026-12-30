@@ -10,8 +10,8 @@ Lo que sigue a un if cuya rama siempre termina en `continue` va a la otra
 rama: es el mismo programa, sin variables nuevas. Si las dos ramas pueden o
 no seguir (un `continue` dentro de otro if), hace falta recordar si se saltó:
 
-    let mut seguir_N = false              (al principio de cada vuelta)
-    if c { if d { A  seguir_N = true } else { B } }   if not seguir_N { C }
+    let mut skip_N = false              (al principio de cada vuelta)
+    if c { if d { A  skip_N = true } else { B } }   if not skip_N { C }
 
 Lo que sigue a un `continue` en su mismo bloque nunca corre y se descarta. Un
 `match` ya llegó bajado a if (enum_match, que reescribe el `continue` de un
@@ -26,7 +26,7 @@ from parser import (
 
 _POSITION = ("line", "col", "source_file")
 _LOOPS = (WhileStmt, ForStmt)
-NUNCA, A_VECES, SIEMPRE = 0, 1, 2
+NEVER, SOMETIMES, ALWAYS = 0, 1, 2
 
 
 def _pos(node, src):
@@ -71,10 +71,10 @@ def _has_continue(stmts):
 
 
 def _flag_state(stmts):
-    """NUNCA, A_VECES o SIEMPRE: si esta lista salta a la vuelta siguiente."""
+    """NEVER, SOMETIMES o ALWAYS: si esta lista salta a la vuelta siguiente."""
     for i, st in enumerate(stmts):
         if isinstance(st, ContinueStmt):
-            return SIEMPRE
+            return ALWAYS
         if isinstance(st, IfStmt) and _has_continue([st]):
             rest = list(stmts[i + 1:])
             then_ = st.then_block.stmts
@@ -82,14 +82,14 @@ def _flag_state(stmts):
             e_then, e_else = _flag_state(then_), _flag_state(else_)
             if isinstance(st, LendStmt):   # siempre se entra
                 return e_then
-            if e_then == SIEMPRE and e_else == SIEMPRE:
-                return SIEMPRE
-            if e_then == SIEMPRE:
-                return SIEMPRE if _flag_state(else_ + rest) == SIEMPRE else A_VECES
-            if e_else == SIEMPRE:
-                return SIEMPRE if _flag_state(then_ + rest) == SIEMPRE else A_VECES
-            return A_VECES
-    return NUNCA
+            if e_then == ALWAYS and e_else == ALWAYS:
+                return ALWAYS
+            if e_then == ALWAYS:
+                return ALWAYS if _flag_state(else_ + rest) == ALWAYS else SOMETIMES
+            if e_else == ALWAYS:
+                return ALWAYS if _flag_state(then_ + rest) == ALWAYS else SOMETIMES
+            return SOMETIMES
+    return NEVER
 
 
 def _needs_flag(stmts):
@@ -104,12 +104,12 @@ def _needs_flag(stmts):
             else_ = st.else_block.stmts if st.else_block is not None else []
             e_then, e_else = _flag_state(then_), _flag_state(else_)
             if isinstance(st, LendStmt):
-                return e_then != SIEMPRE or _needs_flag(then_)
-            if e_then == SIEMPRE and e_else == SIEMPRE:
+                return e_then != ALWAYS or _needs_flag(then_)
+            if e_then == ALWAYS and e_else == ALWAYS:
                 return False
-            if e_then == SIEMPRE:
+            if e_then == ALWAYS:
                 return _needs_flag(then_) or _needs_flag(else_ + rest)
-            if e_else == SIEMPRE:
+            if e_else == ALWAYS:
                 return _needs_flag(then_ + rest) or _needs_flag(else_)
             return True
     return False
@@ -123,7 +123,7 @@ class _Lowering:
     def _new_flag(self):
         while True:
             self.n += 1
-            name = f"seguir_{self.n}"
+            name = f"skip_{self.n}"
             if name not in self.used:
                 self.used.add(name)
                 return name
@@ -146,17 +146,17 @@ class _Lowering:
         body = loop.body.stmts
         if not _has_continue(body):
             return
-        self.bandera = self._new_flag() if _needs_flag(body) else None
+        self.flag = self._new_flag() if _needs_flag(body) else None
         new = self.lower_list(body)
-        if self.bandera is not None:
-            decl = _pos(LetStmt(self.bandera, _pos(BoolLit(False), loop), True), loop)
+        if self.flag is not None:
+            decl = _pos(LetStmt(self.flag, _pos(BoolLit(False), loop), True), loop)
             decl.hidden = True
             new = [decl] + new
         loop.body.stmts = new
 
     def _unless(self, st, rest):
         """`if not bandera { rest }`: lo que sigue a `st`, si adentro no se saltó a la vuelta siguiente."""
-        cond = _pos(UnaryOp("not", _pos(Ident(self.bandera), st)), st)
+        cond = _pos(UnaryOp("not", _pos(Ident(self.flag), st)), st)
         return _pos(IfStmt(cond, _pos(Block(self.lower_list(rest)), st), None), st)
 
     def lower_list(self, stmts):
@@ -165,8 +165,8 @@ class _Lowering:
         out = []
         for i, st in enumerate(stmts):
             if isinstance(st, ContinueStmt):
-                if self.bandera is not None:
-                    out.append(_pos(AssignStmt(_pos(Ident(self.bandera), st),
+                if self.flag is not None:
+                    out.append(_pos(AssignStmt(_pos(Ident(self.flag), st),
                                                _pos(BoolLit(True), st)), st))
                 return out
             if not (isinstance(st, IfStmt) and _has_continue([st])):
@@ -180,13 +180,13 @@ class _Lowering:
                 # lo que sigue no entra al bloque: lo prestado ya volvió a su dueño
                 st.then_block.stmts = self.lower_list(then_orig)
                 out.append(st)
-                if e_then != SIEMPRE and rest:
+                if e_then != ALWAYS and rest:
                     out.append(self._unless(st, rest))
-            elif e_then == SIEMPRE and e_else == SIEMPRE:
+            elif e_then == ALWAYS and e_else == ALWAYS:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig)))
-            elif e_then == SIEMPRE:
+            elif e_then == ALWAYS:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig + rest)))
-            elif e_else == SIEMPRE:
+            elif e_else == ALWAYS:
                 out.append(self._if(st, self.lower_list(then_orig + rest), self.lower_list(else_orig)))
             else:
                 out.append(self._if(st, self.lower_list(then_orig), self.lower_list(else_orig)))

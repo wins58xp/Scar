@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compila las librerías nativas de SCAR (native/*.c) en native/lib/ para la
-plataforma actual. Alternativa multiplataforma a instalar.sh (que es solo bash):
+plataforma actual. Alternativa multiplataforma a install.sh (que es solo bash):
 sirve en Windows con MinGW además de Linux/Unix.
 
 Uso:

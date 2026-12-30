@@ -35,19 +35,19 @@ fn main() -> i32 {
     testing.check_eq_f64(t, audio.sample(tr, 2, 0), 0.0, "y en 0 a un cuarto")
     let r1 = audio.noise(0.3, 0.01, 8000, 7)
     let r2 = audio.noise(0.3, 0.01, 8000, 7)
-    let mut igual = true
-    let mut dentro = true
+    let mut equal = true
+    let mut inside = true
     for i in 0..audio.frames(r1) {
         let v = audio.sample(r1, i, 0)
         if v != audio.sample(r2, i, 0) {
-            igual = false
+            equal = false
         }
         if v < 0.0 - 0.3 or v > 0.3 {
-            dentro = false
+            inside = false
         }
     }
-    testing.check(t, igual, "ruido: la misma semilla da lo mismo")
-    testing.check(t, dentro, "ruido: dentro de la amplitud")
+    testing.check(t, equal, "ruido: la misma semilla da lo mismo")
+    testing.check(t, inside, "ruido: dentro de la amplitud")
 
     testing.section(t, "envolvente")
     testing.check_eq_f64(t, audio.envelope(0.0, 1.0, 0.1, 0.2, 0.5, 0.3), 0.0, "empieza en 0")
@@ -80,13 +80,13 @@ fn main() -> i32 {
     match audio.from_wav(audio.to_wav(audio.triangle(1000.0, 0.9, 0.01, 8000))) {
         Ok(v) => {
             let o = audio.triangle(1000.0, 0.9, 0.01, 8000)
-            let mut cerca = true
+            let mut near = true
             for i in 0..audio.frames(o) {
                 if abs(audio.sample(v, i, 0) - audio.sample(o, i, 0)) > 1.0 / 32767.0 {
-                    cerca = false
+                    near = false
                 }
             }
-            testing.check(t, cerca, "ida y vuelta: a menos de un paso de 16 bits")
+            testing.check(t, near, "ida y vuelta: a menos de un paso de 16 bits")
         }
         Err(e) => { testing.check(t, false, "ida y vuelta: " + e) }
     }
@@ -98,9 +98,9 @@ fn main() -> i32 {
         Ok(v) => { testing.check_eq_i32(t, audio.frames(v) * v.channels, 160, "leer_wav") }
         Err(e) => { testing.check(t, false, "leer: " + e) }
     }
-    let mut ocho = audio.to_wav(audio.sine(1000.0, 0.5, 0.01, 8000))
-    ocho.set(34, 8)
-    match audio.from_wav(ocho) {
+    let mut eight = audio.to_wav(audio.sine(1000.0, 0.5, 0.01, 8000))
+    eight.set(34, 8)
+    match audio.from_wav(eight) {
         Ok(v) => { testing.check(t, false, "8 bits tenía que dar Err") }
         Err(e) => { testing.check_eq_str(t, e, "audio: WAV de 8 bits por muestra todavía no (solo 16)", "8 bits") }
     }

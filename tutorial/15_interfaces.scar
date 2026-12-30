@@ -10,21 +10,21 @@
 
 use "gui"
 
-struct Tarea {
-    titulo: str
-    hecha: bool
+struct Job {
+    title: str
+    done: bool
 }
 
 struct Agenda {
-    tareas: Vec<Tarea>
+    tasks: Vec<Job>
 }
 
-fn hechas(a: Agenda) -> i32 {
+fn done(a: Agenda) -> i32 {
     let mut n = 0
-    for i in 0..a.tareas.len() {
-        match a.tareas.get(i) {
+    for i in 0..a.tasks.len() {
+        match a.tasks.get(i) {
             Some(t) => {
-                if t.hecha {
+                if t.done {
                     n = n + 1
                 }
             }
@@ -34,26 +34,26 @@ fn hechas(a: Agenda) -> i32 {
     return n
 }
 
-fn borrar(a: Agenda, k: i32) {
-    let resto: Vec<Tarea> = vec_new()
-    for i in 0..a.tareas.len() {
+fn erase(a: Agenda, k: i32) {
+    let rest: Vec<Job> = vec_new()
+    for i in 0..a.tasks.len() {
         if i != k {
-            match a.tareas.get(i) {
-                Some(t) => resto.push(t)
+            match a.tasks.get(i) {
+                Some(t) => rest.push(t)
                 None => {}
             }
         }
     }
-    a.tareas = resto
+    a.tasks = rest
 }
 
-fn llenar(lista: gui.List, a: Agenda) {
-    gui.list_clear(lista)
-    for i in 0..a.tareas.len() {
-        match a.tareas.get(i) {
+fn fill(list: gui.List, a: Agenda) {
+    gui.list_clear(list)
+    for i in 0..a.tasks.len() {
+        match a.tasks.get(i) {
             Some(t) => {
-                let marca = if t.hecha { "[x] " } else { "[ ] " }
-                gui.list_add(lista, marca + t.titulo)
+                let marks = if t.done { "[x] " } else { "[ ] " }
+                gui.list_add(list, marks + t.title)
             }
             None => {}
         }
@@ -62,37 +62,37 @@ fn llenar(lista: gui.List, a: Agenda) {
 
 fn main() {
     let ui = gui.window("Tareas", 640, 460)
-    let agenda = Agenda { tareas: vec_new() }
-    agenda.tareas.push(Tarea { titulo: "Instalar SCAR", hecha: true })
-    agenda.tareas.push(Tarea { titulo: "Leer el capítulo 15", hecha: false })
-    let lista = gui.list_new()
-    let mut nueva = ""
-    let mut elegida = -1
-    let mut oscuro = false
+    let agenda = Agenda { tasks: vec_new() }
+    agenda.tasks.push(Job { title: "Instalar SCAR", done: true })
+    agenda.tasks.push(Job { title: "Leer el capítulo 15", done: false })
+    let list = gui.list_new()
+    let mut new = ""
+    let mut chosen = -1
+    let mut dark = false
 
     while gui.is_open(ui) {
         gui.heading(ui, "Mis tareas")
-        let total = agenda.tareas.len()
-        let listas = hechas(agenda)
-        let fraccion = if total == 0 { 0.0 } else { to_f64(listas) / to_f64(total) }
-        gui.progress_bar(ui, fraccion)
-        gui.label_dim(ui, to_str(listas) + " de " + to_str(total) + " hechas")
+        let total = agenda.tasks.len()
+        let lists = done(agenda)
+        let fraction = if total == 0 { 0.0 } else { to_f64(lists) / to_f64(total) }
+        gui.progress_bar(ui, fraction)
+        gui.label_dim(ui, to_str(lists) + " de " + to_str(total) + " hechas")
 
-        llenar(lista, agenda)
+        fill(list, agenda)
         gui.column(ui, 360)
-        elegida = gui.list_box(ui, lista, elegida, 8)
+        chosen = gui.list_box(ui, list, chosen, 8)
         gui.column(ui, 0)
         gui.subheading(ui, "Tarea")
-        match agenda.tareas.get(elegida) {
+        match agenda.tasks.get(chosen) {
             Some(t) => {
-                gui.paragraph(ui, t.titulo)
-                let accion = if t.hecha { "Marcar pendiente" } else { "Marcar hecha" }
-                if gui.button(ui, accion) {
-                    agenda.tareas.set(elegida, Tarea { titulo: t.titulo, hecha: not t.hecha })
+                gui.paragraph(ui, t.title)
+                let action = if t.done { "Marcar pendiente" } else { "Marcar hecha" }
+                if gui.button(ui, action) {
+                    agenda.tasks.set(chosen, Job { title: t.title, done: not t.done })
                 }
                 if gui.button(ui, "Borrar") {
-                    borrar(agenda, elegida)
-                    elegida = -1
+                    erase(agenda, chosen)
+                    chosen = -1
                 }
             }
             None => gui.label_dim(ui, "Elige una tarea de la lista.")
@@ -101,18 +101,18 @@ fn main() {
 
         gui.separator(ui)
         gui.row(ui)
-        nueva = gui.text_field(ui, "Nueva", nueva)
-        if gui.button(ui, "Agregar") and len(nueva) > 0 {
-            agenda.tareas.push(Tarea { titulo: nueva, hecha: false })
-            nueva = ""
+        new = gui.text_field(ui, "Nueva", new)
+        if gui.button(ui, "Agregar") and len(new) > 0 {
+            agenda.tasks.push(Job { title: new, done: false })
+            new = ""
         }
         gui.end_row(ui)
-        oscuro = gui.checkbox(ui, "Tema oscuro", oscuro)
-        if oscuro {
+        dark = gui.checkbox(ui, "Tema oscuro", dark)
+        if dark {
             gui.dark_theme(ui)
         } else {
             gui.light_theme(ui)
         }
     }
-    print("quedaron", agenda.tareas.len(), "tareas")
+    print("quedaron", agenda.tasks.len(), "tareas")
 }

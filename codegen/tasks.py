@@ -4,7 +4,7 @@ aceptación de canales.
 """
 
 from i18n import tr
-from parser import FnDecl, FieldAccess, StrLit
+from parser import FnDecl, FieldAccess, SliceExpr, StrLit
 from types_ import TypeAnn, T_I32, T_VOID, COMP_MARK, SCALAR_TYPES_STR
 
 from .common import CHAN_MARK, CodegenError, MAP_MARK, TASK_MARK, VEC_MARK
@@ -29,7 +29,7 @@ class Tasks:
         args_struct = self._task_args_struct_name(name)
         # con el tipo del parámetro, como en una llamada a fn: sin él,
         # `spawn t(vec_new())` armaba un Vec_i32 para un parámetro Vec<Cuenta>
-        args_code = [
+        args_code = self._gen_spawn_slices(expr, params, env, out, pad) if any(isinstance(a, SliceExpr) for a in call.args) else [
             self.gen_expr(a, env, out, pad, expected_ty=(params[i] if i < len(params) else None))
             for i, a in enumerate(call.args)
         ]
@@ -122,7 +122,7 @@ class Tasks:
                 f"{pad}{tmp_ctx}->injected_slots = "
                 f"calloc(1, sizeof(InjectedSlots_{name}));"
             )
-            out.append(f"{pad}{tmp_ctx}->inject = scar_inyectar_{name};")
+            out.append(f"{pad}{tmp_ctx}->inject = scar_inject_{name};")
         # Cómo se libera __scar_result si nadie hace join (scar_cancel_children):
         # void no reserva nada; un struct que es su propio bloque, con
         # {name}_free_erased; un valor con datos propios en una caja (Vec, Map,
@@ -146,6 +146,24 @@ class Tasks:
             f"{self._task_thread_fn_name(name)}, {tmp_args});"
         )
         return tmp_handle
+
+    def _gen_spawn_slices(self, expr, params, env, out, pad):
+        """Los argumentos de un spawn que presta pedazos (`spawn t(c.px[a..b])`): en su orden, cada pedazo en un
+        temporal, y los que son para escribir se revisan antes de lanzar nada (scar_lend_piece, lend.c)."""
+        args = expr.call.args
+        bufs = [[] for _ in args]
+        self._piece_starts.update((id(args[j]), None) for j in expr.pieces)
+        codes = [self.gen_expr(a, env, b, pad, expected_ty=ty) for a, ty, b in zip(args, params, bufs)]
+        codes = self._sequence(args, codes, env, out, pad, tys=params, bufs=bufs)
+        for j, a in enumerate(args):
+            if isinstance(a, SliceExpr) and not self._RE_C_IDENT.fullmatch(codes[j]):
+                tmp = self._new_tmp()
+                out.append(f"{pad}{self.c_type(params[j])} {tmp} = {codes[j]};")
+                codes[j] = tmp
+        for j in sorted(expr.pieces):
+            out.append(f"{pad}scar_lend_piece(&{self._lend_names[expr.pieces[j]]}, {codes[j]}.data, "
+                       f"(size_t){codes[j]}.len * sizeof *{codes[j]}.data, {self._piece_starts.pop(id(args[j]))}, {codes[j]}.len);")
+        return codes
 
     def _gen_inject_chan(self, expr: "Call", args_code, env, out, pad) -> str:
         """inject_chan(handle, ch), como _inject_chan del intérprete: bajo
@@ -262,7 +280,7 @@ class Tasks:
     def _gen_inject_chan_unnamed(self, expr, args_code, env, out, pad) -> str:
         """inject_chan sobre un Task<T> sin nombre (una lista de tareas de varias
         clases): no se sabe al compilar qué tarea es, así que la tarea misma pone
-        el canal (ctx->inyectar, _gen_inyectar) y si no acepta ese tipo da Err al
+        el canal (ctx->inject, _gen_inject) y si no acepta ese tipo da Err al
         correr, con el mismo texto que el intérprete. Los textos llevan el nombre
         de la tarea, que se sabe al correr: scar_text_pinned los arma una vez."""
         chan_ty = self.infer(expr.args[1], env)
@@ -413,7 +431,7 @@ class Tasks:
         return (
             f"typedef struct {{\n" + "\n".join(field_lines) + f"\n"
             f"}} {struct_name};\n"
-            f"static int scar_inyectar_{decl.name}(TaskContext *ctx, const char *type_name, void *chan);"
+            f"static int scar_inject_{decl.name}(TaskContext *ctx, const char *type_name, void *chan);"
         )
 
     def _gen_inject(self, decl: FnDecl) -> str:
@@ -422,7 +440,7 @@ class Tasks:
         el tipo del canal por su nombre de C y lo pone en su lugar; se llama con
         injected_lock tomado. 0: lo puso; 1: no acepta ese tipo; 2: ya hay uno."""
         slots = self.task_accept_slots.get(decl.name, {})
-        lines = [f"static int scar_inyectar_{decl.name}(TaskContext *ctx, const char *type_name, void *chan) {{",
+        lines = [f"static int scar_inject_{decl.name}(TaskContext *ctx, const char *type_name, void *chan) {{",
                   f"    InjectedSlots_{decl.name} *s = (InjectedSlots_{decl.name}*)ctx->injected_slots;"]
         for mangled, field_c in slots.items():
             lines.append(f"    if (strcmp(type_name, \"{mangled}\") == 0) {{")
@@ -628,7 +646,7 @@ class Tasks:
         su prototipo."""
         thread_fn_name = self._task_thread_fn_name(decl.name)
         frame_check = ("        SCAR_STACK_CHECK_FRAME();\n"
-                       if self._revisar_pila and self._array_frame_bytes(f"{unpack_lines}\n{run_body}") else "")
+                       if self._check_stack and self._array_frame_bytes(f"{unpack_lines}\n{run_body}") else "")
         def_wrapper = (
             f"static void* {thread_fn_name}(void* __scar_arg) {{\n"
             f"    {args_struct}* __scar_args = ({args_struct}*)__scar_arg;\n"

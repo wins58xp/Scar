@@ -12,7 +12,7 @@ use "testing"
 use "canvas"
 use "image"
 
-fn escena(w: i32, h: i32) -> canvas.Canvas {
+fn scene(w: i32, h: i32) -> canvas.Canvas {
     let l = canvas.new(w, h, canvas.color_alpha(5, 10, 15, 0))
     canvas.fill_rect(l, 0, 0, w / 2, h / 2, canvas.color(200, 100, 50))
     canvas.line(l, 0, h - 1, w - 1, 0, canvas.white())
@@ -26,7 +26,7 @@ fn le32(v: Vec<i32>, i: i32) -> i32 {
 }
 
 # Igual a l, pero con todo el alfa en 255 (lo que vuelve de un BMP de 24 bits).
-fn opaco(l: canvas.Canvas) -> canvas.Canvas {
+fn opaque(l: canvas.Canvas) -> canvas.Canvas {
     let w = canvas.width(l)
     let h = canvas.height(l)
     let o = canvas.new(w, h, 0)
@@ -43,118 +43,118 @@ fn main() -> i32 {
     let t = testing.new("imagen")
 
     testing.section(t, "encabezado de 24 bits")
-    let b = image.to_bmp(escena(5, 3))
+    let b = image.to_bmp(scene(5, 3))
     # cada fila: 5 píxeles x 3 bytes = 15, rellenada a 16
     testing.check_eq_i32(t, b.len(), 54 + 16 * 3, "largo con relleno")
     testing.check_eq_i32(t, b.get(0).unwrap_or(0), 66, "B")
     testing.check_eq_i32(t, b.get(1).unwrap_or(0), 77, "M")
-    let b2 = image.to_bmp(escena(5, 3))
+    let b2 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, le32(b2, 2), 102, "tamaño del archivo")
-    let b3 = image.to_bmp(escena(5, 3))
+    let b3 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, le32(b3, 10), 54, "dónde empiezan los píxeles")
-    let b4 = image.to_bmp(escena(5, 3))
+    let b4 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, le32(b4, 18), 5, "ancho")
-    let b5 = image.to_bmp(escena(5, 3))
+    let b5 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, le32(b5, 22), 3, "alto (positivo: de abajo hacia arriba)")
-    let b6 = image.to_bmp(escena(5, 3))
+    let b6 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, b6.get(28).unwrap_or(0), 24, "24 bits")
     # el primer píxel guardado es el de abajo a la izquierda: la línea blanca
-    let b7 = image.to_bmp(escena(5, 3))
+    let b7 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, b7.get(54).unwrap_or(0) + b7.get(55).unwrap_or(0) + b7.get(56).unwrap_or(0),
                              765, "la primera fila es la de abajo")
-    let b8 = image.to_bmp(escena(5, 3))
+    let b8 = image.to_bmp(scene(5, 3))
     testing.check_eq_i32(t, b8.get(54 + 15).unwrap_or(0 - 1), 0, "el byte de relleno es 0")
 
     testing.section(t, "ida y vuelta")
-    let anchos = [1, 2, 3, 4, 5, 7, 13]
-    let mut bien24 = true
-    let mut bien32 = true
-    for i in 0..anchos.len() {
-        let w = anchos.get(i).unwrap_or(1)
-        let l = escena(w, 4)
+    let widths = [1, 2, 3, 4, 5, 7, 13]
+    let mut good24 = true
+    let mut good32 = true
+    for i in 0..widths.len() {
+        let w = widths.get(i).unwrap_or(1)
+        let l = scene(w, 4)
         match image.from_bmp(image.to_bmp(l)) {
             Ok(m) => {
-                if canvas.checksum(m) != canvas.checksum(opaco(l)) {
-                    bien24 = false
+                if canvas.checksum(m) != canvas.checksum(opaque(l)) {
+                    good24 = false
                 }
             }
-            Err(e) => { bien24 = false }
+            Err(e) => { good24 = false }
         }
         match image.from_bmp(image.to_bmp32(l)) {
             Ok(m) => {
                 if canvas.checksum(m) != canvas.checksum(l) {
-                    bien32 = false
+                    good32 = false
                 }
             }
-            Err(e) => { bien32 = false }
+            Err(e) => { good32 = false }
         }
     }
-    testing.check(t, bien24, "24 bits: vuelve igual, opaco (anchos de 1 a 13)")
-    testing.check(t, bien32, "32 bits: vuelve igual, con el alfa")
-    let b32 = image.to_bmp32(escena(3, 2))
+    testing.check(t, good24, "24 bits: vuelve igual, opaco (anchos de 1 a 13)")
+    testing.check(t, good32, "32 bits: vuelve igual, con el alfa")
+    let b32 = image.to_bmp32(scene(3, 2))
     testing.check_eq_i32(t, b32.len(), 122 + 3 * 4 * 2, "32 bits: sin relleno, encabezado V4")
 
     testing.section(t, "de arriba hacia abajo")
     # el mismo BMP de 24 bits, con el alto negativo y las filas al revés
-    let l = escena(4, 3)
+    let l = scene(4, 3)
     let normal = image.to_bmp(l)
-    let mut dado_vuelta: Vec<i32> = vec_new()
+    let mut flipped: Vec<i32> = vec_new()
     for i in 0..54 {
-        dado_vuelta.push(normal.get(i).unwrap_or(0))
+        flipped.push(normal.get(i).unwrap_or(0))
     }
     for f in 0..3 {
-        let fila = 2 - f
+        let row = 2 - f
         for k in 0..12 {
-            dado_vuelta.push(normal.get(54 + fila * 12 + k).unwrap_or(0))
+            flipped.push(normal.get(54 + row * 12 + k).unwrap_or(0))
         }
     }
-    let menos3 = 0 - 3
-    dado_vuelta.set(22, menos3 & 255)
-    dado_vuelta.set(23, (menos3 >> 8) & 255)
-    dado_vuelta.set(24, (menos3 >> 16) & 255)
-    dado_vuelta.set(25, (menos3 >> 24) & 255)
-    match image.from_bmp(dado_vuelta) {
-        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(opaco(l)), "alto negativo") }
+    let minus3 = 0 - 3
+    flipped.set(22, minus3 & 255)
+    flipped.set(23, (minus3 >> 8) & 255)
+    flipped.set(24, (minus3 >> 16) & 255)
+    flipped.set(25, (minus3 >> 24) & 255)
+    match image.from_bmp(flipped) {
+        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(opaque(l)), "alto negativo") }
         Err(e) => { testing.check(t, false, "alto negativo: " + e) }
     }
 
     testing.section(t, "errores")
-    let mut texto: Vec<i32> = vec_new()
+    let mut text: Vec<i32> = vec_new()
     for i in 0..40 {
-        texto.push(65 + i % 26)
+        text.push(65 + i % 26)
     }
-    testing.check(t, image.from_bmp(texto).is_err(), "no es BMP")
-    let mut corto: Vec<i32> = vec_new()
-    let entero = image.to_bmp(escena(6, 6))
-    for i in 0..entero.len() - 10 {
-        corto.push(entero.get(i).unwrap_or(0))
+    testing.check(t, image.from_bmp(text).is_err(), "no es BMP")
+    let mut short: Vec<i32> = vec_new()
+    let integer = image.to_bmp(scene(6, 6))
+    for i in 0..integer.len() - 10 {
+        short.push(integer.get(i).unwrap_or(0))
     }
-    testing.check(t, image.from_bmp(corto).is_err(), "cortado")
-    let ocho = image.to_bmp(escena(2, 2))
-    ocho.set(28, 8)
-    match image.from_bmp(ocho) {
+    testing.check(t, image.from_bmp(short).is_err(), "cortado")
+    let eight = image.to_bmp(scene(2, 2))
+    eight.set(28, 8)
+    match image.from_bmp(eight) {
         Ok(m) => { testing.check(t, false, "8 bits tenía que dar Err") }
         Err(e) => { testing.check_eq_str(t, e, "imagen: BMP de 8 bits todavía no (solo 24 y 32)", "8 bits") }
     }
     testing.check(t, image.load_bmp("/no/existe/esta.bmp").is_err(), "un archivo que no existe")
 
     testing.section(t, "archivos")
-    let dibujo = escena(9, 7)
-    canvas.fill_circle(dibujo, 4, 3, 2, canvas.color_alpha(0, 255, 0, 128))
-    match image.save_bmp32(dibujo, "/tmp/scar_274_lib_imagen.bmp") {
+    let drawing = scene(9, 7)
+    canvas.fill_circle(drawing, 4, 3, 2, canvas.color_alpha(0, 255, 0, 128))
+    match image.save_bmp32(drawing, "/tmp/scar_274_lib_imagen.bmp") {
         Ok(n) => { testing.check_eq_i32(t, n, 122 + 9 * 7 * 4, "guardar_bmp32 devuelve los bytes") }
         Err(e) => { testing.check(t, false, "guardar: " + e) }
     }
     match image.load_bmp("/tmp/scar_274_lib_imagen.bmp") {
-        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(dibujo), "leer lo guardado") }
+        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(drawing), "leer lo guardado") }
         Err(e) => { testing.check(t, false, "leer: " + e) }
     }
-    match image.save_bmp(dibujo, "/tmp/scar_274_lib_imagen.bmp") {
+    match image.save_bmp(drawing, "/tmp/scar_274_lib_imagen.bmp") {
         Ok(n) => { testing.check_eq_i32(t, n, 54 + 28 * 7, "guardar_bmp encima") }
         Err(e) => { testing.check(t, false, "guardar 24: " + e) }
     }
     match image.load_bmp("/tmp/scar_274_lib_imagen.bmp") {
-        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(opaco(dibujo)), "y leerlo") }
+        Ok(m) => { testing.check_eq_i64(t, canvas.checksum(m), canvas.checksum(opaque(drawing)), "y leerlo") }
         Err(e) => { testing.check(t, false, "leer 24: " + e) }
     }
 

@@ -9,8 +9,8 @@ fn main() -> i32 {
 
     # arg(0) es el primer argumento: Some(texto) si lo hay, None si no
     match arg(0) {
-        Some(nombre) => {
-            print("Hola,", nombre)
+        Some(name) => {
+            print("Hola,", name)
             return 0
         }
         None => {

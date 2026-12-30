@@ -1,7 +1,7 @@
 #define SCAR_IO_TIMEOUT_SECONDS (SCAR_JOIN_TIMEOUT_SECONDS - 0.5)
 
 static Result_str scar_read_pipe(int32_t fd) {
-@@CHEQUEO_FD@@    double __scar_deadline = scar_monotonic_now() + SCAR_IO_TIMEOUT_SECONDS;
+@@CHECK_FD@@    double __scar_deadline = scar_monotonic_now() + SCAR_IO_TIMEOUT_SECONDS;
     for (;;) {
         scar_cancel_check();
         #ifdef SCAR_SCHEDULER
@@ -21,7 +21,7 @@ static Result_str scar_read_pipe(int32_t fd) {
         FD_ZERO(&__scar_fdset);
         FD_SET(fd, &__scar_fdset);
         int __scar_rc = SCAR_BLOCKING(select(fd + 1, &__scar_fdset, NULL, NULL, &__scar_tv));
-@@CHEQUEO_SELECT@@        if (__scar_rc > 0 && FD_ISSET(fd, &__scar_fdset)) {
+@@CHECK_SELECT@@        if (__scar_rc > 0 && FD_ISSET(fd, &__scar_fdset)) {
             char __scar_buf[4096];
             ssize_t __scar_n = SCAR_BLOCKING(read(fd, __scar_buf, sizeof(__scar_buf)));
             if (__scar_n <= 0) {

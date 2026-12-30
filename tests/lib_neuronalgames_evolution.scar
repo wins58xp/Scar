@@ -4,7 +4,7 @@
 
 use "neuronalgames"
 
-fn tabla() -> neuronalgames.Dataset {
+fn table() -> neuronalgames.Dataset {
     let d = neuronalgames.dataset(2, 1)
     neuronalgames.example(d, [0.0, 0.0], [0.0])
     neuronalgames.example(d, [0.0, 1.0], [1.0])
@@ -13,7 +13,7 @@ fn tabla() -> neuronalgames.Dataset {
     return d
 }
 
-fn mostrar(r: neuronalgames.Net) {
+fn show(r: neuronalgames.Net) {
     for k in 0..4 {
         let a = to_f64(k / 2)
         let b = to_f64(k % 2)
@@ -24,17 +24,17 @@ fn mostrar(r: neuronalgames.Net) {
     }
 }
 
-fn nueva(semilla: i32) -> neuronalgames.Net {
-    let r = neuronalgames.net(2, semilla)
+fn new(seed_value: i32) -> neuronalgames.Net {
+    let r = neuronalgames.net(2, seed_value)
     neuronalgames.layer(r, 4, neuronalgames.tanh())
     neuronalgames.layer(r, 1, neuronalgames.sigmoid())
     return r
 }
 
-fn releer(r: neuronalgames.Net) -> Result<i32> {
-    let texto = neuronalgames.to_text(r)
-    let otra = neuronalgames.from_text(texto)?
-    print("guardada en " + to_str(len(texto)) + " letras; releída da el mismo error: " + to_str(neuronalgames.error(otra, tabla()) == neuronalgames.error(r, tabla())))
+fn reread(r: neuronalgames.Net) -> Result<i32> {
+    let text = neuronalgames.to_text(r)
+    let another = neuronalgames.from_text(text)?
+    print("guardada en " + to_str(len(text)) + " letras; releída da el mismo error: " + to_str(neuronalgames.error(another, table()) == neuronalgames.error(r, table())))
     return Ok(0)
 }
 
@@ -42,58 +42,58 @@ fn main() -> i32 {
     # 30 redes: se quedan las 6 mejores y el resto se rehace con ellas
     let pob: Vec<neuronalgames.Net> = vec_new()
     for i in 0..30 {
-        pob.push(nueva(100 + i))
+        pob.push(new(100 + i))
     }
-    let mut mejor_error = 1.0
-    let mut mejor = 0
+    let mut best_error = 1.0
+    let mut best = 0
     for gen in 0..60 {
         # error de cada una
-        let errores: Vec<f64> = vec_new()
+        let errors: Vec<f64> = vec_new()
         for i in 0..30 {
             let mut o = pob.get(i)
-            while let Some(red) = o {
-                errores.push(neuronalgames.error(red, tabla()))
+            while let Some(network) = o {
+                errors.push(neuronalgames.error(network, table()))
                 o = None
             }
         }
         # las 6 mejores (por selección, sin reordenar la población)
-        let elegidas: Vec<i32> = vec_new()
+        let chosen: Vec<i32> = vec_new()
         for k in 0..6 {
             let mut b = 0 - 1
             for i in 0..30 {
                 let mut ya = false
-                for j in 0..elegidas.len() {
-                    if elegidas.get(j).unwrap_or(0 - 1) == i {
+                for j in 0..chosen.len() {
+                    if chosen.get(j).unwrap_or(0 - 1) == i {
                         ya = true
                     }
                 }
-                if not ya and (b < 0 or errores.get(i).unwrap_or(9.0) < errores.get(b).unwrap_or(9.0)) {
+                if not ya and (b < 0 or errors.get(i).unwrap_or(9.0) < errors.get(b).unwrap_or(9.0)) {
                     b = i
                 }
             }
-            elegidas.push(b)
+            chosen.push(b)
         }
-        mejor = elegidas.get(0).unwrap_or(0)
-        mejor_error = errores.get(mejor).unwrap_or(1.0)
+        best = chosen.get(0).unwrap_or(0)
+        best_error = errors.get(best).unwrap_or(1.0)
         if gen % 10 == 0 or gen == 59 {
-            print("generación " + to_str(gen) + ": mejor error " + to_str(mejor_error))
+            print("generación " + to_str(gen) + ": mejor error " + to_str(best_error))
         }
         if gen < 59 {
             # la generación siguiente: las 6 tal cual, y 24 hijas de dos de ellas, mutadas
-            let nueva_pob: Vec<neuronalgames.Net> = vec_new()
+            let new_pob: Vec<neuronalgames.Net> = vec_new()
             for k in 0..30 {
-                let pa = elegidas.get(k % 6).unwrap_or(0)
-                let pb = elegidas.get((k * 7 + gen) % 6).unwrap_or(0)
+                let pa = chosen.get(k % 6).unwrap_or(0)
+                let pb = chosen.get((k * 7 + gen) % 6).unwrap_or(0)
                 let mut oa = pob.get(pa)
                 while let Some(ra) = oa {
                     let mut ob = pob.get(pb)
                     while let Some(rb) = ob {
                         if k < 6 {
-                            nueva_pob.push(neuronalgames.copy(ra, gen * 100 + k))
+                            new_pob.push(neuronalgames.copy(ra, gen * 100 + k))
                         } else {
                             let h = neuronalgames.crossover(ra, rb, gen * 100 + k)
                             neuronalgames.mutate(h, 0.3, 0.6)
-                            nueva_pob.push(h)
+                            new_pob.push(h)
                         }
                         ob = None
                     }
@@ -105,19 +105,19 @@ fn main() -> i32 {
                 let x = pob.pop()
             }
             for k in 0..30 {
-                let mut o = nueva_pob.get(k)
-                while let Some(red) = o {
-                    pob.push(neuronalgames.copy(red, k))
+                let mut o = new_pob.get(k)
+                while let Some(network) = o {
+                    pob.push(neuronalgames.copy(network, k))
                     o = None
                 }
             }
         }
     }
-    let mut o = pob.get(mejor)
-    while let Some(red) = o {
+    let mut o = pob.get(best)
+    while let Some(network) = o {
         print("la mejor de la población:")
-        mostrar(red)
-        let rr = releer(red)
+        show(network)
+        let rr = reread(network)
         o = None
     }
     return 0

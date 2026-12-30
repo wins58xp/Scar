@@ -15,4 +15,4 @@ ejemplos.
 - Las pruebas: en [`tests/`](../tests/). Cada librería tiene su
   `tests/lib_<nombre>.scar` (se prueba a sí misma con la librería `testing`) y,
   la mayoría, un `tests/test_<nombre>_python.py` que compara sus resultados
-  con los de Python. `./tests/correr.sh` las corre todas.
+  con los de Python. `./tests/run.sh` las corre todas.

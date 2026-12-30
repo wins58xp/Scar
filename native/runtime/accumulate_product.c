@@ -6,7 +6,7 @@
 // with AVX they fit in one ymm register, and without AVX the compiler splits them in two.
 #if !defined(__TINYC__)
 typedef @@T@@ scar_vp_@@NP@@ __attribute__((vector_size(32)));
-static inline __attribute__((always_inline)) scar_vp_@@NP@@ scar_vp_cargar_@@NP@@(const @@T@@ *p) {
+static inline __attribute__((always_inline)) scar_vp_@@NP@@ scar_vp_load_@@NP@@(const @@T@@ *p) {
     scar_vp_@@NP@@ v;
     memcpy(&v, p, sizeof v);
     return v;
@@ -44,13 +44,13 @@ static __attribute__((unused)) void scar_vec_accumulate_product_@@NP@@(@@VEC@@ c
         for (int32_t i = 0; i < m4; i += 4) {
             const @@T@@ *a0 = A + (size_t)i * k, *a1 = a0 + k, *a2 = a1 + k, *a3 = a2 + k;
             @@T@@ *c0 = C + (size_t)i * n + j, *c1 = c0 + n, *c2 = c1 + n, *c3 = c2 + n;
-            scar_vp_@@NP@@ s00 = scar_vp_cargar_@@NP@@(c0), s01 = scar_vp_cargar_@@NP@@(c0 + W);
-            scar_vp_@@NP@@ s10 = scar_vp_cargar_@@NP@@(c1), s11 = scar_vp_cargar_@@NP@@(c1 + W);
-            scar_vp_@@NP@@ s20 = scar_vp_cargar_@@NP@@(c2), s21 = scar_vp_cargar_@@NP@@(c2 + W);
-            scar_vp_@@NP@@ s30 = scar_vp_cargar_@@NP@@(c3), s31 = scar_vp_cargar_@@NP@@(c3 + W);
+            scar_vp_@@NP@@ s00 = scar_vp_load_@@NP@@(c0), s01 = scar_vp_load_@@NP@@(c0 + W);
+            scar_vp_@@NP@@ s10 = scar_vp_load_@@NP@@(c1), s11 = scar_vp_load_@@NP@@(c1 + W);
+            scar_vp_@@NP@@ s20 = scar_vp_load_@@NP@@(c2), s21 = scar_vp_load_@@NP@@(c2 + W);
+            scar_vp_@@NP@@ s30 = scar_vp_load_@@NP@@(c3), s31 = scar_vp_load_@@NP@@(c3 + W);
             const @@T@@ *bp = strip;
             for (int32_t p = 0; p < k; p++, bp += 2 * W) {
-                scar_vp_@@NP@@ b0 = scar_vp_cargar_@@NP@@(bp), b1 = scar_vp_cargar_@@NP@@(bp + W);
+                scar_vp_@@NP@@ b0 = scar_vp_load_@@NP@@(bp), b1 = scar_vp_load_@@NP@@(bp + W);
                 @@T@@ x0 = a0[p], x1 = a1[p], x2 = a2[p], x3 = a3[p];
                 s00 = s00 + b0 * x0; s01 = s01 + b1 * x0;
                 s10 = s10 + b0 * x1; s11 = s11 + b1 * x1;

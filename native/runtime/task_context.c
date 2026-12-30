@@ -386,7 +386,7 @@ static void scar_cancel_children(TaskContext *ctx) {
 // a return truncates the registry to what it had on entering the function).
 // Before the siglongjmp, scar_live_release() releases everything registered,
 // still from the deepest point, with all the frames alive.
-@@VIVOS_RUNTIME_C@@
+@@LIVE_RUNTIME_C@@
 static __attribute__((noinline)) void scar_cancel_unwind(void) {
     TaskContext *ctx = __scar_ctx;
     if (ctx) {
@@ -721,6 +721,7 @@ static void scar_panic(const char *fmt, ...) {
 // could overflow the task's stack).
 static void scar_panic_own(char *buf) {
     if (scar_panic_where) buf = scar_panic_where(buf);
+    buf = scar_panic_trail(buf);
     TaskContext *ctx = __scar_ctx;
     fflush(stdout);
 #ifndef SCAR_LIBRARY  // in a library scar_error() gives it

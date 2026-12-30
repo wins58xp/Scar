@@ -12,17 +12,111 @@ import re
 from parser import (mark_generic_new,
     FnDecl, LendStmt, LetStmt, SpawnExpr, ReturnStmt, ExprStmt, IfStmt, StrLit, Ident, Call, PrintExpr,
     WhileStmt, ForStmt, AssignStmt, FieldAccess, IndexExpr, MethodCall, block_always_returns,
-    BreakStmt, block_never_falls_through, EnumPayload,
+    BreakStmt, block_never_falls_through, EnumPayload, WhileLetStmt,
 )
 from types_ import T_I32, TypeAnn, numeric_result, COMP_MARK, LEND_MARK
 
 from .common import (
     CHAN_MARK, CodegenError, _expr_mentions_name, MAP_MARK, _root_end_c,
     _root_start_c, SCAR_MALLOPT_PROLOGUE, SCAR_RAND_SEED_LINE, _ShadowSubBlock,
-    VEC_MARK, _field_path, _live_truncate_returns, strip_outer_parens,
+    VEC_MARK, _field_path, _live_truncate_returns, _frame_pop_returns, strip_outer_parens,
 )
 from .common import GPU_MARK, GPUVEC_MARK, RC_MARKS, literal_c
 
+
+
+# El marco de un panic (tls.c): sus renglones, para sacarlos de una fn que no lo necesita.
+_LOCAL_C_NAME = re.compile(r"v\d+_")     # una variable (un valor fn que se llama)
+_SCAR_AT_LINE = re.compile(r"^\s*SCAR_AT\((\d+)\);\s*$")
+# las marcas de la cadena de un panic dentro del C de una fn: como palabra entera (un nombre del programa puede
+# contenerlas: un struct SCAR_LEAF_MARK es S14_SCAR_LEAF_MARK; scripts/test_c_names.py)
+_SCAR_AT_CALL = re.compile(r"(?<![A-Za-z0-9_])SCAR_AT\(")
+_LEAF_MARK_WORD = re.compile(r"(?<![A-Za-z0-9_])SCAR_LEAF_MARK(?![A-Za-z0-9_])")
+_SCAR_AT_ARG = re.compile(r"(?<![A-Za-z0-9_])SCAR_AT\(\d+\), ")
+# lo que una fn llama sin poder terminar en un panic (_may_panic)
+_C_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_NEVER_PANICS = frozenset("""
+if while for switch return sizeof SCAR_AT SCAR_FRAME SCAR_ROOT_FRAME SCAR_FRAME_POP scar_sar_k
+sqrtf sqrt floorf floor ceilf ceil fabsf fabs sinf sin cosf cos tanf tan atanf atan atan2f atan2
+expf exp logf log log10f log10 powf pow fminf fmaxf fmin fmax roundf round truncf trunc
+scar_exp scar_ln scar_f32_bits scar_f32_from
+""".split())
+_NEVER_PANICS_RE = re.compile(r"scar_(min|max)_(i32|i64|u8|u16|u32|u64|i8|i16|f32|f64)"
+                              r"|scar_(sin|cos|tan|atan|exp|ln|pow|sqrt|floor)_f32")
+
+
+# Las llamadas que pueden llevar a un panic y saben escribir la línea solo en ese camino (SCAR_L_*, tls.c)
+_WRAP_IN = re.compile(r"scar_vec_(in|place)_\w+")
+_WRAP_ARITH = {"scar_iadd": ("add", "int32_t"), "scar_isub": ("sub", "int32_t"), "scar_imul": ("mul", "int32_t"),
+               "scar_ladd": ("add", "int64_t"), "scar_lsub": ("sub", "int64_t"), "scar_lmul": ("mul", "int64_t")}
+_WRAP_DIV = {"scar_idiv": ("int32_t", "INT32_MIN"), "scar_imod": ("int32_t", "INT32_MIN"),
+             "scar_ldiv": ("int64_t", "INT64_MIN"), "scar_lmod": ("int64_t", "INT64_MIN")}
+_WRAPPED = re.compile(r"SCAR_L_(IN|PLACE|ARITH|DIV|MOD)\(")
+
+
+def _call_args(text, open_at):
+    """Los argumentos de la llamada cuyo `(` está en open_at, y dónde termina (el `)`)."""
+    depth, args, start, i = 0, [], open_at + 1, open_at
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'":
+            q = ch
+            i += 1
+            while i < len(text) and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                args.append(text[start:i].strip())
+                return args, i
+        elif ch == "," and depth == 1:
+            args.append(text[start:i].strip())
+            start = i + 1
+        i += 1
+    return None, None
+
+
+def _wrap_line_calls(text, line, dst):
+    """(texto, si todas las llamadas que se pudieron envolver quedaron envueltas): cada índice o cuenta de
+    enteros revisada de `text` pasa a escribir la línea solo camino de su panic. Las de adentro primero."""
+    out, i = [], 0
+    while True:
+        m = re.search(r"\b(scar_\w+)\(", text[i:])
+        if m is None:
+            out.append(text[i:])
+            return "".join(out), True
+        name = m.group(1)
+        start = i + m.start()
+        open_at = i + m.end() - 1
+        if not (_WRAP_IN.fullmatch(name) or name in _WRAP_ARITH or name in _WRAP_DIV):
+            out.append(text[i:open_at + 1])
+            i = open_at + 1
+            continue
+        args, close = _call_args(text, open_at)
+        if args is None or len(args) != 2:
+            return text, False
+        args = [_wrap_line_calls(a, line, dst)[0] for a in args]
+        out.append(text[i:start])
+        if _WRAP_IN.fullmatch(name):
+            kind = "IN" if name.startswith("scar_vec_in_") else "PLACE"
+            out.append(f"SCAR_L_{kind}({dst}, {line}, {name}, {args[0]}, {args[1]})")
+        elif name in _WRAP_ARITH:
+            op, ty = _WRAP_ARITH[name]
+            out.append(f"SCAR_L_ARITH({dst}, {line}, {op}, {name}, {ty}, {args[0]}, {args[1]})")
+        else:
+            ty, least = _WRAP_DIV[name]
+            kind = "DIV" if name.endswith("div") else "MOD"
+            out.append(f"SCAR_L_{kind}({dst}, {line}, {name}, {ty}, {least}, {args[0]}, {args[1]})")
+        i = close + 1
+
+
+def _strip_wrapped(text):
+    """`text` sin los nombres de las llamadas ya envueltas (para ver si queda otra que pueda llevar a un panic)."""
+    for name in list(_WRAP_ARITH) + list(_WRAP_DIV):
+        text = text.replace(f", {name}, ", ", ")
+    return re.sub(r"(SCAR_L_(?:IN|PLACE)\([^,]*, \d+, )scar_vec_\w+, ", r"\1", _WRAPPED.sub("", text))
 
 class Statements:
     # ---- lvalues (destino de asignación): variable o campo encadenado ----
@@ -146,14 +240,23 @@ class Statements:
         self._live_out = (out, "    " * indent)
         if self._gpu_now:
             out.append(f"{'    ' * indent}{self._gpu_line_c(stmt)}")
+        elif self._frame_now:
+            line = getattr(stmt, "line", 0) or 0
+            # adentro de un if o match de la misma línea, la línea ya está puesta (en un loop no:
+            # la vuelta siguiente llega con la última del cuerpo)
+            if (line, False) != (self._frame_lines[-1] if self._frame_lines else None):
+                out.append(f"{'    ' * indent}SCAR_AT({line});")
         # El AST de una fn genérica es compartido por todas sus instancias: el
         # tipo anotado de un `let` se canoniza para esta.
         decl_ty = getattr(stmt, "declared_type", None) if isinstance(stmt, LetStmt) else None
         if decl_ty is not None:
             stmt.declared_type = self._canon(decl_ty)
+        self._frame_lines.append((getattr(stmt, "line", 0) or 0,
+                                  isinstance(stmt, (WhileStmt, ForStmt, WhileLetStmt))))
         try:
             self._gen_stmt_body(stmt, env, out, indent, rest)
         finally:
+            self._frame_lines.pop()
             self._live_out = prev_vo
             if decl_ty is not None:
                 stmt.declared_type = decl_ty
@@ -323,7 +426,7 @@ class Statements:
             # r es el objeto a (lo resuelve el helper).
             pass
         elif ty.name == "str" and (
-            isinstance(stmt.expr, (Ident, EnumPayload))
+            isinstance(stmt.expr, (Ident, EnumPayload, IndexExpr))
             or (isinstance(stmt.expr, FieldAccess) and self._temp_field(stmt.expr, env) is None)
         ):
             # `let s = t` / `let s = d.b` con str: s es un valor propio, no un
@@ -496,7 +599,7 @@ class Statements:
         # Lo que se arma en el return (variante, struct literal) y sus capas
         # siguen la regla de un dato con el return como último uso
         # (_payload_to_store, _built_in_return).
-        self._expr_de_return = stmt.expr
+        self._return_expr = stmt.expr
         # Un `return` libera en su punto todo lo vivo en todos los scopes
         # abiertos (_live_owners_at_return), salvo lo que entrega.
         if stmt.expr is None:
@@ -691,6 +794,7 @@ class Statements:
         self._mark_owner(name, "plain")
         self._live_sync(inner, out, pad + "    ")
         self._lends.append(name)
+        self._lend_names[stmt.serial] = name
         self._gen_if_stmt(stmt, inner, out, indent + 1, rest, pad + "    ")
         self._lends.pop()
         owners = self._pop_owner_scope()
@@ -754,7 +858,7 @@ class Statements:
         # Flags de loop que nazcan adentro de una rama (ver abajo).
         idx_if = len(out)
         owners_before = self._current_owners()
-        flags_before = set(self._flags_de_fn)
+        flags_before = set(self._fn_flags)
         out.append(f"{pad}if ({cond_code}) {{")
         then_env = dict(env)
         then_out = []
@@ -769,7 +873,7 @@ class Statements:
             self._emit_owner_frees(then_owners, then_env, then_out, pad + "    ")
         self._live_close(then_owners, then_out, pad + "    ")
         live_then = dict(self._live_pub)
-        then_flags = set(self._flags_de_fn) - flags_before
+        then_flags = set(self._fn_flags) - flags_before
         # Una variable de afuera que un `break` en esta rama pudo dejar movida
         # pasa a origen "cond:flag" (_fin_de_loop). El else empieza de la foto
         # de antes del if: no puede pisar ese origen.
@@ -823,11 +927,11 @@ class Statements:
                     frame = next((f for f in reversed(self.owner_stack) if n in f), None)
                     if frame is None:
                         continue
-                    actual = frame[n]
-                    if actual.startswith("cond:") and actual != o and not else_ret:
+                    current = frame[n]
+                    if current.startswith("cond:") and current != o and not else_ret:
                         # cada rama tiene su flag: al final de else, el de then toma su valor
                         # y desde ahí manda uno solo
-                        else_out.append(f"{pad}    {o[len('cond:'):]} = {actual[len('cond:'):]};")
+                        else_out.append(f"{pad}    {o[len('cond:'):]} = {current[len('cond:'):]};")
                     frame[n] = o
         elif then_ret:
             # sin else: si then siempre retorna, después del if solo se llega por el
@@ -846,7 +950,7 @@ class Statements:
         # corre, el flag quedaba en false y el valor no se liberaba: antes del
         # if el flag toma lo que la variable era, y una rama que la movió sin
         # loop lo apaga al terminar.
-        for flag in [f for f in self._flags_de_fn if f not in flags_before]:
+        for flag in [f for f in self._fn_flags if f not in flags_before]:
             n = self._flag_var.get(flag)
             if n is None or n not in outer_before:
                 continue
@@ -1072,7 +1176,7 @@ class Statements:
 
     def _emit_enum_takes_now(self, expr, ty, env, out, pad):
         """Vacía ya las casillas de los datos de enum que la derecha se llevó
-        (los takes ("dato", casilla, vacío) de _let_enum_payload), en vez de al
+        (los takes ("payload", casilla, vacío) de _let_enum_payload), en vez de al
         final de la sentencia. Va después de evaluar el valor nuevo y antes de
         soltar el viejo: en `actual = a`, con `a` una vista de adentro de
         `actual` (paso 2c), la casilla de `a` tiene que quedar vacía en el valor
@@ -1272,7 +1376,7 @@ class Statements:
         # el `out` de afuera, se declaran los flags de las reasignaciones del
         # cuerpo. Se saca al final aunque no tenga flags.
         self._loop_frames.append({"idx": len(out), "pad": pad, "out": out, "flags": {},
-                                 "depth": len(self.owner_stack), "duenas": self._current_owners()})
+                                 "depth": len(self.owner_stack), "owners": self._current_owners()})
         self._owners_with_flag(stmt)
         sp_tmp = self._new_tmp() if self.has_tasks and not self._gpu_now else None
         if sp_tmp:
@@ -1289,6 +1393,13 @@ class Statements:
         self._can_capture_arg_temps = True
         cond_code = strip_outer_parens(self.gen_expr(stmt.cond, env, cond_pre, pad + "    "))
         self._can_capture_arg_temps = False
+        if self._frame_now:
+            # la condición corre otra vez después del cuerpo: su panic es de esta sentencia
+            at = f"SCAR_AT({getattr(stmt, 'line', 0) or 0})"
+            if cond_pre or self.pending_expr_temps:
+                cond_pre.insert(0, f"{pad}    {at};")
+            else:
+                cond_code = f"({at}, {cond_code})"
         if cond_pre or self.pending_expr_temps:
             out.append(f"{pad}while (1) {{")
             out.extend(cond_pre)
@@ -1326,7 +1437,7 @@ class Statements:
         var = stmt.var
         # Mismo frame de loop que WhileStmt.
         self._loop_frames.append({"idx": len(out), "pad": pad, "out": out, "flags": {},
-                                 "depth": len(self.owner_stack), "duenas": self._current_owners()})
+                                 "depth": len(self.owner_stack), "owners": self._current_owners()})
         self._owners_with_flag(stmt)
         # El rango se evalúa una vez, como `range(start, end)` del intérprete:
         # `for i in 0..v.len()` con un cuerpo que empuja en v no puede cambiar
@@ -1336,10 +1447,10 @@ class Statements:
         end_code = self.gen_expr(stmt.end, env, out, pad)
         self._can_capture_arg_temps = False
         bound_tmp = self._new_tmp()
-        out.append(f"{pad}{var_c} {bound_tmp}_ini = {start_code};")
-        out.append(f"{pad}{var_c} {bound_tmp}_fin = {end_code};")
+        out.append(f"{pad}{var_c} {bound_tmp}_start = {start_code};")
+        out.append(f"{pad}{var_c} {bound_tmp}_end = {end_code};")
         self._flush_pending_expr_temps(out, pad)
-        start_code, end_code = f"{bound_tmp}_ini", f"{bound_tmp}_fin"
+        start_code, end_code = f"{bound_tmp}_start", f"{bound_tmp}_end"
         # Mismo safepoint que WhileStmt, con `var` como contador (el AND sobre
         # un int32_t negativo está definido; la fase no importa).
         out.append(
@@ -1534,7 +1645,7 @@ class Statements:
         no se sabe qué es (una fn recibida como valor) o lanzan tareas, se
         quedan con el prólogo. (Medido en ajedrez-scar: el prólogo era casi la
         mitad de las instrucciones del motor.)"""
-        cache = self.__dict__.setdefault("_hojas", {})
+        cache = self.__dict__.setdefault("_leaf_fns", {})
         if not cache:
             self._compute_leaves(cache)
         return cache.get(decl.name, False)
@@ -1543,13 +1654,12 @@ class Statements:
         from parser import Call, MethodCall, Ident, FnDecl as _Fn
         fns = [it for it in self.program.items if isinstance(it, _Fn) and not it.is_task]
         names = {f.name for f in fns}
-        aristas = {}
+        edges = {}
         doubtful = set()
         builtin = self._builtin_names()
         methods = self._builtin_methods()
-        modules = self._module_names()
         for f in fns:
-            sal = set()
+            targets = set()
             stack = [f.body]
             while stack:
                 n = stack.pop()
@@ -1563,7 +1673,7 @@ class Statements:
                     doubtful.add(f.name)
                 if isinstance(n, Ident) and n.name in names:
                     # una llamada, o la fn pasada como valor: arista igual
-                    sal.add(n.name)
+                    targets.add(n.name)
                 if isinstance(n, Call) and not isinstance(n.callee, Ident):
                     doubtful.add(f.name)
                 if isinstance(n, Call) and isinstance(n.callee, Ident):
@@ -1571,19 +1681,19 @@ class Statements:
                     if c not in names and c not in builtin and c not in self.fn_sigs:
                         doubtful.add(f.name)
                 if isinstance(n, MethodCall):
-                    if (isinstance(n.obj, Ident) and n.obj.name in modules) or n.method not in methods:
+                    if n.method not in methods:
                         doubtful.add(f.name)
                 for v in n.__dict__.values():
                     if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
                         stack.append(v)
-            aristas[f.name] = sal
+            edges[f.name] = targets
         # en un ciclo: se alcanza a sí misma
         for f in fns:
             if f.name in doubtful:
                 cache[f.name] = False
                 continue
             seen = set()
-            stack = list(aristas[f.name])
+            stack = list(edges[f.name])
             cycle = False
             while stack:
                 x = stack.pop()
@@ -1593,15 +1703,12 @@ class Statements:
                 if x in seen:
                     continue
                 seen.add(x)
-                stack.extend(aristas.get(x, ()))
+                stack.extend(edges.get(x, ()))
             cache[f.name] = not cycle
 
     def _builtin_names(self):
         from type_checker import BUILTIN_NAMES
         return BUILTIN_NAMES
-
-    def _module_names(self):
-        return getattr(self, "modulos_usados", None) or set()
 
     def _builtin_methods(self):
         return {"len", "push", "pop", "clear", "contains", "get", "set", "insert", "remove",
@@ -1616,11 +1723,115 @@ class Statements:
         return f"scar_gpul.line = {getattr(stmt, 'line', 0) or 0}; scar_gpul.file = {file_c};"
 
     def gen_fn(self, decl: FnDecl):
+        if decl.is_gpu:
+            # su C para la CPU usa el runtime de la gpu (gpu_launch.c: dónde fue un panic, las divisiones),
+            # también si solo la llama una fn y nadie abre una Gpu. Acá y no al registrarla: los tipos que
+            # trae se arman ya sabiendo si hay tareas (su panic es otro)
+            self._gpu_c_type()
         prev_gpu, self._gpu_now = self._gpu_now, decl.is_gpu
+        # una gpu fn no: su cuerpo también va a la tarjeta, y un panic suyo lo dice el launch
+        prev_frame, self._frame_now = self._frame_now, not decl.is_gpu and not getattr(decl, "hidden_frame", False)
+        prev_lines, self._frame_lines = self._frame_lines, []
         try:
             return self._gen_fn(decl)
         finally:
             self._gpu_now = prev_gpu
+            self._frame_now = prev_frame
+            self._frame_lines = prev_lines
+
+    def _may_panic(self, decl, out):
+        """Si el C de la fn puede terminar en un panic: llama a algo que no está en la lista de lo que
+        nunca falla (las cuentas de C y de math_f32.c, min y max, los constructores de structs, que
+        arman un valor sin pedir memoria). Las cuentas de enteros revisadas (scar_iadd...), los índices,
+        las otras fns y los panic son llamadas. main y las tasks siempre tienen su marco: empiezan la cadena."""
+        if decl.is_task or decl.name == "main" or getattr(decl, "is_main_result", False):
+            return True
+        return any(self._calls_may_panic(ln) for ln in out)
+
+    def _needed_lines(self, out, dst="__scar_fr.line"):
+        """(Ver abajo.) Si lo único que puede llevar a un panic en el tramo de una sentencia son índices y
+        cuentas de enteros, la línea no se escribe al empezar: cada una de esas llamadas la escribe en
+        `dst` solo camino del panic (SCAR_L_IN, tls.c)."""
+        marks = [k for k, ln in enumerate(out) if _SCAR_AT_LINE.match(ln)]
+        new = list(out)
+        drop = set()
+        for n, k in enumerate(marks):
+            end = marks[n + 1] if n + 1 < len(marks) else len(out)
+            line = int(_SCAR_AT_LINE.match(out[k]).group(1))
+            if not any(self._calls_may_panic(out[j]) for j in range(k + 1, end)):
+                drop.add(k)
+                continue
+            wrapped = [_wrap_line_calls(out[j], line, dst) for j in range(k + 1, end)]
+            if all(ok for _, ok in wrapped) and not any(
+                    self._calls_may_panic(_strip_wrapped(text)) for text, _ in wrapped):
+                for j, (text, _) in zip(range(k + 1, end), wrapped):
+                    new[j] = text
+                drop.add(k)
+        return [ln for k, ln in enumerate(new) if k not in drop]
+
+    def _needed_lines_plain(self, out):
+        """Una sentencia deja su línea solo si hasta la sentencia siguiente hay algo que puede terminar
+        en un panic o llamar a otra fn (_may_panic): en una cuenta de f32 nadie la va a leer, y en un
+        loop de píxeles esa escritura se nota."""
+        marks = [k for k, ln in enumerate(out) if _SCAR_AT_LINE.match(ln)]
+        drop = set()
+        for n, k in enumerate(marks):
+            end = marks[n + 1] if n + 1 < len(marks) else len(out)
+            if not any(self._calls_may_panic(out[j]) for j in range(k + 1, end)):
+                drop.add(k)
+        return [ln for k, ln in enumerate(out) if k not in drop]
+
+    def _calls_may_panic(self, line):
+        ctors = getattr(self, "_struct_ctor_names", None)
+        if ctors is None:
+            ctors = self._struct_ctor_names = {f"{n}_new" for n in self.structs}
+        if _SCAR_AT_CALL.search(line) and not _SCAR_AT_LINE.match(line):
+            line = _SCAR_AT_ARG.sub("", line)
+        return any(not (name in _NEVER_PANICS or name in ctors or _NEVER_PANICS_RE.fullmatch(name))
+                   for name in _C_CALL.findall(line))
+
+    def _frame_name(self, decl):
+        """El nombre con que un panic nombra a la fn: el del programa, como el intérprete."""
+        if getattr(decl, "is_main_result", False):
+            return "main"     # main -> Result<i32> (enum_match.lower_main_result)
+        name = getattr(decl, "generic_base", None) or decl.name
+        return self.c_names_map.display(name) if hasattr(self, "c_names_map") else name
+
+    def _is_frame_leaf(self, decl, out):
+        """Una fn que no llama a ninguna otra del programa (ni a una extern fn, ni por un valor fn): nadie
+        se encadena debajo de ella, así que deja quién es y su línea en dos lugares fijos (tls.c,
+        SCAR_LEAF) en vez de un ScarFrame en la pila. main y las tasks no: empiezan la cadena."""
+        if decl.is_task or decl.name == "main" or getattr(decl, "is_main_result", False):
+            return False
+        program = getattr(self, "_program_fn_names", None)
+        if program is None:
+            program = self._program_fn_names = set(self.fn_sigs) | set(self.task_sigs)
+        for ln in out:
+            for name in _C_CALL.findall(ln):
+                if name in program or name.startswith("scar_ext_") or _LOCAL_C_NAME.match(name):
+                    return False
+        return True
+
+    def _with_frame(self, decl, ret, out, leaf=False):
+        """El ScarFrame de la fn (tls.c): se pone al entrar y cada salida lo saca. Lo que
+        devuelve un return se calcula antes de sacarlo (un panic ahí es de esta fn)."""
+        file = getattr(decl, "source_file", None) or getattr(self.program, "main_file", None)
+        file_c = literal_c(os.path.basename(file) if file else "?")
+        root = decl.is_task or decl.name == "main" or getattr(decl, "is_main_result", False)
+        kind = "LEAF_INFO" if leaf == "cold" else ("LEAF" if leaf else ("ROOT_FRAME" if root else "FRAME"))
+        push = f"    SCAR_{kind}({literal_c(self._frame_name(decl))}, {file_c});"
+        if decl.name == "main":
+            return [push] + out     # la raíz: ningún return la tiene que sacar
+        if leaf == "cold":
+            return [push] + out     # nada que sacar: solo se escribe camino del panic
+        if leaf:
+            out = [_SCAR_AT_CALL.sub("SCAR_LEAF_AT(", ln) for ln in out]
+        pop = "SCAR_LEAF_POP()" if leaf else "SCAR_FRAME_POP()"
+        ret_c = None if ret.name == "void" else self.c_type(ret)
+        out = [_frame_pop_returns(ln, ret_c, pop) for ln in out]
+        if not self._block_always_returns(decl.body):
+            out.append(f"    {pop};")
+        return [push] + out
 
     def _gen_fn(self, decl: FnDecl):
         (params, ret, env, param_list, out, prev_tbind, prev_ret_ty, prev_tmp,
@@ -1669,7 +1880,7 @@ class Statements:
         self._str_mut_promoted = set()  # ver LetStmt (str_mut_will_concat) y AssignStmt
         self._unmarked = set()  # ver _unmark_owner
         self._loop_frames = []  # idem, ver constructor
-        self._flags_de_fn = []  # flags de loop, declarados al principio
+        self._fn_flags = []  # flags de loop, declarados al principio
         self._flag_var = {}     # flag -> variable de la que dice si es dueña
         self._cond_base = {}    # flag -> origen que tenía la variable antes del break
         # Registro de vivas, por función.
@@ -1776,7 +1987,22 @@ class Statements:
             (self._live_fn_on, self._live_pub, self._live_hist) = prev_live
             self._tbind = prev_tbind
             self.cur_ret_ty, self.tmp_counter, self.cur_fn_name = prev_ret_ty, prev_tmp, prev_fn_name
-        out = [f"    bool {f} = false;" for f in self._flags_de_fn] + out
+        if self._frame_now and not self._may_panic(decl, out):
+            # nunca va a estar en la cadena de un panic: sin su marco (las cuentas cortas de vectores,
+            # llamadas millones de veces, no pagan nada)
+            out = [_SCAR_AT_ARG.sub("", ln) for ln in out if not _SCAR_AT_LINE.match(ln)]
+        elif self._frame_now:
+            leaf = self._is_frame_leaf(decl, out)
+            lines = self._needed_lines(out, "SCAR_LEAF_MARK" if leaf else "SCAR_FRAME_MARK")
+            # una hoja que solo puede fallar en esos caminos no escribe nada mientras nada falla
+            cold = leaf and not any(_SCAR_AT_CALL.search(ln) for ln in lines)   # también la de una condición de while
+            if not leaf:
+                lines = [_LEAF_MARK_WORD.sub("SCAR_FRAME_MARK", ln) for ln in lines]
+            elif not cold:
+                lines = [_LEAF_MARK_WORD.sub("SCAR_LEAF_AT", ln) for ln in lines]
+            out = self._with_frame(decl, (self.task_sigs if decl.is_task else self.fn_sigs)[decl.name][1],
+                                   lines, leaf="cold" if cold else leaf)
+        out = [f"    bool {f} = false;" for f in self._fn_flags] + out
         if live_used:
             # El registro arranca donde estaba al entrar y cada return lo deja así
             # (lo devuelto lo registra quien llamó).
@@ -1824,7 +2050,7 @@ class Statements:
         """El final de main, la lista de parámetros de C y la función entera como
         texto."""
         big = self._array_frame_bytes("\n".join(out) + param_list + self.c_type(ret))
-        if not getattr(self, "_revisar_pila", False):
+        if not getattr(self, "_check_stack", False):
             big = 0
         if big and decl.name == "main":
             out.insert(0, "    SCAR_STACK_CHECK_FRAME();")
@@ -1855,7 +2081,7 @@ class Statements:
                     f"{'    scar_ffi_worker_start_all();' + chr(10) if self.pipe_isolated_libs else ''}"
                     f"{SCAR_MALLOPT_PROLOGUE}"
                     f"{self._main_arg_init()}"
-                    f"    return scar_run_main(scar_main_real, {'argc, argv' if self.usa_arg else '0, NULL'});\n"
+                    f"    return scar_run_main(scar_main_real, {'argc, argv' if self.uses_arg else '0, NULL'});\n"
                     f"}}\n"
                     f"static int scar_main_real(int argc, char** argv) {{\n"
                     f"    (void)argc; (void)argv;\n"
@@ -1886,7 +2112,7 @@ class Statements:
                 + ("    scar_ffi_worker_start_all();\n" if self.pipe_isolated_libs else "")
                 + SCAR_MALLOPT_PROLOGUE
                 + self._main_arg_init()
-                + f"    return scar_main_on_stack(scar_main_real, {'argc, argv' if self.usa_arg else '0, NULL'});\n"
+                + f"    return scar_main_on_stack(scar_main_real, {'argc, argv' if self.uses_arg else '0, NULL'});\n"
                 + "}\n"
                 + "static int scar_main_real(int argc, char** argv) {\n"
                 + "    (void)argc; (void)argv;\n"
@@ -1930,7 +2156,7 @@ class Statements:
                     f"static {self.c_type(ret)} {decl.name}({param_list}) {{\n"
                     f"    SCAR_STACK_CHECK_BIG({big});\n"
                     f"    {call if ret.name == 'void' else 'return ' + call}\n}}")
-        if decl.name != "main" and getattr(self, "_revisar_pila", False) and not self._is_leaf(decl):
+        if decl.name != "main" and getattr(self, "_check_stack", False) and not self._is_leaf(decl):
             # ¿queda pila? (stack.c)
             body = "    SCAR_STACK_CHECK();\n" + body
         return f"{static_kw}{self.c_type(ret)} {decl.name}({param_list}) {{\n{body}\n}}"

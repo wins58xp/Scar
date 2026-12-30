@@ -135,15 +135,15 @@ class Recursive:
         protos = []
         for n in rec:
             protos += [
-                f"static void {n}_nodo_pend(void* p, ScarPend* s);",
-                f"static void {n}_campos_pend({n}* self, ScarPend* s);",
-                f"static void {n}_campos_pend_v(void* p, ScarPend* s);",
-                f"static void {n}_clone_nodo_pc(void* d, void* p, ScarPendC* s);",
-                f"static void {n}_clone_campos_pc({n}* copy, {n}* src, ScarPendC* s);",
-                f"static void {n}_clone_campos_pc_v(void* d, void* p, ScarPendC* s);",
-                f"static void {n}_detach_nodo_pd(void* d, ScarPendD* s);",
-                f"static void {n}_detach_campos_pd({n}* self, ScarPendD* s);",
-                f"static void {n}_detach_campos_pd_v(void* d, ScarPendD* s);",
+                f"static void {n}_node_pend(void* p, ScarPend* s);",
+                f"static void {n}_fields_pend({n}* self, ScarPend* s);",
+                f"static void {n}_fields_pend_v(void* p, ScarPend* s);",
+                f"static void {n}_clone_node_pc(void* d, void* p, ScarPendC* s);",
+                f"static void {n}_clone_fields_pc({n}* copy, {n}* src, ScarPendC* s);",
+                f"static void {n}_clone_fields_pc_v(void* d, void* p, ScarPendC* s);",
+                f"static void {n}_detach_node_pd(void* d, ScarPendD* s);",
+                f"static void {n}_detach_fields_pd({n}* self, ScarPendD* s);",
+                f"static void {n}_detach_fields_pd_v(void* d, ScarPendD* s);",
             ]
         return (
             "/* Recursive types (2.7): release, copy and take out of the arena with a list\n"
@@ -263,9 +263,9 @@ class Recursive:
     def _pend_slot_fn(self, ty):
         """Una función `void f(void* p, ScarPend* s)` que suelta (anotando lo
         recursivo) el valor de tipo `ty` guardado por valor en *p. Para un
-        struct recursivo, su {T}_campos_pend_v."""
+        struct recursivo, su {T}_fields_pend_v."""
         if self._is_compound(ty.name) and self._is_recursive(ty.name):
-            return f"{ty.name}_campos_pend_v"
+            return f"{ty.name}_fields_pend_v"
         table = self.__dict__.setdefault("_pend_slot_fns", {})
         c_t = self._elem_c(ty)
         key = ("free", c_t)
@@ -286,7 +286,7 @@ class Recursive:
         if not self._reaches_recursive(ty):
             return self._free_owner_lines(ty, lv, pad)
         if self._is_compound(ty.name):
-            return [f"{pad}if ({self._compound_present_c(lv)}) scar_pend_push(s, {lv}, {ty.name}_nodo_pend);"]
+            return [f"{pad}if ({self._compound_present_c(lv)}) scar_pend_push(s, {lv}, {ty.name}_node_pend);"]
         if ty.name in ("Option", "Result"):
             inner = ty.args[0] if ty.args else T_I32
             sub = self._pend_lines(inner, self._payload_c(f"({lv})"), pad + "    ")
@@ -323,7 +323,7 @@ class Recursive:
             if key_ty.name == "str":
                 lines.append(f"{pad}        scar_free((char*){e}.key);")
             if self._is_compound(val_ty.name):
-                lines.append(f"{pad}        if ({e}.value) scar_pend_push(s, {e}.value, {val_ty.name}_nodo_pend);")
+                lines.append(f"{pad}        if ({e}.value) scar_pend_push(s, {e}.value, {val_ty.name}_node_pend);")
             else:
                 lines.append(f"{pad}        scar_pend_push(s, &{e}.value, {self._pend_slot_fn(val_ty)});")
             lines += [f"{pad}    }}", f"{pad}}}"]
@@ -335,23 +335,23 @@ class Recursive:
         recursivo, con la lista de pendientes."""
         body = self._rec_members(name, fields, "self", self._pend_lines)
         free_fn = (
-            f"static void {name}_campos_pend({name}* self, ScarPend* s) {{\n"
+            f"static void {name}_fields_pend({name}* self, ScarPend* s) {{\n"
             + body
             + "    (void)self; (void)s;\n"
             f"}}\n"
-            f"static void {name}_campos_pend_v(void* p, ScarPend* s) {{\n"
-            f"    {name}_campos_pend(({name}*)p, s);\n"
+            f"static void {name}_fields_pend_v(void* p, ScarPend* s) {{\n"
+            f"    {name}_fields_pend(({name}*)p, s);\n"
             f"}}\n"
             # el bloque se anota primero: se suelta después de lo que cuelga de él
-            f"static void {name}_nodo_pend(void* p, ScarPend* s) {{\n"
+            f"static void {name}_node_pend(void* p, ScarPend* s) {{\n"
             f"    {name}* self = ({name}*)p;\n"
-            f"    {name}_campos_pend(self, s);\n"
+            f"    {name}_fields_pend(self, s);\n"
             f"    scar_blk_release(self);\n"
             f"}}\n"
             f"static void {name}_free({name}* self) {{\n"
             f"    if ({self._compound_is_empty_c('self')}) return;\n"
             f"    SCAR_PEND_INIT(s);\n"
-            f"    {name}_nodo_pend(self, &s);\n"
+            f"    {name}_node_pend(self, &s);\n"
             f"    scar_pend_run(&s);\n"
             f"}}\n"
             f"static void {name}_free_erased(void* self) {{\n"
@@ -361,7 +361,7 @@ class Recursive:
         free_fields_fn = (
             f"static void {name}_free_fields({name}* self) {{\n"
             f"    SCAR_PEND_INIT(s);\n"
-            f"    {name}_campos_pend(self, &s);\n"
+            f"    {name}_fields_pend(self, &s);\n"
             f"    scar_pend_run(&s);\n"
             f"}}\n"
             f"static void {name}_free_heap_fields({name}* self) {{\n"
@@ -375,7 +375,7 @@ class Recursive:
         """`void f(void* d, void* p, ScarPendC* s)`: *d ya tiene una copia cruda
         de *p (memcpy); esto le da copias propias de lo que posee."""
         if self._is_compound(ty.name) and self._is_recursive(ty.name):
-            return f"{ty.name}_clone_campos_pc_v"
+            return f"{ty.name}_clone_fields_pc_v"
         table = self.__dict__.setdefault("_pend_slot_fns", {})
         c_t = self._elem_c(ty)
         key = ("clone", c_t)
@@ -403,7 +403,7 @@ class Recursive:
             return []
         if self._is_compound(ty.name):
             return [f"{pad}if ({self._compound_present_c(sl)}) "
-                    f"scar_pendc_push(s, &{dl}, {sl}, {ty.name}_clone_nodo_pc);"]
+                    f"scar_pendc_push(s, &{dl}, {sl}, {ty.name}_clone_node_pc);"]
         if ty.name in ("Option", "Result"):
             inner = ty.args[0] if ty.args else T_I32
             sub = self._pc_lines(inner, self._payload_c(f"({dl})"), self._payload_c(f"({sl})"), pad + "    ")
@@ -466,24 +466,24 @@ class Recursive:
             name, fields, "copy",
             lambda t, lv, pad: self._pc_lines(t, lv, "src" + lv[len("copy"):], pad))
         return (
-            f"static void {name}_clone_campos_pc({name}* copy, {name}* src, ScarPendC* s) {{\n"
+            f"static void {name}_clone_fields_pc({name}* copy, {name}* src, ScarPendC* s) {{\n"
             + body
             + "    (void)copy; (void)src; (void)s;\n"
             f"}}\n"
-            f"static void {name}_clone_campos_pc_v(void* d, void* p, ScarPendC* s) {{\n"
-            f"    {name}_clone_campos_pc(({name}*)d, ({name}*)p, s);\n"
+            f"static void {name}_clone_fields_pc_v(void* d, void* p, ScarPendC* s) {{\n"
+            f"    {name}_clone_fields_pc(({name}*)d, ({name}*)p, s);\n"
             f"}}\n"
-            f"static void {name}_clone_nodo_pc(void* d, void* p, ScarPendC* s) {{\n"
+            f"static void {name}_clone_node_pc(void* d, void* p, ScarPendC* s) {{\n"
             f"    {name}* src = ({name}*)p;\n"
             f"    {name}* copy = {self._new_block_c(name)};\n"
             f"    *copy = *src;\n"
             f"    *({name}**)d = copy;\n"
-            f"    {name}_clone_campos_pc(copy, src, s);\n"
+            f"    {name}_clone_fields_pc(copy, src, s);\n"
             f"}}\n"
             f"static {name}* {name}_clone({name}* src) {{\n"
             f"    {name}* out = NULL;\n"
             f"    SCAR_PENDC_INIT(s);\n"
-            f"    {name}_clone_nodo_pc(&out, src, &s);\n"
+            f"    {name}_clone_node_pc(&out, src, &s);\n"
             f"    scar_pendc_run(&s);\n"
             f"    return out;\n"
             f"}}"
@@ -492,7 +492,7 @@ class Recursive:
     # ---------- sacar de la arena ----------
     def _pd_slot_fn(self, ty):
         if self._is_compound(ty.name) and self._is_recursive(ty.name):
-            return f"{ty.name}_detach_campos_pd_v"
+            return f"{ty.name}_detach_fields_pd_v"
         table = self.__dict__.setdefault("_pend_slot_fns", {})
         c_t = self._elem_c(ty)
         key = ("detach", c_t)
@@ -513,7 +513,7 @@ class Recursive:
             return self._detach_lines(ty, lv, pad)
         if self._is_compound(ty.name):
             return [f"{pad}if ({self._compound_present_c(lv)}) "
-                    f"scar_pendd_push(s, &{lv}, {ty.name}_detach_nodo_pd);"]
+                    f"scar_pendd_push(s, &{lv}, {ty.name}_detach_node_pd);"]
         if ty.name in ("Option", "Result"):
             inner = ty.args[0] if ty.args else T_I32
             sub = self._pd_lines(inner, self._payload_c(f"({lv})"), pad + "    ")
@@ -536,16 +536,16 @@ class Recursive:
         gen_struct_deepcopy, con la lista de pendientes."""
         body = self._rec_members(name, fields, "self", self._pd_lines)
         return (
-            f"static void {name}_detach_campos_pd({name}* self, ScarPendD* s) {{\n"
+            f"static void {name}_detach_fields_pd({name}* self, ScarPendD* s) {{\n"
             + body
             + "    (void)self; (void)s;\n"
             f"}}\n"
-            f"static void {name}_detach_campos_pd_v(void* d, ScarPendD* s) {{\n"
-            f"    {name}_detach_campos_pd(({name}*)d, s);\n"
+            f"static void {name}_detach_fields_pd_v(void* d, ScarPendD* s) {{\n"
+            f"    {name}_detach_fields_pd(({name}*)d, s);\n"
             f"}}\n"
             # d es el lugar donde está el puntero: si el bloque es de la arena, se
             # pasa al heap y el lugar apunta a la copia
-            f"static void {name}_detach_nodo_pd(void* d, ScarPendD* s) {{\n"
+            f"static void {name}_detach_node_pd(void* d, ScarPendD* s) {{\n"
             f"    {name}* src = *({name}**)d;\n"
             f"    {name}* dst = src;\n"
             f"    if (!scar_blk_is_heap(src)) {{\n"
@@ -553,19 +553,19 @@ class Recursive:
             f"        *dst = *src;\n"
             f"        *({name}**)d = dst;\n"
             f"    }}\n"
-            f"    {name}_detach_campos_pd(dst, s);\n"
+            f"    {name}_detach_fields_pd(dst, s);\n"
             f"}}\n"
             f"static {name}* {name}_moveout({name}* src) {{\n"
             f"    {name}* out = src;\n"
             f"    SCAR_PENDD_INIT(s);\n"
-            f"    {name}_detach_nodo_pd(&out, &s);\n"
+            f"    {name}_detach_node_pd(&out, &s);\n"
             f"    scar_pendd_run(&s);\n"
             f"    return out;\n"
             f"}}\n"
             f"\n"
             f"static void {name}_detach_fields({name}* s) {{\n"
             f"    SCAR_PENDD_INIT(pd);\n"
-            f"    {name}_detach_campos_pd(s, &pd);\n"
+            f"    {name}_detach_fields_pd(s, &pd);\n"
             f"    scar_pendd_run(&pd);\n"
             f"}}"
         )

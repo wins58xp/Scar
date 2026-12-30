@@ -155,7 +155,7 @@ class ProgramGen:
         elem, n = self.arrays[name]
         c_elem = self.c_type(elem)
         at = (f"__attribute__((unused)) static inline {c_elem}* {name}_at({name}* self, int32_t index) {{\n"
-              f"#ifndef SCAR_FAST\n"
+              f"#ifndef SCAR_NO_INDEX_CHECK\n"
               f"    if (__builtin_expect(index < 0 || index >= {n}, 0)) {{\n"
               f'        {panic_c(self.has_tasks)}(SCAR_TR("index out of range: %d (length %d)", '
               f'"índice fuera de rango: %d (longitud %d)"), index, {n});\n'
@@ -296,12 +296,12 @@ class ProgramGen:
 
     def _main_sig(self):
         """`int main(void)` salvo que el programa use arg()."""
-        return "int main(int argc, char** argv)" if self.usa_arg else "int main(void)"
+        return "int main(int argc, char** argv)" if self.uses_arg else "int main(void)"
 
     def _main_arg_init(self):
         """Primera línea de main() si el programa usa arg(): argv sin el nombre
         del programa (arg(0) es el primer argumento, como en el intérprete)."""
-        if not self.usa_arg:
+        if not self.uses_arg:
             return ""
         return "    scar_argc_prog = argc - 1; scar_argv_prog = argv + 1;\n"
 
@@ -384,7 +384,7 @@ class ProgramGen:
         self._resolve_generic_struct_instances()
         self._resolve_generic_fn_instances()
         # La firma de main() depende de si el programa usa arg().
-        self.usa_arg = self._program_uses_builtin("arg")
+        self.uses_arg = self._program_uses_builtin("arg")
         # Los análisis de funciones corren antes de cualquier gen_fn(): una fn
         # puede llamar a otra declarada más abajo.
         self._resolve_fresh_str_fns()
@@ -410,8 +410,8 @@ class ProgramGen:
         # Cada fn revisa la pila al entrar (stack.c, SCAR_STACK_CHECK;
         # ver stacks.c); en una librería también: cada export fn cambia
         # a una pila de SCAR al entrar (scar_lib_on_stack, stacks.c).
-        # SCAR_REVISAR_PILA=no al compilar la saca (solo para medir lo que cuesta).
-        self._revisar_pila = os.environ.get("SCAR_REVISAR_PILA", "") != "no"
+        # SCAR_CHECK_STACK=no al compilar la saca (solo para medir lo que cuesta).
+        self._check_stack = os.environ.get("SCAR_CHECK_STACK", "") != "no"
         return fns, tasks
 
     def _user_enums(self):
@@ -692,7 +692,7 @@ class ProgramGen:
             task_args_typedefs.append(typedef_args)
             task_thread_defs.append(def_wrapper)
 
-        if self._revisar_pila and (fns or tasks):
+        if self._check_stack and (fns or tasks):
             decls.insert(0, self._runtime_stack())
         bodies = [self.gen_fn(decl) for decl in fns] + [self.gen_fn(decl) for decl in tasks]
 
@@ -839,14 +839,14 @@ class ProgramGen:
         if self.has_tasks:
             read_pipe_helper = runtime_c.template_text(
                 "read_pipe_tasks",
-                CHEQUEO_FD=check_fd('scar_panic'),
-                CHEQUEO_SELECT=check_select('scar_panic'),
+                CHECK_FD=check_fd('scar_panic'),
+                CHECK_SELECT=check_select('scar_panic'),
             )
         else:
             read_pipe_helper = runtime_c.template_text(
                 "read_pipe_main",
-                CHEQUEO_FD=check_fd('scar_panic_main'),
-                CHEQUEO_SELECT=check_select('scar_panic_main'),
+                CHECK_FD=check_fd('scar_panic_main'),
+                CHECK_SELECT=check_select('scar_panic_main'),
             )
 
         # E/S de red: Socket/Listener son typedefs de un fd. tcp_connect() es
@@ -908,7 +908,7 @@ class ProgramGen:
             task_context_struct = runtime_c.template_text("task_context_struct")
             task_context_helpers = runtime_c.template_text(
                 "task_context",
-                VIVOS_RUNTIME_C=_live_runtime_c(),
+                LIVE_RUNTIME_C=_live_runtime_c(),
             )
             idiv_helper = runtime_c.template_text(
                 "idiv",
@@ -966,7 +966,7 @@ class ProgramGen:
         # entorno de getenv).
         extern_guard_helpers = runtime_c.template_text(
             "extern_guard",
-            FFI_STR_PROPIA=runtime_c.template_text("ffi_str_owned") if self._extern_str_in_process() else '',
+            FFI_STR_OWNED=runtime_c.template_text("ffi_str_owned") if self._extern_str_in_process() else '',
         )
         extern_guard_helpers += runtime_c.template_text("stack_c")
         if self.has_tasks:
@@ -1029,7 +1029,8 @@ class ProgramGen:
         # read_pipe/red y sleep sin tasks.
         needs_gnu_source = (
             needs_pthread or self.is_library or self.needs_read_pipe or self.needs_net_io
-            or self.needs_now or self.needs_sleep or self.needs_core or bool(self.extern_sigs)
+            or self.needs_now or self.needs_sleep or self.needs_core or self.needs_cpu_count
+            or bool(self.extern_sigs)
             or not self.is_library   # stacks.c: madvise, pthread_attr_setstack
         )
         # Cada bloque de struct lleva un encabezado de 8 bytes antes del
@@ -1134,7 +1135,7 @@ class ProgramGen:
             SCAR_POOL_CLEANUP=str(scar_pool_cleanup),
             SCAR_POOL_TOUCH=str(scar_pool_touch),
             SCAR_POOL_DEPOT=scar_pool_store,
-            TEXTO_SIN_TOPE_C=_TEXT_UNCAPPED_C,
+            TEXT_UNCAPPED_C=_TEXT_UNCAPPED_C,
         )
         return (str_concat_helper, blk_runtime, preamble, needs_scar_malloc,
                 scar_pool_allocator)
@@ -1189,6 +1190,9 @@ class ProgramGen:
         if self.needs_core:
             # después del planificador, que tiene scar_pin_fiber
             parts.append(runtime_c.template_text("core"))
+        if self.needs_cpu_count:
+            # después de stacks.c, que lee los núcleos (scar_cores_read)
+            parts.append(runtime_c.template_text("cpu_count"))
         if self.needs_iarith:
             parts.append(self._iarith_helper())
         if self.needs_idiv:

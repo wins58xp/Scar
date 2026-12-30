@@ -308,6 +308,10 @@ class FFI:
             call = f"{d.name}({', '.join(args)})"
             body = [f"static {ret_c} scar_exp_{name}({', '.join(ps) or 'void'}) {{",
                       "    TaskContext *__scar_prev = __scar_ctx;",
+                      # la cadena de fns de un panic (tls.c): un panic salta sin sacar los marcos de la llamada,
+                      # que ya no existen; la siguiente llamada empieza donde estaba quien llama
+                      "    ScarFrame *__scar_prev_frame = scar_frame;",
+                      "    const ScarFnInfo *__scar_prev_leaf = scar_leaf;",
                       "    /*SCAR_STRC*/",
                       "    scar_lib_set_error(NULL);"]
             compound = ret is not None and (ret.name in self.structs or ret.name == VEC_MARK)
@@ -342,6 +346,9 @@ class FFI:
             # terminar sin avisar; entre llamadas no hay nada vivo
             body.append("    scar_live_free_registry();")
             body.append("    __scar_ctx = __scar_prev;")
+            body.append("    scar_frame = __scar_prev_frame;")
+            body.append("    scar_leaf = __scar_prev_leaf;")
+            body.append("    scar_trail_instead = NULL;")
             # lo que imprimió la librería sale ya, en orden con lo del que llama
             body.append("    fflush(stdout);")
             if ret_c != "void":

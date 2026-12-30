@@ -2,19 +2,19 @@
 #
 #   scar run tutorial/13_generics.scar
 
-struct Rango<T: Numeric> {
-    desde: T
-    hasta: T
+struct Range<T: Numeric> {
+    start_at: T
+    until: T
 }
 
-fn adentro<T: Numeric>(r: Rango<T>, x: T) -> bool {
-    return x >= r.desde and x <= r.hasta
+fn inside<T: Numeric>(r: Range<T>, x: T) -> bool {
+    return x >= r.start_at and x <= r.until
 }
 
-fn maximo<T: Numeric>(v: Vec<T>, si_vacio: T) -> T {
-    let mut m = si_vacio
+fn max_value<T: Numeric>(v: Vec<T>, if_empty: T) -> T {
+    let mut m = if_empty
     for i in 0..v.len() {
-        let x = v.get(i).unwrap_or(si_vacio)
+        let x = v.get(i).unwrap_or(if_empty)
         if i == 0 or x > m {
             m = x
         }
@@ -23,34 +23,34 @@ fn maximo<T: Numeric>(v: Vec<T>, si_vacio: T) -> T {
 }
 
 # una función que recibe otra función: el criterio se elige al llamarla
-fn filtrar(v: Vec<i32>, sirve: fn(i32) -> bool) -> Vec<i32> {
+fn filter(v: Vec<i32>, works: fn(i32) -> bool) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     for i in 0..v.len() {
         let x = v.get(i).unwrap_or(0)
-        if sirve(x) {
+        if works(x) {
             r.push(x)
         }
     }
     return r
 }
 
-fn es_par(x: i32) -> bool {
+fn is_even(x: i32) -> bool {
     return x % 2 == 0
 }
 
-fn es_grande(x: i32) -> bool {
+fn is_large(x: i32) -> bool {
     return x > 10
 }
 
 fn main() {
-    let edades = Rango { desde: 18, hasta: 65 }
-    let temperaturas = Rango { desde: -5.0, hasta: 35.5 }
-    print(adentro(edades, 30), adentro(edades, 70), adentro(temperaturas, 36.0))
+    let ages = Range { start_at: 18, until: 65 }
+    let temperatures = Range { start_at: -5.0, until: 35.5 }
+    print(inside(ages, 30), inside(ages, 70), inside(temperatures, 36.0))
 
-    print(maximo([4, 17, 9], 0), maximo([2.5, -1.0], 0.0))
+    print(max_value([4, 17, 9], 0), max_value([2.5, -1.0], 0.0))
 
-    let numeros = [3, 12, 7, 20, 8, 15]
-    print("pares:", filtrar(numeros, es_par))
-    let otros = [3, 12, 7, 20, 8, 15]
-    print("grandes:", filtrar(otros, es_grande))
+    let numbers = [3, 12, 7, 20, 8, 15]
+    print("pares:", filter(numbers, is_even))
+    let others = [3, 12, 7, 20, 8, 15]
+    print("grandes:", filter(others, is_large))
 }

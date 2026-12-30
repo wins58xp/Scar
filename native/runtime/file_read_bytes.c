@@ -1,6 +1,6 @@
 // up to n bytes; empty at the end of the file
-static @@RES@@ scar_file_@@METODO@@(ScarFile __scar_h, int32_t n) {
-    if (n < 0) @@PANIC@@("@@METODO@@: cantidad negativa (%d)", n);
+static @@RES@@ scar_file_@@METHOD@@(ScarFile __scar_h, int32_t n) {
+    if (n < 0) @@PANIC@@("@@METHOD@@: cantidad negativa (%d)", n);
     FILE* f;
     if (!scar_h_get(__scar_h, &f, NULL)) return scar_bytes_err@@SUF@@("archivo cerrado");
     @@VEC@@ v = scar_vec_new_@@T@@(n);

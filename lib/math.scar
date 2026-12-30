@@ -33,12 +33,12 @@ fn pi() -> f64 {
     return 3.141592653589793
 }
 
-fn radians(grados: f64) -> f64 {
-    return grados * pi() / 180.0
+fn radians(degrees: f64) -> f64 {
+    return degrees * pi() / 180.0
 }
 
-fn degrees(radianes: f64) -> f64 {
-    return radianes * 180.0 / pi()
+fn degrees(radians: f64) -> f64 {
+    return radians * 180.0 / pi()
 }
 
 # x dentro de [lo, hi].
@@ -283,13 +283,13 @@ fn m4_from_rows(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, 
     return Mat4 { m: [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] }
 }
 
-fn m4_get(a: Mat4, fila: i32, columna: i32) -> f64 {
-    return a.m.get(4 * fila + columna).unwrap_or(0.0)
+fn m4_get(a: Mat4, row: i32, column: i32) -> f64 {
+    return a.m.get(4 * row + column).unwrap_or(0.0)
 }
 
 # Cambia un elemento (la única función que modifica su matriz).
-fn m4_set(a: Mat4, fila: i32, columna: i32, valor: f64) {
-    a.m.set(4 * fila + columna, valor)
+fn m4_set(a: Mat4, row: i32, column: i32, value: f64) {
+    a.m.set(4 * row + column, value)
 }
 
 fn m4_copy(a: Mat4) -> Mat4 {
@@ -364,7 +364,7 @@ struct Minors4 {
     c5: f64
 }
 
-fn _menores(a: Mat4) -> Minors4 {
+fn _smaller(a: Mat4) -> Minors4 {
     let a00 = m4_get(a, 0, 0)
     let a01 = m4_get(a, 0, 1)
     let a02 = m4_get(a, 0, 2)
@@ -398,13 +398,13 @@ fn _menores(a: Mat4) -> Minors4 {
 }
 
 fn m4_determinant(a: Mat4) -> f64 {
-    let n = _menores(a)
+    let n = _smaller(a)
     return n.s0 * n.c5 - n.s1 * n.c4 + n.s2 * n.c3 + n.s3 * n.c2 - n.s4 * n.c1 + n.s5 * n.c0
 }
 
 # La inversa, o None si la matriz es singular (determinante 0).
 fn m4_inverse(a: Mat4) -> Option<Mat4> {
-    let n = _menores(a)
+    let n = _smaller(a)
     let det = n.s0 * n.c5 - n.s1 * n.c4 + n.s2 * n.c3 + n.s3 * n.c2 - n.s4 * n.c1 + n.s5 * n.c0
     if det == 0.0 {
         return None
@@ -472,10 +472,10 @@ fn m4_rotation_z(ang: f64) -> Mat4 {
     return m4_from_rows(c, 0.0 - s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 }
 
-# Rotación de `ang` radianes alrededor de `eje` (no hace falta que tenga
+# Rotación de `ang` radianes alrededor de `axis` (no hace falta que tenga
 # largo 1), regla de la mano derecha (fórmula de Rodrigues, la de glRotate).
-fn m4_rotation(eje: Vec3, ang: f64) -> Mat4 {
-    let e = v3_normalize(eje)
+fn m4_rotation(axis: Vec3, ang: f64) -> Mat4 {
+    let e = v3_normalize(axis)
     let c = cos(ang)
     let s = sin(ang)
     let t = 1.0 - c
@@ -487,38 +487,38 @@ fn m4_rotation(eje: Vec3, ang: f64) -> Mat4 {
 }
 
 # Proyección en perspectiva, como gluPerspective: `fovy` es el ángulo vertical
-# del campo de visión (radianes), `aspecto` ancho/alto, y `cerca`/`lejos` las
+# del campo de visión (radianes), `aspect` ancho/alto, y `near`/`far` las
 # distancias (positivas) a los planos de recorte. Lleva z = -cerca a -1 y
 # z = -lejos a 1.
-fn m4_perspective(fovy: f64, aspecto: f64, cerca: f64, lejos: f64) -> Mat4 {
+fn m4_perspective(fovy: f64, aspect: f64, near: f64, far: f64) -> Mat4 {
     let f = 1.0 / tan(fovy / 2.0)
     return m4_from_rows(
-        f / aspecto, 0.0, 0.0, 0.0,
+        f / aspect, 0.0, 0.0, 0.0,
         0.0, f, 0.0, 0.0,
-        0.0, 0.0, (lejos + cerca) / (cerca - lejos), 2.0 * lejos * cerca / (cerca - lejos),
+        0.0, 0.0, (far + near) / (near - far), 2.0 * far * near / (near - far),
         0.0, 0.0, 0.0 - 1.0, 0.0)
 }
 
 # Proyección ortográfica, como glOrtho.
-fn m4_orthographic(izq: f64, der: f64, abajo: f64, arriba: f64, cerca: f64, lejos: f64) -> Mat4 {
+fn m4_orthographic(left_side: f64, right_side: f64, below: f64, above: f64, near: f64, far: f64) -> Mat4 {
     return m4_from_rows(
-        2.0 / (der - izq), 0.0, 0.0, 0.0 - (der + izq) / (der - izq),
-        0.0, 2.0 / (arriba - abajo), 0.0, 0.0 - (arriba + abajo) / (arriba - abajo),
-        0.0, 0.0, 0.0 - 2.0 / (lejos - cerca), 0.0 - (lejos + cerca) / (lejos - cerca),
+        2.0 / (right_side - left_side), 0.0, 0.0, 0.0 - (right_side + left_side) / (right_side - left_side),
+        0.0, 2.0 / (above - below), 0.0, 0.0 - (above + below) / (above - below),
+        0.0, 0.0, 0.0 - 2.0 / (far - near), 0.0 - (far + near) / (far - near),
         0.0, 0.0, 0.0, 1.0)
 }
 
-# La matriz de vista de una cámara en `ojo` que mira a `centro`, con `arriba`
-# como la dirección de arriba, como gluLookAt: lleva `ojo` al origen y la
+# La matriz de vista de una cámara en `eye` que mira a `center`, con `above`
+# como la dirección de arriba, como gluLookAt: lleva `eye` al origen y la
 # dirección de la mirada a -z.
-fn m4_look_at(ojo: Vec3, centro: Vec3, arriba: Vec3) -> Mat4 {
-    let f = v3_normalize(v3_sub(centro, ojo))
-    let s = v3_normalize(v3_cross(f, arriba))
+fn m4_look_at(eye: Vec3, center: Vec3, above: Vec3) -> Mat4 {
+    let f = v3_normalize(v3_sub(center, eye))
+    let s = v3_normalize(v3_cross(f, above))
     let u = v3_cross(s, f)
     return m4_from_rows(
-        s.x, s.y, s.z, 0.0 - v3_dot(s, ojo),
-        u.x, u.y, u.z, 0.0 - v3_dot(u, ojo),
-        0.0 - f.x, 0.0 - f.y, 0.0 - f.z, v3_dot(f, ojo),
+        s.x, s.y, s.z, 0.0 - v3_dot(s, eye),
+        u.x, u.y, u.z, 0.0 - v3_dot(u, eye),
+        0.0 - f.x, 0.0 - f.y, 0.0 - f.z, v3_dot(f, eye),
         0.0, 0.0, 0.0, 1.0)
 }
 
@@ -539,10 +539,10 @@ fn q_identity() -> Quat {
     return Quat { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
 }
 
-# La rotación de `ang` radianes alrededor de `eje` (no hace falta que tenga
+# La rotación de `ang` radianes alrededor de `axis` (no hace falta que tenga
 # largo 1).
-fn q_from_axis_angle(eje: Vec3, ang: f64) -> Quat {
-    let e = v3_normalize(eje)
+fn q_from_axis_angle(axis: Vec3, ang: f64) -> Quat {
+    let e = v3_normalize(axis)
     let s = sin(ang / 2.0)
     return Quat { w: cos(ang / 2.0), x: e.x * s, y: e.y * s, z: e.z * s }
 }
@@ -637,11 +637,11 @@ struct Rng {
 
 # Un generador con esa semilla (la semilla 0 se cambia por otra fija: con
 # estado 0, xorshift se queda en 0 para siempre).
-fn rng(semilla: i32) -> Rng {
-    if semilla == 0 {
+fn rng(seed_value: i32) -> Rng {
+    if seed_value == 0 {
         return Rng { state: 0 - 1831433054 }
     }
-    return Rng { state: semilla }
+    return Rng { state: seed_value }
 }
 
 # El siguiente número, como i32 (todos los valores salvo el 0). Es el
@@ -679,8 +679,8 @@ fn rng_int(a: Rng, lo: i32, hi: i32) -> i32 {
 
 # Normal con esa media y desviación (Box-Muller; usa dos uniformes por
 # número).
-fn rng_normal(a: Rng, media: f64, desviacion: f64) -> f64 {
+fn rng_normal(a: Rng, mean: f64, deviation: f64) -> f64 {
     let u1 = rng_uniform(a)
     let u2 = rng_uniform(a)
-    return media + desviacion * sqrt(0.0 - 2.0 * ln(u1)) * cos(2.0 * pi() * u2)
+    return mean + deviation * sqrt(0.0 - 2.0 * ln(u1)) * cos(2.0 * pi() * u2)
 }

@@ -5,10 +5,10 @@
 use "autodiff"
 use "testing"
 
-fn datos(n: i32, semilla: i32) -> Vec<f32> {
+fn data(n: i32, seed_value: i32) -> Vec<f32> {
     # números entre -1 y 1, siempre los mismos
     let mut v: Vec<f32> = vec_new()
-    let mut s = semilla
+    let mut s = seed_value
     let mut i = 0
     while i < n {
         s = (s * 1103 + 12345) % 65536
@@ -18,59 +18,59 @@ fn datos(n: i32, semilla: i32) -> Vec<f32> {
     return v
 }
 
-# La misma cuenta en las dos cintas. `cual`: 1 suma, 2 resta, 3 mul, 4 escalar,
+# La misma cuenta en las dos cintas. `which`: 1 suma, 2 resta, 3 mul, 4 escalar,
 # 5 tanh, 6 sigmoide, 7 relu, 8 punto, 9 ecm, 0 la red de dos capas.
 # En la de vectores, devuelve el índice del resultado; en la de números, deja
 # en `sal` los índices de cada número de cada entrada (para leer gradientes).
-fn armar_v(c: autodiff.TapeV, a: i32, b: i32, w: i32, bias: i32, v2: i32, cual: i32) -> i32 {
-    if cual == 1 {
+fn build_v(c: autodiff.TapeV, a: i32, b: i32, w: i32, bias: i32, v2: i32, which: i32) -> i32 {
+    if which == 1 {
         return autodiff.v_sum(c, autodiff.v_add(c, a, b))
     }
-    if cual == 2 {
+    if which == 2 {
         return autodiff.v_dot(c, autodiff.v_sub(c, a, b), b)
     }
-    if cual == 3 {
+    if which == 3 {
         return autodiff.v_dot(c, autodiff.v_mul(c, a, b), a)
     }
-    if cual == 4 {
+    if which == 4 {
         return autodiff.v_dot(c, autodiff.v_scale(c, a, 2.5), b)
     }
-    if cual == 5 {
+    if which == 5 {
         return autodiff.v_dot(c, autodiff.v_tanh(c, a), b)
     }
-    if cual == 6 {
+    if which == 6 {
         return autodiff.v_dot(c, autodiff.v_sigmoid(c, a), b)
     }
-    if cual == 7 {
+    if which == 7 {
         return autodiff.v_dot(c, autodiff.v_relu(c, a), b)
     }
-    if cual == 8 {
+    if which == 8 {
         return autodiff.v_dot(c, a, b)
     }
-    if cual == 9 {
+    if which == 9 {
         return autodiff.v_mse(c, a, b)
     }
     # y = tanh(W·a + bias); z = sigmoide(V·y); pérdida = ecm(z, b[0..2])
     let y = autodiff.v_tanh(c, autodiff.v_add(c, autodiff.v_matvec(c, w, a), bias))
     let z = autodiff.v_sigmoid(c, autodiff.v_matvec(c, v2, y))
-    let objetivo = autodiff.v_constant(c, [0.25, 0.75])
-    return autodiff.v_mse(c, z, objetivo)
+    let target = autodiff.v_constant(c, [0.25, 0.75])
+    return autodiff.v_mse(c, z, target)
 }
 
-fn nombre_de(k: i32) -> str {
-    if k == 1 { return "suma" }
-    if k == 2 { return "resta" }
+fn name_of(k: i32) -> str {
+    if k == 1 { return "add" }
+    if k == 2 { return "sub" }
     if k == 3 { return "mul" }
-    if k == 4 { return "escalar" }
+    if k == 4 { return "scale" }
     if k == 5 { return "tanh" }
-    if k == 6 { return "sigmoide" }
+    if k == 6 { return "sigmoid" }
     if k == 7 { return "relu" }
-    if k == 8 { return "punto" }
-    if k == 9 { return "ecm" }
-    return "red de dos capas"
+    if k == 8 { return "dot" }
+    if k == 9 { return "mse" }
+    return "two-layer net"
 }
 
-fn cargar(c: autodiff.Tape, v: Vec<f32>) -> Vec<i32> {
+fn load(c: autodiff.Tape, v: Vec<f32>) -> Vec<i32> {
     let mut ids: Vec<i32> = vec_new()
     let mut i = 0
     while i < v.len() {
@@ -80,7 +80,7 @@ fn cargar(c: autodiff.Tape, v: Vec<f32>) -> Vec<i32> {
     return ids
 }
 
-fn punto_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>) -> i32 {
+fn point_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>) -> i32 {
     let mut s = autodiff.mul(c, a[0], b[0])
     let mut i = 1
     while i < a.len() {
@@ -90,11 +90,11 @@ fn punto_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>) -> i32 {
     return s
 }
 
-fn matvec_s(c: autodiff.Tape, w: Vec<i32>, filas: i32, x: Vec<i32>) -> Vec<i32> {
+fn matvec_s(c: autodiff.Tape, w: Vec<i32>, rows: i32, x: Vec<i32>) -> Vec<i32> {
     let n = x.len()
     let mut r: Vec<i32> = vec_new()
     let mut f = 0
-    while f < filas {
+    while f < rows {
         let mut s = autodiff.mul(c, w[f * n], x[0])
         let mut j = 1
         while j < n {
@@ -107,11 +107,11 @@ fn matvec_s(c: autodiff.Tape, w: Vec<i32>, filas: i32, x: Vec<i32>) -> Vec<i32> 
     return r
 }
 
-fn armar_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>, w: Vec<i32>, bias: Vec<i32>, v2: Vec<i32>, cual: i32) -> i32 {
+fn build_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>, w: Vec<i32>, bias: Vec<i32>, v2: Vec<i32>, which: i32) -> i32 {
     let n = a.len()
     let mut r: Vec<i32> = vec_new()
     let mut i = 0
-    if cual == 1 {
+    if which == 1 {
         while i < n {
             r.push(autodiff.add(c, a[i], b[i]))
             i = i + 1
@@ -124,10 +124,10 @@ fn armar_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>, w: Vec<i32>, bias: Vec<i3
         }
         return s
     }
-    if cual == 8 {
-        return punto_s(c, a, b)
+    if which == 8 {
+        return point_s(c, a, b)
     }
-    if cual == 9 {
+    if which == 9 {
         let mut s = autodiff.square(c, autodiff.sub(c, a[0], b[0]))
         let mut k = 1
         while k < n {
@@ -136,27 +136,27 @@ fn armar_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>, w: Vec<i32>, bias: Vec<i3
         }
         return autodiff.scale(c, s, 1.0 / to_f64(n))
     }
-    if cual >= 2 and cual <= 7 {
+    if which >= 2 and which <= 7 {
         while i < n {
-            if cual == 2 {
+            if which == 2 {
                 r.push(autodiff.sub(c, a[i], b[i]))
-            } else if cual == 3 {
+            } else if which == 3 {
                 r.push(autodiff.mul(c, a[i], b[i]))
-            } else if cual == 4 {
+            } else if which == 4 {
                 r.push(autodiff.scale(c, a[i], 2.5))
-            } else if cual == 5 {
+            } else if which == 5 {
                 r.push(autodiff.tanh(c, a[i]))
-            } else if cual == 6 {
+            } else if which == 6 {
                 r.push(autodiff.sigmoid(c, a[i]))
             } else {
                 r.push(autodiff.relu(c, a[i]))
             }
             i = i + 1
         }
-        if cual == 3 {
-            return punto_s(c, r, a)
+        if which == 3 {
+            return point_s(c, r, a)
         }
-        return punto_s(c, r, b)
+        return point_s(c, r, b)
     }
     let wx = matvec_s(c, w, 3, a)
     let mut y: Vec<i32> = vec_new()
@@ -172,46 +172,46 @@ fn armar_s(c: autodiff.Tape, a: Vec<i32>, b: Vec<i32>, w: Vec<i32>, bias: Vec<i3
     return autodiff.scale(c, autodiff.add(c, e0, e1), 0.5)
 }
 
-fn comparar(t: testing.Test, cv: autodiff.TapeV, iv: i32, cs: autodiff.Tape, ids: Vec<i32>, que: str) {
+fn compare(t: testing.Test, cv: autodiff.TapeV, iv: i32, cs: autodiff.Tape, ids: Vec<i32>, that: str) {
     let mut k = 0
     while k < ids.len() {
         let gv = to_f64(autodiff.v_grad_at(cv, iv, k))
         let gs = autodiff.grad(cs, ids[k])
-        testing.check_near(t, gv, gs, 0.00002 * (1.0 + abs(gs)), que + " [" + to_str(k) + "]")
+        testing.check_near(t, gv, gs, 0.00002 * (1.0 + abs(gs)), that + " [" + to_str(k) + "]")
         k = k + 1
     }
 }
 
-fn probar(t: testing.Test, cual: i32, nombre: str, semilla: i32) {
-    let va = datos(4, semilla)
-    let vb = datos(4, semilla + 7)
-    let vw = datos(12, semilla + 13)
-    let vbias = datos(3, semilla + 19)
-    let vv = datos(6, semilla + 23)
+fn probe(t: testing.Test, which: i32, name: str, seed_value: i32) {
+    let va = data(4, seed_value)
+    let vb = data(4, seed_value + 7)
+    let vw = data(12, seed_value + 13)
+    let vbias = data(3, seed_value + 19)
+    let vv = data(6, seed_value + 23)
     let cv = autodiff.tape_v()
     let a = autodiff.v_variable(cv, va)
     let b = autodiff.v_variable(cv, vb)
     let w = autodiff.v_matrix(cv, 3, 4, vw)
     let bias = autodiff.v_variable(cv, vbias)
     let v2 = autodiff.v_matrix(cv, 2, 3, vv)
-    let rv = armar_v(cv, a, b, w, bias, v2, cual)
+    let rv = build_v(cv, a, b, w, bias, v2, which)
     autodiff.v_backward(cv, rv)
     let cs = autodiff.tape()
-    let sa = cargar(cs, va)
-    let sb = cargar(cs, vb)
-    let sw = cargar(cs, vw)
-    let sbias = cargar(cs, vbias)
-    let sv = cargar(cs, vv)
-    let rs = armar_s(cs, sa, sb, sw, sbias, sv, cual)
+    let sa = load(cs, va)
+    let sb = load(cs, vb)
+    let sw = load(cs, vw)
+    let sbias = load(cs, vbias)
+    let sv = load(cs, vv)
+    let rs = build_s(cs, sa, sb, sw, sbias, sv, which)
     autodiff.backward(cs, rs)
-    let valor = autodiff.value(cs, rs)
-    testing.check_near(t, to_f64(autodiff.v_value_at(cv, rv, 0)), valor, 0.00002 * (1.0 + abs(valor)), nombre + ": valor")
-    comparar(t, cv, a, cs, sa, nombre + ": d/da")
-    comparar(t, cv, b, cs, sb, nombre + ": d/db")
-    if cual == 0 {
-        comparar(t, cv, w, cs, sw, nombre + ": d/dW")
-        comparar(t, cv, bias, cs, sbias, nombre + ": d/dbias")
-        comparar(t, cv, v2, cs, sv, nombre + ": d/dV")
+    let value = autodiff.value(cs, rs)
+    testing.check_near(t, to_f64(autodiff.v_value_at(cv, rv, 0)), value, 0.00002 * (1.0 + abs(value)), name + ": valor")
+    compare(t, cv, a, cs, sa, name + ": d/da")
+    compare(t, cv, b, cs, sb, name + ": d/db")
+    if which == 0 {
+        compare(t, cv, w, cs, sw, name + ": d/dW")
+        compare(t, cv, bias, cs, sbias, name + ": d/dbias")
+        compare(t, cv, v2, cs, sv, name + ": d/dV")
     }
 }
 
@@ -241,7 +241,7 @@ fn main() -> i32 {
     while k < 10 {
         let mut s = 1
         while s <= 3 {
-            probar(t, k, nombre_de(k), s * 101)
+            probe(t, k, name_of(k), s * 101)
             s = s + 1
         }
         k = k + 1
@@ -250,50 +250,50 @@ fn main() -> i32 {
     testing.section(t, "aprender: una capa que separa dos clases")
     # entrada (x, y); clase 1 si x + y > 0. Pérdida: ecm de sigmoide(w·p + b).
     let cv = autodiff.tape_v()
-    let mut pesos: Vec<f32> = [0.0, 0.0]
-    let mut sesgo: Vec<f32> = [0.0]
-    let px = datos(40, 5)
-    let mut vuelta = 0
-    while vuelta < 60 {
+    let mut weights: Vec<f32> = [0.0, 0.0]
+    let mut bias: Vec<f32> = [0.0]
+    let px = data(40, 5)
+    let mut lap = 0
+    while lap < 60 {
         let mut i = 0
         while i < 20 {
             let a = px[2 * i]
             let b = px[2 * i + 1]
-            let mut clase: f32 = 0.0
+            let mut class: f32 = 0.0
             if a + b > 0.0 {
-                clase = 1.0
+                class = 1.0
             }
             autodiff.v_clear(cv)
-            let vw = autodiff.v_matrix(cv, 1, 2, pesos)
-            let vb = autodiff.v_variable(cv, sesgo)
-            let entrada = autodiff.v_constant(cv, [a, b])
-            let z = autodiff.v_sigmoid(cv, autodiff.v_add(cv, autodiff.v_matvec(cv, vw, entrada), vb))
-            let perdida = autodiff.v_mse(cv, z, autodiff.v_constant(cv, [clase]))
-            autodiff.v_backward(cv, perdida)
-            pesos = autodiff.v_step(cv, vw, 2.0)
-            sesgo = autodiff.v_step(cv, vb, 2.0)
+            let vw = autodiff.v_matrix(cv, 1, 2, weights)
+            let vb = autodiff.v_variable(cv, bias)
+            let input = autodiff.v_constant(cv, [a, b])
+            let z = autodiff.v_sigmoid(cv, autodiff.v_add(cv, autodiff.v_matvec(cv, vw, input), vb))
+            let loss = autodiff.v_mse(cv, z, autodiff.v_constant(cv, [class]))
+            autodiff.v_backward(cv, loss)
+            weights = autodiff.v_step(cv, vw, 2.0)
+            bias = autodiff.v_step(cv, vb, 2.0)
             i = i + 1
         }
-        vuelta = vuelta + 1
+        lap = lap + 1
     }
-    let mut bien = 0
+    let mut good = 0
     let mut i = 0
     while i < 20 {
         let a = px[2 * i]
         let b = px[2 * i + 1]
-        let z = pesos[0] * a + pesos[1] * b + sesgo[0]
+        let z = weights[0] * a + weights[1] * b + bias[0]
         if (z > 0.0) == (a + b > 0.0) {
-            bien = bien + 1
+            good = good + 1
         }
         i = i + 1
     }
-    testing.check(t, bien >= 19, "clasifica bien " + to_str(bien) + " de 20")
-    testing.check(t, pesos[0] > 0.0 and pesos[1] > 0.0, "los dos pesos quedan positivos")
+    testing.check(t, good >= 19, "clasifica bien " + to_str(good) + " de 20")
+    testing.check(t, weights[0] > 0.0 and weights[1] > 0.0, "los dos pesos quedan positivos")
 
     testing.section(t, "parámetros: lo mismo bit a bit que copiar los pesos")
-    let distintos = parametros_contra_copias(3, 5, 2, 40)
-    testing.check_eq_i32(t, distintos, 0, "3 x 5 x 2, 40 pasos: pesos y pérdidas iguales")
-    testing.check_eq_i32(t, parametros_contra_copias(16, 33, 1, 25), 0, "16 x 33 x 1, 25 pasos")
+    let different = params_against_copies(3, 5, 2, 40)
+    testing.check_eq_i32(t, different, 0, "3 x 5 x 2, 40 pasos: pesos y pérdidas iguales")
+    testing.check_eq_i32(t, params_against_copies(16, 33, 1, 25), 0, "16 x 33 x 1, 25 pasos")
 
     testing.section(t, "parámetros: v_reiniciar y las constantes")
     let cp = autodiff.tape_v()
@@ -322,7 +322,7 @@ fn main() -> i32 {
     testing.check_eq_i32(t, pw3, 0, "y se pueden volver a declarar")
 
     testing.section(t, "gradiente diferido: lo mismo bit a bit que armarlo entero")
-    testing.check_eq_i32(t, diferidos_contra_copias(5, 12), 0,
+    testing.check_eq_i32(t, deferred_against_copies(5, 12), 0,
                              "matriz usada dos veces, matriz usada una vez, sesgo, parámetro sin usar, entrada variable")
     let cd = autodiff.tape_v()
     let dw = autodiff.v_param(cd, 2, 3, [0.5, -1.0, 2.0, 0.0, 1.0, 1.0])
@@ -343,7 +343,7 @@ fn main() -> i32 {
     testing.check_eq_f64(t, to_f64(autodiff.v_value_at(cd, dw, 0)), 0.0, "v_aprender de un diferido: 0.5 - 0.5·1")
 
     testing.section(t, "reserva: reusar los vectores de un paso a otro da lo mismo")
-    testing.check_eq_i32(t, reuso_contra_cinta_nueva(16), 0,
+    testing.check_eq_i32(t, reuse_against_new_tape(16), 0,
                              "dos formas de red alternadas, con largos distintos, contra una cinta armada de cero")
     let cr = autodiff.tape_v()
     let rw = autodiff.v_param(cr, 1, 3, [1.0, 2.0, 3.0])
@@ -360,7 +360,7 @@ fn main() -> i32 {
     let rw2 = autodiff.v_param(cr, 1, 2, [7.0, 8.0])
     testing.check_eq_i32(t, rw2, 1, "un parámetro nuevo después de v_reiniciar toma el lugar de la reserva")
     testing.check_eq_f64(t, to_f64(autodiff.v_value_at(cr, rw2, 1)), 8.0, "con sus pesos")
-    testing.check_eq_i32(t, cero_negativo(), 0, "gradiente diferido con -0.0 en la entrada y en g: lo mismo que armarlo")
+    testing.check_eq_i32(t, negative_zero(), 0, "gradiente diferido con -0.0 en la entrada y en g: lo mismo que armarlo")
 
     return testing.finish(t)
 }
@@ -370,25 +370,25 @@ fn main() -> i32 {
 # (v_reiniciar) y con una que se arma de cero en cada paso (v_limpiar y los
 # parámetros declarados de nuevo con los pesos del paso anterior). Devuelve cuántos
 # números no son iguales bit a bit.
-fn reuso_contra_cinta_nueva(pasos: i32) -> i32 {
+fn reuse_against_new_tape(steps: i32) -> i32 {
     let cr = autodiff.tape_v()
-    let rw = autodiff.v_param(cr, 4, 3, datos(12, 51))
-    let rb = autodiff.v_param(cr, 1, 4, datos(4, 52))
+    let rw = autodiff.v_param(cr, 4, 3, data(12, 51))
+    let rb = autodiff.v_param(cr, 1, 4, data(4, 52))
     let cn = autodiff.tape_v()
-    let mut w = datos(12, 51)
-    let mut b = datos(4, 52)
-    let mut distintos = 0
-    let mut paso = 0
-    while paso < pasos {
-        let x = datos(3, 600 + paso)
-        let y = datos(4, 700 + paso)
+    let mut w = data(12, 51)
+    let mut b = data(4, 52)
+    let mut different = 0
+    let mut step = 0
+    while step < steps {
+        let x = data(3, 600 + step)
+        let y = data(4, 700 + step)
         autodiff.v_reset(cr)
         autodiff.v_clear(cn)
         let nw = autodiff.v_param(cn, 4, 3, w)
         let nb = autodiff.v_param(cn, 1, 4, b)
         let mut lr = 0
         let mut ln = 0
-        if paso % 2 == 0 {
+        if step % 2 == 0 {
             let rx = autodiff.v_constant(cr, x)
             let rh = autodiff.v_tanh(cr, autodiff.v_matvec(cr, rw, rx))
             let rs = autodiff.v_add(cr, rh, rb)
@@ -412,44 +412,44 @@ fn reuso_contra_cinta_nueva(pasos: i32) -> i32 {
         autodiff.v_backward(cr, lr)
         autodiff.v_backward(cn, ln)
         if autodiff.v_value_at(cr, lr, 0) != autodiff.v_value_at(cn, ln, 0) {
-            distintos = distintos + 1
+            different = different + 1
         }
-        distintos = distintos + distintos_de(autodiff.v_grad(cr, rw), autodiff.v_grad(cn, nw))
-        distintos = distintos + distintos_de(autodiff.v_grad(cr, rb), autodiff.v_grad(cn, nb))
+        different = different + different_of(autodiff.v_grad(cr, rw), autodiff.v_grad(cn, nw))
+        different = different + different_of(autodiff.v_grad(cr, rb), autodiff.v_grad(cn, nb))
         autodiff.v_learn(cr, 0.5)
         autodiff.v_learn(cn, 0.5)
         w = autodiff.v_value(cn, nw)
         b = autodiff.v_value(cn, nb)
-        paso = paso + 1
+        step = step + 1
     }
-    distintos = distintos + distintos_de(w, autodiff.v_value(cr, rw))
-    distintos = distintos + distintos_de(b, autodiff.v_value(cr, rb))
-    return distintos
+    different = different + different_of(w, autodiff.v_value(cr, rw))
+    different = different + different_of(b, autodiff.v_value(cr, rb))
+    return different
 }
 
-# Una red con los casos de un gradiente diferido, entrenada `pasos` pasos con copias
+# Una red con los casos de un gradiente diferido, entrenada `steps` pasos con copias
 # (v_matriz, v_variable, v_paso: todo armado entero) y con parámetros (v_parametro,
 # v_aprender): W de n x n usada dos veces (se arma entera), V de 1 x n usada una vez
 # (queda diferida), un sesgo b en una v_suma, U sin usar, y la entrada como
 # v_variable. Compara cada pérdida, cada gradiente (con v_gradiente, también de la
 # entrada), un número suelto con v_gradiente_en, v_paso de V, y los pesos del final.
 # Devuelve cuántos números no son iguales bit a bit.
-fn diferidos_contra_copias(n: i32, pasos: i32) -> i32 {
-    let mut w = datos(n * n, 31)
-    let mut vv = datos(n, 32)
-    let mut b = datos(n, 33)
-    let mut u = datos(4, 34)
+fn deferred_against_copies(n: i32, steps: i32) -> i32 {
+    let mut w = data(n * n, 31)
+    let mut vv = data(n, 32)
+    let mut b = data(n, 33)
+    let mut u = data(4, 34)
     let cp = autodiff.tape_v()
-    let pw = autodiff.v_param(cp, n, n, datos(n * n, 31))
-    let pv = autodiff.v_param(cp, 1, n, datos(n, 32))
-    let pb = autodiff.v_param(cp, 1, n, datos(n, 33))
-    let pu = autodiff.v_param(cp, 2, 2, datos(4, 34))
+    let pw = autodiff.v_param(cp, n, n, data(n * n, 31))
+    let pv = autodiff.v_param(cp, 1, n, data(n, 32))
+    let pb = autodiff.v_param(cp, 1, n, data(n, 33))
+    let pu = autodiff.v_param(cp, 2, 2, data(4, 34))
     let cc = autodiff.tape_v()
-    let mut distintos = 0
-    let mut paso = 0
-    while paso < pasos {
-        let x = datos(n, 300 + paso)
-        let y = datos(1, 400 + paso)
+    let mut different = 0
+    let mut step = 0
+    while step < steps {
+        let x = data(n, 300 + step)
+        let y = data(1, 400 + step)
         # con copias
         autodiff.v_clear(cc)
         let cw = autodiff.v_matrix(cc, n, n, w)
@@ -475,57 +475,57 @@ fn diferidos_contra_copias(n: i32, pasos: i32) -> i32 {
         let pl = autodiff.v_mse(cp, ps, py)
         autodiff.v_backward(cp, pl)
         if autodiff.v_value_at(cc, cl, 0) != autodiff.v_value_at(cp, pl, 0) {
-            distintos = distintos + 1
+            different = different + 1
         }
-        distintos = distintos + distintos_de(autodiff.v_grad(cc, cw), autodiff.v_grad(cp, pw))
-        distintos = distintos + distintos_de(autodiff.v_grad(cc, cv), autodiff.v_grad(cp, pv))
-        distintos = distintos + distintos_de(autodiff.v_grad(cc, cb), autodiff.v_grad(cp, pb))
-        distintos = distintos + distintos_de(autodiff.v_grad(cc, cu), autodiff.v_grad(cp, pu))
-        distintos = distintos + distintos_de(autodiff.v_grad(cc, cx), autodiff.v_grad(cp, px))
-        let k = paso % n
+        different = different + different_of(autodiff.v_grad(cc, cw), autodiff.v_grad(cp, pw))
+        different = different + different_of(autodiff.v_grad(cc, cv), autodiff.v_grad(cp, pv))
+        different = different + different_of(autodiff.v_grad(cc, cb), autodiff.v_grad(cp, pb))
+        different = different + different_of(autodiff.v_grad(cc, cu), autodiff.v_grad(cp, pu))
+        different = different + different_of(autodiff.v_grad(cc, cx), autodiff.v_grad(cp, px))
+        let k = step % n
         if autodiff.v_grad_at(cc, cv, k) != autodiff.v_grad_at(cp, pv, k) {
-            distintos = distintos + 1
+            different = different + 1
         }
-        distintos = distintos + distintos_de(autodiff.v_step(cc, cv, 0.25), autodiff.v_step(cp, pv, 0.25))
+        different = different + different_of(autodiff.v_step(cc, cv, 0.25), autodiff.v_step(cp, pv, 0.25))
         w = autodiff.v_step(cc, cw, 0.5)
         vv = autodiff.v_step(cc, cv, 0.5)
         b = autodiff.v_step(cc, cb, 0.5)
         u = autodiff.v_step(cc, cu, 0.5)
         autodiff.v_learn(cp, 0.5)
-        paso = paso + 1
+        step = step + 1
     }
-    distintos = distintos + distintos_de(w, autodiff.v_value(cp, pw))
-    distintos = distintos + distintos_de(vv, autodiff.v_value(cp, pv))
-    distintos = distintos + distintos_de(b, autodiff.v_value(cp, pb))
-    distintos = distintos + distintos_de(u, autodiff.v_value(cp, pu))
-    return distintos
+    different = different + different_of(w, autodiff.v_value(cp, pw))
+    different = different + different_of(vv, autodiff.v_value(cp, pv))
+    different = different + different_of(b, autodiff.v_value(cp, pb))
+    different = different + different_of(u, autodiff.v_value(cp, pu))
+    return different
 }
 
 # Entrena la misma red (entradas x ocultas x salidas, tanh y sigmoide, ecm) dos
-# veces, `pasos` pasos: copiando los pesos a la cinta en cada paso (v_matriz,
+# veces, `steps` pasos: copiando los pesos a la cinta en cada paso (v_matriz,
 # v_paso) y con parámetros (v_parametro, v_aprender). Devuelve cuántos números
 # (pérdidas de cada paso y pesos del final) no son iguales bit a bit.
-fn parametros_contra_copias(entradas: i32, ocultas: i32, salidas: i32, pasos: i32) -> i32 {
-    let mut w1 = datos(ocultas * entradas, 11)
-    let mut b1 = datos(ocultas, 12)
-    let mut w2 = datos(salidas * ocultas, 13)
-    let mut b2 = datos(salidas, 14)
+fn params_against_copies(inputs: i32, hidden_ones: i32, outputs: i32, steps: i32) -> i32 {
+    let mut w1 = data(hidden_ones * inputs, 11)
+    let mut b1 = data(hidden_ones, 12)
+    let mut w2 = data(outputs * hidden_ones, 13)
+    let mut b2 = data(outputs, 14)
     let cp = autodiff.tape_v()
-    let pw1 = autodiff.v_param(cp, ocultas, entradas, datos(ocultas * entradas, 11))
-    let pb1 = autodiff.v_param(cp, 1, ocultas, datos(ocultas, 12))
-    let pw2 = autodiff.v_param(cp, salidas, ocultas, datos(salidas * ocultas, 13))
-    let pb2 = autodiff.v_param(cp, 1, salidas, datos(salidas, 14))
+    let pw1 = autodiff.v_param(cp, hidden_ones, inputs, data(hidden_ones * inputs, 11))
+    let pb1 = autodiff.v_param(cp, 1, hidden_ones, data(hidden_ones, 12))
+    let pw2 = autodiff.v_param(cp, outputs, hidden_ones, data(outputs * hidden_ones, 13))
+    let pb2 = autodiff.v_param(cp, 1, outputs, data(outputs, 14))
     let cc = autodiff.tape_v()
-    let mut distintos = 0
-    let mut paso = 0
-    while paso < pasos {
-        let x = datos(entradas, 100 + paso)
-        let y = datos(salidas, 200 + paso)
+    let mut different = 0
+    let mut step = 0
+    while step < steps {
+        let x = data(inputs, 100 + step)
+        let y = data(outputs, 200 + step)
         # con copias
         autodiff.v_clear(cc)
-        let cw1 = autodiff.v_matrix(cc, ocultas, entradas, w1)
+        let cw1 = autodiff.v_matrix(cc, hidden_ones, inputs, w1)
         let cb1 = autodiff.v_variable(cc, b1)
-        let cw2 = autodiff.v_matrix(cc, salidas, ocultas, w2)
+        let cw2 = autodiff.v_matrix(cc, outputs, hidden_ones, w2)
         let cb2 = autodiff.v_variable(cc, b2)
         let cx = autodiff.v_constant(cc, x)
         let ch = autodiff.v_tanh(cc, autodiff.v_add(cc, autodiff.v_matvec(cc, cw1, cx), cb1))
@@ -547,20 +547,20 @@ fn parametros_contra_copias(entradas: i32, ocultas: i32, salidas: i32, pasos: i3
         autodiff.v_backward(cp, pl)
         autodiff.v_learn(cp, 0.5)
         if autodiff.v_value_at(cc, cl, 0) != autodiff.v_value_at(cp, pl, 0) {
-            distintos = distintos + 1
+            different = different + 1
         }
-        paso = paso + 1
+        step = step + 1
     }
-    distintos = distintos + distintos_de(w1, autodiff.v_value(cp, pw1))
-    distintos = distintos + distintos_de(b1, autodiff.v_value(cp, pb1))
-    distintos = distintos + distintos_de(w2, autodiff.v_value(cp, pw2))
-    distintos = distintos + distintos_de(b2, autodiff.v_value(cp, pb2))
-    return distintos
+    different = different + different_of(w1, autodiff.v_value(cp, pw1))
+    different = different + different_of(b1, autodiff.v_value(cp, pb1))
+    different = different + different_of(w2, autodiff.v_value(cp, pw2))
+    different = different + different_of(b2, autodiff.v_value(cp, pb2))
+    return different
 }
 
 # Cuántas posiciones de `a` y `b` no son iguales bit a bit (un largo distinto
 # cuenta como todas).
-fn distintos_de(a: Vec<f32>, b: Vec<f32>) -> i32 {
+fn different_of(a: Vec<f32>, b: Vec<f32>) -> i32 {
     if a.len() != b.len() {
         return a.len() + b.len()
     }
@@ -580,13 +580,13 @@ fn distintos_de(a: Vec<f32>, b: Vec<f32>) -> i32 {
 # pesos después del paso tienen que ser iguales bit a bit (también el signo de cada
 # cero). Devuelve cuántos números son distintos (comparando sus bits con 1/x para
 # separar +0.0 de -0.0).
-fn cero_negativo() -> i32 {
-    let menos_cero: f32 = -0.0
-    let x: Vec<f32> = [menos_cero, 1.0, menos_cero]
-    let pesos: Vec<f32> = [menos_cero, 0.5, 0.0, 2.0, menos_cero, -1.0]
-    let factor: Vec<f32> = [menos_cero, 3.0]
+fn negative_zero() -> i32 {
+    let zero_minus: f32 = -0.0
+    let x: Vec<f32> = [zero_minus, 1.0, zero_minus]
+    let weights: Vec<f32> = [zero_minus, 0.5, 0.0, 2.0, zero_minus, -1.0]
+    let factor: Vec<f32> = [zero_minus, 3.0]
     let cc = autodiff.tape_v()
-    let cw = autodiff.v_matrix(cc, 2, 3, pesos)
+    let cw = autodiff.v_matrix(cc, 2, 3, weights)
     let cx = autodiff.v_constant(cc, x)
     let cf = autodiff.v_constant(cc, factor)
     let cl = autodiff.v_sum(cc, autodiff.v_mul(cc, autodiff.v_matvec(cc, cw, cx), cf))
@@ -594,7 +594,7 @@ fn cero_negativo() -> i32 {
     let pc = autodiff.v_step(cc, cw, 0.5)
     let gc = autodiff.v_grad(cc, cw)
     let cp = autodiff.tape_v()
-    let pw = autodiff.v_param(cp, 2, 3, [menos_cero, 0.5, 0.0, 2.0, menos_cero, -1.0])
+    let pw = autodiff.v_param(cp, 2, 3, [zero_minus, 0.5, 0.0, 2.0, zero_minus, -1.0])
     let px = autodiff.v_constant(cp, x)
     let pf = autodiff.v_constant(cp, factor)
     let pl = autodiff.v_sum(cp, autodiff.v_mul(cp, autodiff.v_matvec(cp, pw, px), pf))

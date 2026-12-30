@@ -16,10 +16,10 @@ SCAR necesita Python 3.12 o más nuevo, y un compilador de C (gcc o clang) para
 compilar programas a binario. En la carpeta de SCAR:
 
 ```
-./instalar.sh
+./install.sh
 ```
 
-`instalar.sh` revisa que esté todo, dice qué falta si algo falta, y deja el
+`install.sh` revisa que esté todo, dice qué falta si algo falta, y deja el
 comando `scar` disponible desde cualquier carpeta. No instala nada del sistema
 por su cuenta ni pide contraseña. Para comprobarlo:
 
@@ -28,12 +28,12 @@ scar --version
 ```
 
 ```
-scar 0.7.1
+scar 0.8.0
 ```
 
 Las interfaces gráficas (capítulo 15) necesitan además SDL2, y las conexiones
 HTTPS necesitan libcurl. Si las quieres, instálalas y vuelve a correr
-`./instalar.sh`; en Debian o Ubuntu:
+`./install.sh`; en Debian o Ubuntu:
 
 ```
 sudo apt install libsdl2-dev libcurl4-openssl-dev
@@ -158,8 +158,8 @@ que no devuelve un texto sino un `Option<str>`: `Some(texto)` o `None`. Con
 ```scar
 fn main() -> i32 {
     match arg(0) {
-        Some(nombre) => {
-            print("Hola,", nombre)
+        Some(name) => {
+            print("Hola,", name)
             return 0
         }
         None => {

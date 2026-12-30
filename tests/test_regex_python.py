@@ -2,7 +2,7 @@
 
     python3 tests/test_regex_python.py
 
-Python inventa patrones y textos al azar y los escribe en casos.json; tests/regex_python.scar
+Python inventa patrones y textos al azar y los escribe en cases.json; tests/regex_python.scar
 los procesa con lib/regex y Python calcula lo mismo con `re`:
 
   - patrones armados con una gramática (literales, escapes, clases, \\d \\w \\s, anclas, grupos
@@ -44,7 +44,7 @@ except ImportError:  # Python < 3.11
     C = P = None
 
 LIT = ["a", "b", "c", "d", "1", "2", "_", " ", "-", "ñ", "é", "É", "α", "я", "٣", "A", "B", "x", "Z"]
-ESCLIT = ["\\.", "\\*", "\\+", "\\?", "\\(", "\\)", "\\[", "\\]", "\\{", "\\}", "\\|", "\\^", "\\$", "\\\\",
+ESC_LIT = ["\\.", "\\*", "\\+", "\\?", "\\(", "\\)", "\\[", "\\]", "\\{", "\\}", "\\|", "\\^", "\\$", "\\\\",
           "\\-", "\\n", "\\t", "\\x61", "\\u00f1", "\\101", "\\0", "\\/", "\\ "]
 CLASSES = ["[abc]", "[^abc]", "[a-c]", "[^a-c1]", "[a-cx-z]", "[\\d]", "[\\w-]", "[\\s,]", "[^\\d\\s]", "[a\\-z]",
           "[]a]", "[^]a]", "[-a]", "[a-]", "[\\b]", "[é-ñ]", "[α-ω]", "[а-я]", "[\\W]", "[\\D\\S]", "[.]", "[$^]",
@@ -69,7 +69,7 @@ class Ctx:
         self.names_ = []
         self.rare_one = False
         self.lits = []
-        self.usa_B = False
+        self.uses_b = False
         self.n = 0
 
 
@@ -86,7 +86,7 @@ def gen_cat(c, prof):
     return "".join(i[0] for i in items), all(i[1] for i in items)
 
 
-def gen_atomo(c, prof):
+def gen_atom(c, prof):
     r = c.rng
     x = r.random()
     if x < 0.40:
@@ -94,7 +94,7 @@ def gen_atomo(c, prof):
         c.lits.append(s)
         return s, False, True
     if x < 0.47:
-        return r.choice(ESCLIT), False, True
+        return r.choice(ESC_LIT), False, True
     if x < 0.55:
         return ".", False, True
     if x < 0.67:
@@ -104,7 +104,7 @@ def gen_atomo(c, prof):
     if x < 0.83:
         a = r.choice(ANCHORS)
         if a == "\\B":
-            c.usa_B = True
+            c.uses_b = True
         return a, True, False
     if prof >= 3:
         return r.choice(LIT), False, True
@@ -124,7 +124,7 @@ def gen_atomo(c, prof):
 
 
 def gen_item(c, prof):
-    s, nul, quant = gen_atomo(c, prof)
+    s, nul, quant = gen_atom(c, prof)
     if quant and c.rng.random() < 0.42:
         q = c.rng.choice(QUANT)
         mn = 0 if q in ("*", "?", "{,2}", "{0}", "{0,1}", "{0,2}") else 1
@@ -238,12 +238,12 @@ def cps(s):
     return ",".join(str(ord(c)) for c in s) if s else "_"
 
 
-def describe(m, ng, solo0=False):
+def describe(m, ng, only0=False):
     if m is None:
         return "NO"
     r = ["OK"]
     for j in range(ng + 1):
-        if solo0 and j > 0:
+        if only0 and j > 0:
             break
         a, b = m.span(j)
         r.append(f"{a},{b},{cps(m.group(j) or '')}")
@@ -262,7 +262,7 @@ def random_template(rng, names_):
 
 
 def random_cases(rng):
-    c = dict(comp=[], busq=[], todas=[], sub=[], split=[], escape=[])
+    c = {"comp": [], "searches": [], "all": [], "sub": [], "split": [], "escape": []}
     gen = []
     for _ in range(900):
         p, f, ctx = random_pattern(rng)
@@ -280,19 +280,19 @@ def random_cases(rng):
         c["comp"].append(dict(p=p, f=f))
         n_t = rng.choice([1, 1, 2, 3])
         texts = [random_text(rng, ctx.lits) for _ in range(n_t)]
-        if ctx.usa_B or "\\B" in p:
+        if ctx.uses_b or "\\B" in p:
             texts = [t if t else "a" for t in texts]
         rare_one = ctx.rare_one
         for t in texts:
-            mode_ = rng.choice(["buscar", "buscar", "desde", "match", "full"])
-            c["busq"].append(dict(p=p, f=f, t=t, modo=mode_, desde=rng.randrange(0, len(t) + 3), nombres=names_, raro=rare_one))
+            mode_ = rng.choice(["search", "search", "start_at", "match", "full"])
+            c["searches"].append({"p": p, "f": f, "t": t, "mode": mode_, "start_at": rng.randrange(0, len(t) + 3), "names": names_, "odd": rare_one})
         t = texts[0]
-        c["todas"].append(dict(p=p, f=f, t=t, raro=rare_one))
+        c["all"].append({"p": p, "f": f, "t": t, "odd": rare_one})
         if rng.random() < 0.6:
-            c["sub"].append(dict(p=p, f=f, t=t, tpl=random_template(rng, names_), lit=rng.choice(["", "#", "\\1", "ñ\\"]),
-                                 n=rng.choice([0, 0, 1, 2, 3]), raro=rare_one))
+            c["sub"].append({"p": p, "f": f, "t": t, "tpl": random_template(rng, names_), "lit": rng.choice(["", "#", "\\1", "ñ\\"]),
+                                 "n": rng.choice([0, 0, 1, 2, 3]), "odd": rare_one})
         if rng.random() < 0.6:
-            c["split"].append(dict(p=p, f=f, t=t, n=rng.choice([0, 0, 1, 2, 3]), raro=rare_one))
+            c["split"].append({"p": p, "f": f, "t": t, "n": rng.choice([0, 0, 1, 2, 3]), "odd": rare_one})
     # basura
     for _ in range(700):
         p = "".join(rng.choice(GARBAGE) for _ in range(rng.randrange(1, 9)))
@@ -302,7 +302,7 @@ def random_cases(rng):
             t = "".join(rng.choice("ab12.-*()[]{}|\\ \n") for _ in range(rng.randrange(0, 9)))
             if "\\B" in p and not t:
                 t = "a"
-            c["busq"].append(dict(p=p, f="", t=t, modo="buscar", desde=0, nombres=[], raro=True))
+            c["searches"].append({"p": p, "f": "", "t": t, "mode": "search", "start_at": 0, "names": [], "odd": True})
     for p in INVALID + UNSUPPORTED:
         c["comp"].append(dict(p=p, f=""))
     for _ in range(150):
@@ -338,34 +338,34 @@ def compare(cases, got):
             equal("C", k, "ERR", repr(p))
         else:
             equal("C", k, f"OK {pat.groups}", repr(p))
-    for k, d in enumerate(cases["busq"]):
+    for k, d in enumerate(cases["searches"]):
         pat = py_compiles(d["p"], d["f"])
         t = d["t"]
-        m = {"buscar": lambda: pat.search(t), "desde": lambda: pat.search(t, d["desde"]),
-             "match": lambda: pat.match(t), "full": lambda: pat.fullmatch(t)}[d["modo"]]()
-        esp = describe(m, pat.groups, d["raro"])
-        if m is not None and not d["raro"]:
-            for nom in d["nombres"]:
+        m = {"search": lambda: pat.search(t), "start_at": lambda: pat.search(t, d["start_at"]),
+             "match": lambda: pat.match(t), "full": lambda: pat.fullmatch(t)}[d["mode"]]()
+        esp = describe(m, pat.groups, d["odd"])
+        if m is not None and not d["odd"]:
+            for nom in d["names"]:
                 esp += f" @{nom}={pat.groupindex[nom]},{cps(m.group(nom) or '')}"
-        elif m is None or d["raro"]:
-            for nom in d["nombres"]:
+        elif m is None or d["odd"]:
+            for nom in d["names"]:
                 if m is not None:
                     pass
         g = got.get(("B", k))
         n += 1
-        if d["raro"]:
+        if d["odd"]:
             if g is None or g.split(" ")[:2] != esp.split(" ")[:2]:
-                errors_.append(f"B {k}: salió {g!r:.150} y se esperaba {esp!r:.150} (primer calce) {d['p']!r} {d['f']!r} {t!r} {d['modo']}")
+                errors_.append(f"B {k}: salió {g!r:.150} y se esperaba {esp!r:.150} (primer calce) {d['p']!r} {d['f']!r} {t!r} {d['mode']}")
         elif g != esp:
-            errors_.append(f"B {k}: salió {g!r:.150} y se esperaba {esp!r:.150} {d['p']!r} {d['f']!r} {t!r} {d['modo']}")
-    for k, d in enumerate(cases["todas"]):
+            errors_.append(f"B {k}: salió {g!r:.150} y se esperaba {esp!r:.150} {d['p']!r} {d['f']!r} {t!r} {d['mode']}")
+    for k, d in enumerate(cases["all"]):
         pat = py_compiles(d["p"], d["f"])
         t = d["t"]
         ms = list(pat.finditer(t))
-        parts = [str(len(ms))] + ["|" + describe(m, pat.groups, d["raro"]) for m in ms]
+        parts = [str(len(ms))] + ["|" + describe(m, pat.groups, d["odd"]) for m in ms]
         g = got.get(("T", k))
         n += 1
-        if d["raro"]:
+        if d["odd"]:
             esp = " ".join(parts)
             gg = (g or "").split(" ")
             ok = gg[:1] == esp.split(" ")[:1]
@@ -403,10 +403,10 @@ def main():
     if sys.version_info < (3, 11) or C is None:
         print("OK: lib/regex se omite (hace falta Python 3.11 o más nuevo)")
         return 0
-    rng = random.Random(int(os.environ.get("SCAR_SEMILLA", "20")))
+    rng = random.Random(int(os.environ.get("SCAR_TEST_SEED", "20")))
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f, ensure_ascii=False)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/regex_python.scar", "-o", binary],

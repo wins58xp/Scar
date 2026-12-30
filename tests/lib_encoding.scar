@@ -37,7 +37,7 @@ fn ok_txt(r: Result<str>) -> str {
     return "ERR"
 }
 
-fn correr(p: testing.Test) -> Result<i32> {
+fn run(p: testing.Test) -> Result<i32> {
     testing.section(p, "hexadecimal")
     testing.check_eq_str(p, encoding.hex(t("hola")), "686f6c61", "hex de hola")
     testing.check_eq_str(p, encoding.hex(encoding.empty()), "", "hex de nada")
@@ -51,10 +51,10 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_str(p, encoding.base64(t("fo")), "Zm8=", "RFC 4648: fo")
     testing.check_eq_str(p, encoding.base64(t("foo")), "Zm9v", "RFC 4648: foo")
     testing.check_eq_str(p, encoding.base64(t("foobar")), "Zm9vYmFy", "RFC 4648: foobar")
-    let raro = encoding.from_hex("fbff")?
-    testing.check_eq_str(p, encoding.base64(raro), "+/8=", "alfabeto normal")
-    testing.check_eq_str(p, encoding.base64_url(raro, true), "-_8=", "alfabeto de URL con relleno")
-    testing.check_eq_str(p, encoding.base64_url(raro, false), "-_8", "alfabeto de URL sin relleno")
+    let odd = encoding.from_hex("fbff")?
+    testing.check_eq_str(p, encoding.base64(odd), "+/8=", "alfabeto normal")
+    testing.check_eq_str(p, encoding.base64_url(odd, true), "-_8=", "alfabeto de URL con relleno")
+    testing.check_eq_str(p, encoding.base64_url(odd, false), "-_8", "alfabeto de URL sin relleno")
     testing.check_eq_str(p, ok_hex(encoding.from_base64("+/8=")), "fbff", "decodifica el alfabeto normal")
     testing.check_eq_str(p, ok_hex(encoding.from_base64_url("-_8")), "fbff", "decodifica el de URL sin relleno")
     testing.check_eq_str(p, ok_hex(encoding.from_base64("Zm9vYg==")), "666f6f62", "decodifica con relleno")
@@ -67,11 +67,11 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_str(p, encoding.sha256_hex(t("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "FIPS 180: vacío")
     testing.check_eq_str(p, encoding.sha256_hex(t("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "FIPS 180: abc")
     testing.check_eq_str(p, encoding.sha256_hex(t("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "FIPS 180: dos bloques")
-    let mut mil = ""
+    let mut thousand = ""
     for i in 0..100 {
-        mil = mil + "aaaaaaaaaa"
+        thousand = thousand + "aaaaaaaaaa"
     }
-    testing.check_eq_str(p, encoding.sha256_hex(t(mil)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3", "cien veces diez a (varios bloques)")
+    testing.check_eq_str(p, encoding.sha256_hex(t(thousand)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3", "cien veces diez a (varios bloques)")
     testing.check_eq_i32(p, encoding.size(encoding.sha256(t("x"))), 32, "32 bytes")
 
     testing.section(p, "SHA-1 y MD5")
@@ -82,17 +82,17 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_str(p, encoding.md5_hex(t("message digest")), "f96b697d7cb7938d525a2f31aaf161d0", "RFC 1321: message digest")
 
     testing.section(p, "HMAC")
-    let clave = encoding.from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")?
-    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha256", clave, t("Hi There"))), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", "RFC 4231, caso 1")
+    let key = encoding.from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")?
+    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha256", key, t("Hi There"))), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", "RFC 4231, caso 1")
     testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha256", t("Jefe"), t("what do ya want for nothing?"))), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "RFC 4231, caso 2")
     testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha1", t("Jefe"), t("what do ya want for nothing?"))), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", "RFC 2202 con SHA-1")
     testing.check_eq_str(p, ok_txt(encoding.hmac_hex("md5", t("Jefe"), t("what do ya want for nothing?"))), "750c783e6ab0b503eaa86e310a5db738", "RFC 2202 con MD5")
-    let larga = encoding.empty()
+    let long = encoding.empty()
     for i in 0..131 {
-        encoding.push(larga, 170)
+        encoding.push(long, 170)
     }
-    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha256", larga, t("Test Using Larger Than Block-Size Key - Hash Key First"))), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54", "RFC 4231, clave más larga que el bloque")
-    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha512", clave, t("x"))), "ERR", "algoritmo desconocido")
+    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha256", long, t("Test Using Larger Than Block-Size Key - Hash Key First"))), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54", "RFC 4231, clave más larga que el bloque")
+    testing.check_eq_str(p, ok_txt(encoding.hmac_hex("sha512", key, t("x"))), "ERR", "algoritmo desconocido")
     testing.check(p, encoding.equal(encoding.hmac_sha256(t("k"), t("m")), encoding.hmac("sha256", t("k"), t("m"))?), "hmac_sha256 es lo mismo que hmac")
     testing.check(p, encoding.equal(t("abc"), t("abd")) == false, "son_iguales distingue")
 
@@ -137,11 +137,11 @@ fn correr(p: testing.Test) -> Result<i32> {
 }
 
 fn main() -> i32 {
-    let p = testing.new("lib/codigos")
-    let r = correr(p)
+    let p = testing.new("lib/encoding")
+    let r = run(p)
     match r {
-        Ok(codigo) => {
-            return codigo
+        Ok(code) => {
+            return code
         }
         Err(e) => {
             print("ERROR:", e)

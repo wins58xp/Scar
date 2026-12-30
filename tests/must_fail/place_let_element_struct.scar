@@ -1,0 +1,19 @@
+# espera: es un lugar, no un valor
+struct N {
+    weight: f32
+    weights: Vec<f32>
+    name: str
+}
+fn use_it(n: N) -> f32 {
+    return n.weight
+}
+fn create() -> Vec<f32> {
+    return [1.0, 2.0]
+}
+fn main() {
+    let mut network: Vec<N> = vec_new()
+    network.push(N { weight: 1.0, weights: [1.0], name: "a" })
+    let mut m: Vec<Vec<f32>> = vec_new()
+    m.push([1.0])
+    let p = network[0]
+}

@@ -114,6 +114,11 @@ programa que ya anduvo bien sin `--fast`: un error ahí deja de ser un panic
 con su mensaje y pasa a ser un resultado equivocado o un programa que se cae.
 Una división por cero sigue siendo un panic.
 
+Entre los dos está `scar build --wrap`: los desbordes de enteros dan la vuelta,
+como con `--fast` (es la revisión que más cuesta en las cuentas largas), pero un
+índice fuera de rango sigue siendo un panic que dice el archivo y la línea. Es el
+modo para un programa pesado que todavía se está probando.
+
 
 ## 12.5 Si falta algo
 

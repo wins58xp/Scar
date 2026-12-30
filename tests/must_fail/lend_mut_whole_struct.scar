@@ -1,0 +1,7 @@
+# espera: 'c' tiene adentro a 'c.px', que está prestado con 'mut'
+struct C { w: i32  px: Vec<i32> }
+task paints(px: Vec<i32>, c: C) { px.fill(c.w) }
+fn main() {
+    let c = C { w: 2, px: [1, 2] }
+    lend mut c.px { spawn paints(c.px[0..1], c) }
+}

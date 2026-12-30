@@ -2,46 +2,46 @@
 #
 #   scar run tutorial/08_ownership.scar
 
-struct Pedido {
-    numero: i32
-    cliente: str
+struct Request {
+    number: i32
+    client: str
 }
 
 # devolver entrega la propiedad a quien llama
-fn nuevo_pedido(n: i32, cliente: str) -> Pedido {
-    return Pedido { numero: n, cliente: cliente }
+fn new_request(n: i32, client: str) -> Request {
+    return Request { number: n, client: client }
 }
 
 # recibir prestado: el pedido sigue siendo de quien llama
-fn describir(p: Pedido) -> str {
-    return "#" + to_str(p.numero) + " para " + p.cliente
+fn describe(p: Request) -> str {
+    return "#" + to_str(p.number) + " para " + p.client
 }
 
 # un Vec se entrega a la función (se mueve); para seguir usándolo, la función
 # lo devuelve. El pedido también se queda en la cola: en quien llama, se movió.
-fn encolar(cola: Vec<Pedido>, p: Pedido) -> Vec<Pedido> {
-    cola.push(p)
-    return cola
+fn enqueue(queue: Vec<Request>, p: Request) -> Vec<Request> {
+    queue.push(p)
+    return queue
 }
 
 fn main() {
-    let mut cola: Vec<Pedido> = vec_new()
+    let mut queue: Vec<Request> = vec_new()
 
-    let p = nuevo_pedido(1, "Ana")
-    print("creado:", describir(p))     # prestado: p sigue siendo nuestro
-    cola = encolar(cola, p)             # desde acá, el dueño es la cola
-    # print(describir(p))               # error: p ya se movió
+    let p = new_request(1, "Ana")
+    print("creado:", describe(p))     # prestado: p sigue siendo nuestro
+    queue = enqueue(queue, p)             # desde acá, el dueño es la cola
+    # print(describe(p))               # error: p ya se movió
 
     # un pedido nuevo en cada vuelta: nada se mueve dos veces
     for i in 2..5 {
-        let q = nuevo_pedido(i, "cliente " + to_str(i))
-        cola = encolar(cola, q)
+        let q = new_request(i, "cliente " + to_str(i))
+        queue = enqueue(queue, q)
     }
-    print("en la cola:", cola.len())
+    print("en la cola:", queue.len())
 
     # sacar sin copiar: replace devuelve el que estaba, y desde ahí es nuestro
-    let primero = cola.replace(0, nuevo_pedido(0, "(vacío)"))
-    print("atiendo:", describir(primero))
+    let first = queue.replace(0, new_request(0, "(vacío)"))
+    print("atiendo:", describe(first))
 
     # al terminar main, la cola y todo lo que guarda se liberan solos
 }

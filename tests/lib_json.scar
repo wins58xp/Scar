@@ -10,15 +10,15 @@
 use "testing"
 use "json"
 
-fn error_de(texto: str) -> str {
-    let r = json.parse(texto)
+fn error_of(text: str) -> str {
+    let r = json.parse(text)
     if r.is_err() {
         return r.err()
     }
     return "(sin error)"
 }
 
-fn correr(t: testing.Test) -> Result<i32> {
+fn run(t: testing.Test) -> Result<i32> {
     testing.section(t, "leer y buscar por ruta")
     let d = json.parse("{\"sismos\": [{\"lugar\": \"Calama\", \"mag\": 2.9, \"prof\": 110, \"revisado\": true, \"nota\": null}, {\"lugar\": \"Ovalle\", \"mag\": 4.1}], \"fuente\": \"GEOFON\", \"vacio\": {}, \"lista\": []}")?
     testing.check_eq_str(t, json.get_str(d, "sismos.0.lugar"), "Calama", "texto con ruta")
@@ -28,12 +28,12 @@ fn correr(t: testing.Test) -> Result<i32> {
     testing.check_eq_i64(t, json.get_int(d, "sismos.1.mag"), 4, "entero de un decimal se trunca")
     testing.check(t, json.get_bool(d, "sismos.0.revisado"), "booleano true")
     testing.check(t, json.get_bool(d, "sismos.1.revisado") == false, "booleano que falta es false")
-    testing.check_eq_str(t, json.kind(d, "sismos"), "arreglo", "tipo arreglo")
-    testing.check_eq_str(t, json.kind(d, ""), "objeto", "tipo de la raíz")
-    testing.check_eq_str(t, json.kind(d, "sismos.0.nota"), "nulo", "tipo nulo")
-    testing.check_eq_str(t, json.kind(d, "sismos.0.mag"), "numero", "tipo numero")
-    testing.check_eq_str(t, json.kind(d, "fuente"), "texto", "tipo texto")
-    testing.check_eq_str(t, json.kind(d, "sismos.0.revisado"), "booleano", "tipo booleano")
+    testing.check_eq_str(t, json.kind(d, "sismos"), "array", "tipo arreglo")
+    testing.check_eq_str(t, json.kind(d, ""), "object", "tipo de la raíz")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.nota"), "null", "tipo nulo")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.mag"), "number", "tipo numero")
+    testing.check_eq_str(t, json.kind(d, "fuente"), "string", "tipo texto")
+    testing.check_eq_str(t, json.kind(d, "sismos.0.revisado"), "boolean", "tipo booleano")
     testing.check_eq_str(t, json.kind(d, "no.esta"), "", "tipo de lo que no existe")
     testing.check_eq_i32(t, json.length(d, "sismos"), 2, "largo de un arreglo")
     testing.check_eq_i32(t, json.length(d, "sismos.0"), 5, "largo de un objeto")
@@ -82,31 +82,31 @@ fn correr(t: testing.Test) -> Result<i32> {
     testing.check_eq_str(t, json.get_str(n, "lugar"), "Ovalle", "poner una clave repetida la reemplaza")
     testing.check_eq_str(t, json.key(n, "", 0), "lugar", "y la deja en su lugar")
     testing.check_eq_i32(t, json.length(n, ""), 6, "sin claves de más")
-    let vuelta = json.parse(json.write(n))?
-    testing.check_eq_str(t, json.write(vuelta), json.write(n), "escribir y leer da lo mismo")
+    let lap = json.parse(json.write(n))?
+    testing.check_eq_str(t, json.write(lap), json.write(n), "escribir y leer da lo mismo")
     testing.check_eq_i32(t, json.set_str(n, json.node(n, "prof"), "x", "y"), 0 - 1, "no se pone dentro de un número o texto")
 
     testing.section(t, "errores")
-    testing.check_eq_str(t, error_de("{\"a\": 1,}"), "JSON: se esperaba el nombre de un campo en el byte 8", "coma de más")
-    testing.check(t, error_de("[1, 2").len() > 0, "arreglo sin cerrar")
-    testing.check(t, error_de("{\"a\" 1}").len() > 0, "falta ':'")
-    testing.check(t, error_de("[01]").len() > 0, "cero a la izquierda")
-    testing.check(t, error_de("\"sin cerrar").len() > 0, "texto sin cerrar")
-    testing.check(t, error_de("\"a\nb\"").len() > 0, "salto de línea sin escapar")
-    testing.check(t, error_de("[NaN]").len() > 0, "NaN no es JSON")
-    testing.check(t, error_de("[1] 2").len() > 0, "sobra texto")
-    testing.check(t, error_de("").len() > 0, "vacío")
-    testing.check_eq_str(t, error_de("[1] x"), "JSON: sobra texto en el byte 4", "sobra texto: dónde")
-    testing.check_eq_str(t, error_de("  [ ]  "), "(sin error)", "espacios alrededor valen")
-    let hondo = json.parse("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
-    testing.check(t, hondo.is_err(), "más de 64 niveles de profundidad se rechaza")
+    testing.check_eq_str(t, error_of("{\"a\": 1,}"), "JSON: se esperaba el nombre de un campo en el byte 8", "coma de más")
+    testing.check(t, error_of("[1, 2").len() > 0, "arreglo sin cerrar")
+    testing.check(t, error_of("{\"a\" 1}").len() > 0, "falta ':'")
+    testing.check(t, error_of("[01]").len() > 0, "cero a la izquierda")
+    testing.check(t, error_of("\"sin cerrar").len() > 0, "texto sin cerrar")
+    testing.check(t, error_of("\"a\nb\"").len() > 0, "salto de línea sin escapar")
+    testing.check(t, error_of("[NaN]").len() > 0, "NaN no es JSON")
+    testing.check(t, error_of("[1] 2").len() > 0, "sobra texto")
+    testing.check(t, error_of("").len() > 0, "vacío")
+    testing.check_eq_str(t, error_of("[1] x"), "JSON: sobra texto en el byte 4", "sobra texto: dónde")
+    testing.check_eq_str(t, error_of("  [ ]  "), "(sin error)", "espacios alrededor valen")
+    let deep = json.parse("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
+    testing.check(t, deep.is_err(), "más de 64 niveles de profundidad se rechaza")
 
     return Ok(testing.finish(t))
 }
 
 fn main() -> i32 {
     let t = testing.new("lib/json")
-    let r = correr(t)
+    let r = run(t)
     if r.is_err() {
         print("ERROR:", r.err())
         return 1

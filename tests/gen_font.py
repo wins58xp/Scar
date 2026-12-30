@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera native/scarfuente.h: la fuente de texto de scarsdl.
+"""Genera native/scarfont.h: la fuente de texto de scarsdl.
 
 SCAR dibuja texto con una fuente propia ya rasterizada, embebida en la
 librería: no depende de SDL_ttf ni de una fuente instalada en la máquina que
@@ -20,8 +20,8 @@ Formato: por tamaño, el alto de línea, la línea de base y una tabla de glifos
 línea, posición en el arreglo de alfa). El alfa (cuánto tapa cada píxel, con
 suavizado) se guarda en 4 bits por píxel, dos píxeles por byte.
 
-Uso:  python3 tests/gen_font.py [ruta.ttf]           (scarfuente.h)
-      python3 tests/gen_font.py --mono [ruta.ttf]    (scarfuente_mono.h, de ancho fijo)
+Uso:  python3 tests/gen_font.py [ruta.ttf]           (scarfont.h)
+      python3 tests/gen_font.py --mono [ruta.ttf]    (scarfont_mono.h, de ancho fijo)
 """
 import os
 import sys
@@ -56,8 +56,8 @@ LICENSE = """\
  * (Texto completo de la licencia: https://dejavu-fonts.github.io/License.html)"""
 
 
-def glyphs(tam, path_):
-    f = ImageFont.truetype(path_, tam)
+def glyphs(size, path_):
+    f = ImageFont.truetype(path_, size)
     asc, desc = f.getmetrics()
     output = []
     for cp in CODES:
@@ -78,8 +78,8 @@ def glyphs(tam, path_):
 def tables(sizes, path_, prefix_):
     """Las líneas de C con los glifos de cada tamaño, y la lista de ScarFuente."""
     lines_, fonts = [], []
-    for tam in sizes:
-        asc, desc, gs = glyphs(tam, path_)
+    for size in sizes:
+        asc, desc, gs = glyphs(size, path_)
         nib = []
         table = []
         for cp, av, w, h, dx, dy, alpha in gs:
@@ -89,16 +89,16 @@ def tables(sizes, path_, prefix_):
         if len(nib) % 2:
             nib.append(0)
         data_ = [nib[i] | (nib[i + 1] << 4) for i in range(0, len(nib), 2)]
-        lines_.append(f"static const ScarGlifo {prefix_}glifos_{tam}[] = {{")
+        lines_.append(f"static const ScarGlyph {prefix_}glyphs_{size}[] = {{")
         for i in range(0, len(table), 8):
             lines_.append("    " + ",".join(table[i:i + 8]) + ",")
         lines_.append("};")
-        lines_.append(f"static const uint8_t {prefix_}alfa_{tam}[] = {{")
+        lines_.append(f"static const uint8_t {prefix_}alpha_{size}[] = {{")
         for i in range(0, len(data_), 24):
             lines_.append("    " + ",".join(str(b) for b in data_[i:i + 24]) + ",")
         lines_.append("};")
         lines_.append("")
-        fonts.append(f"{{{tam},{asc + desc},{asc},{prefix_}glifos_{tam},{prefix_}alfa_{tam}}}")
+        fonts.append(f"{{{size},{asc + desc},{asc},{prefix_}glyphs_{size},{prefix_}alpha_{size}}}")
     return lines_, fonts
 
 
@@ -106,33 +106,33 @@ def main():
     mono = "--mono" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if mono:
-        # La fuente de ancho fijo para editores de código: native/scarfuente_mono.h. Va aparte para
-        # no cambiar los glifos de scarfuente.h (que usa toda la librería gráfica).
+        # La fuente de ancho fijo para editores de código: native/scarfont_mono.h. Va aparte para
+        # no cambiar los glifos de scarfont.h (que usa toda la librería gráfica).
         path_ = args[0] if args else MONO_TTF
         lic = LICENSE.replace("DejaVu Sans", "DejaVu Sans Mono")
-        lines_ = ["/* native/scarfuente_mono.h -- GENERADO por tests/gen_font.py --mono; no editar a mano.",
-                  " *", lic, " *", " * Los mismos glifos que scarfuente.h (mismo orden), de ancho fijo. Hay que incluir",
-                  " * scarfuente.h antes que este archivo.", " */", ""]
+        lines_ = ["/* native/scarfont_mono.h -- GENERADO por tests/gen_font.py --mono; no editar a mano.",
+                  " *", lic, " *", " * Los mismos glifos que scarfont.h (mismo orden), de ancho fijo. Hay que incluir",
+                  " * scarfont.h antes que este archivo.", " */", ""]
         body_, fonts = tables(MONO_SIZES, path_, "scar_mono_")
         lines_ += body_
-        lines_.append(f"#define SCAR_MONO_NTAMANOS {len(MONO_SIZES)}")
-        lines_.append("static const ScarFuente scar_fuentes_mono[] = {" + ", ".join(fonts) + "};")
-        dest_ = os.path.join(ROOT_DIR, "native", "scarfuente_mono.h")
+        lines_.append(f"#define SCAR_MONO_NSIZES {len(MONO_SIZES)}")
+        lines_.append("static const ScarFont scar_fonts_mono[] = {" + ", ".join(fonts) + "};")
+        dest_ = os.path.join(ROOT_DIR, "native", "scarfont_mono.h")
         with open(dest_, "w", encoding="utf-8") as f:
             f.write("\n".join(lines_) + "\n")
         print(f"{dest_}: {len(MONO_SIZES)} tamaños, {len(CODES)} glifos cada uno")
         return
     path_ = args[0] if args else TTF
-    lines_ = ["/* native/scarfuente.h -- GENERADO por tests/gen_font.py; no editar a mano.",
+    lines_ = ["/* native/scarfont.h -- GENERADO por tests/gen_font.py; no editar a mano.",
               " *", LICENSE, " */", "#include <stdint.h>", "",
-              "typedef struct { uint16_t cp; uint8_t avance, w, h; int8_t dx, dy; uint32_t pos; } ScarGlifo;",
-              "typedef struct { uint8_t tam, alto, base; const ScarGlifo *glifos; const uint8_t *alfa; } ScarFuente;",
-              f"#define SCAR_FUENTE_NGLIFOS {len(CODES)}", ""]
+              "typedef struct { uint16_t cp; uint8_t advance, w, h; int8_t dx, dy; uint32_t pos; } ScarGlyph;",
+              "typedef struct { uint8_t size, height, base; const ScarGlyph *glyphs; const uint8_t *alpha; } ScarFont;",
+              f"#define SCAR_FONT_NGLYPHS {len(CODES)}", ""]
     body_, fonts = tables(SIZES, path_, "scar_")
     lines_ += body_
-    lines_.append(f"#define SCAR_FUENTE_NTAMANOS {len(SIZES)}")
-    lines_.append("static const ScarFuente scar_fuentes[] = {" + ", ".join(fonts) + "};")
-    dest_ = os.path.join(ROOT_DIR, "native", "scarfuente.h")
+    lines_.append(f"#define SCAR_FONT_NSIZES {len(SIZES)}")
+    lines_.append("static const ScarFont scar_fonts[] = {" + ", ".join(fonts) + "};")
+    dest_ = os.path.join(ROOT_DIR, "native", "scarfont.h")
     with open(dest_, "w", encoding="utf-8") as f:
         f.write("\n".join(lines_) + "\n")
     print(f"{dest_}: {len(SIZES)} tamaños, {len(CODES)} glifos cada uno")

@@ -53,7 +53,7 @@ from type_checker import BUILTIN_NAMES
 from types_ import TypeAnn
 
 ARRAY, TABLE = "A", "k"
-VAR, FN, STRUCT, CAMPO, FN_GENERICA, STRUCT_GENERICO, ENUM = "v", "f", "S", "c", "g", "G", "E"
+VAR, FN, STRUCT, FIELD, GENERIC_FN, GENERIC_STRUCT, ENUM = "v", "f", "S", "c", "g", "G", "E"
 
 # fn que el codegen reconoce por su nombre: no se renombra.
 _FN_NO_PREFIX = frozenset({"main"})
@@ -119,7 +119,7 @@ class CNames:
         parts = self._split(c_name)
         return c_name if parts is None else parts[0]
 
-    _RE_PALABRA = re.compile(r"\b[A-Za-z_]\w*\b")
+    _WORD_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 
     def unprotect(self, text):
         """Devuelve un mensaje (p. ej. un error de compilación) con los
@@ -127,7 +127,7 @@ class CNames:
         def change(m):
             parts = self._split(m.group(0))
             return m.group(0) if parts is None else parts[0] + parts[1]
-        return self._RE_PALABRA.sub(change, text)
+        return self._WORD_RE.sub(change, text)
 
 
 def protect(program):
@@ -135,11 +135,11 @@ def protect(program):
     prog = copy.deepcopy(program)
     names = CNames()
     # nombre del usuario -> clase
-    structs = {it.name: STRUCT_GENERICO if it.type_params else STRUCT
+    structs = {it.name: GENERIC_STRUCT if it.type_params else STRUCT
                for it in prog.items if isinstance(it, StructDecl)}
     # un enum es un tipo como un struct, con su propia clase de nombre
     structs.update({it.name: ENUM for it in prog.items if isinstance(it, EnumDecl)})
-    fns = {it.name: FN_GENERICA if it.type_params else FN
+    fns = {it.name: GENERIC_FN if it.type_params else FN
            for it in prog.items
            if isinstance(it, FnDecl) and it.name not in _FN_NO_PREFIX}
     externs = {it.name for it in prog.items if isinstance(it, ExternFnDecl)}
@@ -180,7 +180,7 @@ class _Renamer:
         return self._c(self.structs[name], name)
 
     def field_c(self, name):
-        return self._c(CAMPO, name)
+        return self._c(FIELD, name)
 
     def rename_type(self, ty):
         if not isinstance(ty, TypeAnn) or id(ty) in self.seen_set:

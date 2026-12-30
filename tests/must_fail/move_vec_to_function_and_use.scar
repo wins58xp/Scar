@@ -1,0 +1,13 @@
+# espera: uso de 'w' después de haber sido
+# stay() guarda el Vec en otro: lo recibe movido, así que
+# quien llama ya no lo tiene
+fn stay(v: Vec<i32>) -> Vec<Vec<i32>> {
+    let mut all: Vec<Vec<i32>> = vec_new()
+    all.push(v)
+    return all
+}
+fn main() {
+    let w = [1, 2, 3]
+    print(stay(w).len())
+    print(w.len())
+}

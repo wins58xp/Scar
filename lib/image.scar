@@ -58,26 +58,26 @@ struct Bytes {
 }
 
 fn _le16(d: Bytes, i: i32) -> i32 {
-    return _byte_de(d, i) | (_byte_de(d, i + 1) << 8)
+    return _byte_of(d, i) | (_byte_of(d, i + 1) << 8)
 }
 
 fn _le32(d: Bytes, i: i32) -> i32 {
-    return _byte_de(d, i) | (_byte_de(d, i + 1) << 8) | (_byte_de(d, i + 2) << 16) | (_byte_de(d, i + 3) << 24)
+    return _byte_of(d, i) | (_byte_of(d, i + 1) << 8) | (_byte_of(d, i + 2) << 16) | (_byte_of(d, i + 3) << 24)
 }
 
-fn _byte_de(d: Bytes, i: i32) -> i32 {
+fn _byte_of(d: Bytes, i: i32) -> i32 {
     return d.b.get(i).unwrap_or(0)
 }
 
 # ---- guardar ---------------------------------------------------------------------
 
-fn _encabezado(b: Vec<i32>, tam_archivo: i32, desde_pixeles: i32) -> Vec<i32> {
+fn _heading(b: Vec<i32>, file_size: i32, from_pixels: i32) -> Vec<i32> {
     let mut v = b
     v.push(66)          # 'B'
     v.push(77)          # 'M'
-    v = _u32(v, tam_archivo)
+    v = _u32(v, file_size)
     v = _u32(v, 0)
-    v = _u32(v, desde_pixeles)
+    v = _u32(v, from_pixels)
     return v
 }
 
@@ -85,17 +85,17 @@ fn _encabezado(b: Vec<i32>, tam_archivo: i32, desde_pixeles: i32) -> Vec<i32> {
 fn to_bmp(l: canvas.Canvas) -> Vec<i32> {
     let w = canvas.width(l)
     let h = canvas.height(l)
-    let fila = ((w * 3 + 3) / 4) * 4
-    let datos = fila * h
-    let mut v: Vec<i32> = vec_new(54 + datos)
-    v = _encabezado(v, 54 + datos, 54)
+    let row = ((w * 3 + 3) / 4) * 4
+    let data = row * h
+    let mut v: Vec<i32> = vec_new(54 + data)
+    v = _heading(v, 54 + data, 54)
     v = _u32(v, 40)         # BITMAPINFOHEADER
     v = _u32(v, w)
     v = _u32(v, h)          # positivo: la primera fila guardada es la de abajo
     v = _u16(v, 1)          # planos
     v = _u16(v, 24)
     v = _u32(v, 0)          # BI_RGB
-    v = _u32(v, datos)
+    v = _u32(v, data)
     v = _u32(v, 2835)       # 72 puntos por pulgada
     v = _u32(v, 2835)
     v = _u32(v, 0)
@@ -108,7 +108,7 @@ fn to_bmp(l: canvas.Canvas) -> Vec<i32> {
             v.push(canvas.channel_g(p))
             v.push(canvas.channel_r(p))
         }
-        for k in 0..fila - w * 3 {
+        for k in 0..row - w * 3 {
             v.push(0)
         }
         y = y - 1
@@ -120,16 +120,16 @@ fn to_bmp(l: canvas.Canvas) -> Vec<i32> {
 fn to_bmp32(l: canvas.Canvas) -> Vec<i32> {
     let w = canvas.width(l)
     let h = canvas.height(l)
-    let datos = w * 4 * h
-    let mut v: Vec<i32> = vec_new(122 + datos)
-    v = _encabezado(v, 122 + datos, 122)
+    let data = w * 4 * h
+    let mut v: Vec<i32> = vec_new(122 + data)
+    v = _heading(v, 122 + data, 122)
     v = _u32(v, 108)        # BITMAPV4HEADER
     v = _u32(v, w)
     v = _u32(v, h)
     v = _u16(v, 1)
     v = _u16(v, 32)
     v = _u32(v, 3)          # BI_BITFIELDS
-    v = _u32(v, datos)
+    v = _u32(v, data)
     v = _u32(v, 2835)
     v = _u32(v, 2835)
     v = _u32(v, 0)
@@ -156,46 +156,46 @@ fn to_bmp32(l: canvas.Canvas) -> Vec<i32> {
     return v
 }
 
-fn _escribir(ruta: str, bytes: Vec<i32>) -> Result<i32> {
-    let f = file_open(ruta, "w")?
+fn _write(path: str, bytes: Vec<i32>) -> Result<i32> {
+    let f = file_open(path, "w")?
     f.write_bytes(bytes)?
     f.close()
     return Ok(bytes.len())
 }
 
 # Guarda l como BMP de 24 bits; devuelve cuántos bytes escribió.
-fn save_bmp(l: canvas.Canvas, ruta: str) -> Result<i32> {
-    return _escribir(ruta, to_bmp(l))
+fn save_bmp(l: canvas.Canvas, path: str) -> Result<i32> {
+    return _write(path, to_bmp(l))
 }
 
 # Guarda l como BMP de 32 bits con alfa; devuelve cuántos bytes escribió.
-fn save_bmp32(l: canvas.Canvas, ruta: str) -> Result<i32> {
-    return _escribir(ruta, to_bmp32(l))
+fn save_bmp32(l: canvas.Canvas, path: str) -> Result<i32> {
+    return _write(path, to_bmp32(l))
 }
 
 # ---- leer -----------------------------------------------------------------------
 
 # Todos los bytes de un archivo.
-fn read_bytes(ruta: str) -> Result<Vec<i32>> {
-    let f = file_open(ruta, "r")?
-    let mut todo: Vec<i32> = vec_new()
-    let mut sigue = true
-    while sigue {
-        let trozo = f.read_bytes(65536)?
-        let n = trozo.len()
+fn read_bytes(path: str) -> Result<Vec<i32>> {
+    let f = file_open(path, "r")?
+    let mut all: Vec<i32> = vec_new()
+    let mut continues = true
+    while continues {
+        let chunk = f.read_bytes(65536)?
+        let n = chunk.len()
         if n == 0 {
-            sigue = false
+            continues = false
         }
         for i in 0..n {
-            todo.push(trozo.get(i).unwrap_or(0))
+            all.push(chunk.get(i).unwrap_or(0))
         }
     }
     f.close()
-    return Ok(todo)
+    return Ok(all)
 }
 
 # Cuántos ceros tiene la máscara a la derecha y cuántos unos seguidos.
-fn _corrimiento(m: i32) -> i32 {
+fn _shift(m: i32) -> i32 {
     if m == 0 {
         return 0
     }
@@ -206,11 +206,11 @@ fn _corrimiento(m: i32) -> i32 {
     return k
 }
 
-fn _ancho_mascara(m: i32) -> i32 {
+fn _mask_width(m: i32) -> i32 {
     if m == 0 {
         return 0
     }
-    let k = _corrimiento(m)
+    let k = _shift(m)
     let mut n = 0
     while k + n < 32 and (m >> (k + n)) & 1 == 1 {
         n = n + 1
@@ -219,18 +219,18 @@ fn _ancho_mascara(m: i32) -> i32 {
 }
 
 # El canal que dice la máscara, llevado a 0..255.
-fn _canal(p: i32, m: i32, defecto: i32) -> i32 {
+fn _channel(p: i32, m: i32, default: i32) -> i32 {
     if m == 0 {
-        return defecto
+        return default
     }
-    let k = _corrimiento(m)
-    let n = _ancho_mascara(m)
-    let tope = if n >= 31 { 2147483647 } else { (1 << n) - 1 }
-    let v = (p >> k) & tope
+    let k = _shift(m)
+    let n = _mask_width(m)
+    let max_cap = if n >= 31 { 2147483647 } else { (1 << n) - 1 }
+    let v = (p >> k) & max_cap
     if n == 8 {
         return v
     }
-    return to_i32(floor(to_f64(v) * 255.0 / to_f64(tope) + 0.5))
+    return to_i32(floor(to_f64(v) * 255.0 / to_f64(max_cap) + 0.5))
 }
 
 # La imagen de los bytes de un BMP. Como toda fn que recibe un Vec, se queda
@@ -238,10 +238,10 @@ fn _canal(p: i32, m: i32, defecto: i32) -> i32 {
 fn from_bmp(bytes: Vec<i32>) -> Result<canvas.Canvas> {
     let d = Bytes { b: bytes }
     let n = d.b.len()
-    if n < 26 or _byte_de(d, 0) != 66 or _byte_de(d, 1) != 77 {
+    if n < 26 or _byte_of(d, 0) != 66 or _byte_of(d, 1) != 77 {
         return Err("imagen: no es un BMP (no empieza con 'BM')")
     }
-    let desde = _le32(d, 10)
+    let start_at = _le32(d, 10)
     let dib = _le32(d, 14)
     if dib < 40 {
         return Err("imagen: BMP con encabezado de OS/2 (" + to_str(dib) + " bytes) todavía no")
@@ -250,13 +250,13 @@ fn from_bmp(bytes: Vec<i32>) -> Result<canvas.Canvas> {
         return Err("imagen: BMP cortado (el encabezado no entra)")
     }
     let w = _le32(d, 18)
-    let h_crudo = _le32(d, 22)
+    let h_raw = _le32(d, 22)
     let bpp = _le16(d, 28)
     let comp = _le32(d, 30)
-    let de_arriba = h_crudo < 0
-    let h = abs(h_crudo)
+    let of_up = h_raw < 0
+    let h = abs(h_raw)
     if w <= 0 or h == 0 {
-        return Err("imagen: BMP sin píxeles (" + to_str(w) + " x " + to_str(h_crudo) + ")")
+        return Err("imagen: BMP sin píxeles (" + to_str(w) + " x " + to_str(h_raw) + ")")
     }
     if bpp != 24 and bpp != 32 {
         return Err("imagen: BMP de " + to_str(bpp) + " bits todavía no (solo 24 y 32)")
@@ -278,23 +278,23 @@ fn from_bmp(bytes: Vec<i32>) -> Result<canvas.Canvas> {
     } else if comp != 0 {
         return Err("imagen: BMP comprimido (método " + to_str(comp) + ") todavía no")
     }
-    let por_pixel = bpp / 8
-    let fila = ((w * por_pixel + 3) / 4) * 4
-    if desde < 0 or desde + fila * (h - 1) + w * por_pixel > n {
+    let by_pixel = bpp / 8
+    let row = ((w * by_pixel + 3) / 4) * 4
+    if start_at < 0 or start_at + row * (h - 1) + w * by_pixel > n {
         return Err("imagen: BMP cortado (faltan píxeles)")
     }
     let l = canvas.new(w, h, 0)
     for y in 0..h {
-        let fila_archivo = if de_arriba { y } else { h - 1 - y }
-        let base = desde + fila_archivo * fila
+        let file_row = if of_up { y } else { h - 1 - y }
+        let base = start_at + file_row * row
         for x in 0..w {
-            let i = base + x * por_pixel
+            let i = base + x * by_pixel
             if bpp == 24 {
-                canvas.set(l, x, y, canvas.color(_byte_de(d, i + 2), _byte_de(d, i + 1), _byte_de(d, i)))
+                canvas.set(l, x, y, canvas.color(_byte_of(d, i + 2), _byte_of(d, i + 1), _byte_of(d, i)))
             } else {
                 let p = _le32(d, i)
-                canvas.set(l, x, y, canvas.color_alpha(_canal(p, mr, 0), _canal(p, mg, 0), _canal(p, mb, 0),
-                                                     _canal(p, ma, 255)))
+                canvas.set(l, x, y, canvas.color_alpha(_channel(p, mr, 0), _channel(p, mg, 0), _channel(p, mb, 0),
+                                                     _channel(p, ma, 255)))
             }
         }
     }
@@ -302,8 +302,8 @@ fn from_bmp(bytes: Vec<i32>) -> Result<canvas.Canvas> {
 }
 
 # Lee un BMP de 24 o 32 bits.
-fn load_bmp(ruta: str) -> Result<canvas.Canvas> {
-    let bytes = read_bytes(ruta)?
+fn load_bmp(path: str) -> Result<canvas.Canvas> {
+    let bytes = read_bytes(path)?
     return from_bmp(bytes)
 }
 
@@ -319,18 +319,18 @@ fn _be32(v: Vec<i32>, n: i32) -> Vec<i32> {
 }
 
 # Agrega un chunk (largo, tipo, datos, CRC del tipo y los datos) al PNG.
-fn _chunk(png: zlib.Bytes, tipo: str, datos: Vec<i32>) {
-    let d = zlib.Bytes { v: datos }
+fn _chunk(png: zlib.Bytes, kind: str, data: Vec<i32>) {
+    let d = zlib.Bytes { v: data }
     let n = d.v.len()
     png.v = _be32(png.v, n)
-    let desde = png.v.len()
+    let start_at = png.v.len()
     for i in 0..4 {
-        png.v.push(ord(tipo[i]))
+        png.v.push(ord(kind[i]))
     }
     for i in 0..n {
         png.v.push(d.v.get(i).unwrap_or(0))
     }
-    png.v = _be32(png.v, zlib.crc32_range(png, desde, png.v.len()))
+    png.v = _be32(png.v, zlib.crc32_range(png, start_at, png.v.len()))
 }
 
 fn _paeth(a: i32, b: i32, c: i32) -> i32 {
@@ -348,11 +348,11 @@ fn _paeth(a: i32, b: i32, c: i32) -> i32 {
 }
 
 # El byte i de la fila con el filtro f (bpp: bytes por píxel).
-fn _filtrado(f: i32, fila: zlib.Bytes, previa: zlib.Bytes, i: i32, bpp: i32) -> i32 {
-    let x = fila.v.get(i).unwrap_or(0)
-    let a = if i >= bpp { fila.v.get(i - bpp).unwrap_or(0) } else { 0 }
-    let b = previa.v.get(i).unwrap_or(0)
-    let c = if i >= bpp { previa.v.get(i - bpp).unwrap_or(0) } else { 0 }
+fn _filtered(f: i32, row: zlib.Bytes, previous: zlib.Bytes, i: i32, bpp: i32) -> i32 {
+    let x = row.v.get(i).unwrap_or(0)
+    let a = if i >= bpp { row.v.get(i - bpp).unwrap_or(0) } else { 0 }
+    let b = previous.v.get(i).unwrap_or(0)
+    let c = if i >= bpp { previous.v.get(i - bpp).unwrap_or(0) } else { 0 }
     let pred = if f == 0 { 0 } else if f == 1 { a } else if f == 2 { b } else if f == 3 { (a + b) / 2 } else { _paeth(a, b, c) }
     return (x - pred) & 255
 }
@@ -361,55 +361,55 @@ fn _filtrado(f: i32, fila: zlib.Bytes, previa: zlib.Bytes, i: i32, bpp: i32) -> 
 fn to_png(l: canvas.Canvas) -> Vec<i32> {
     let w = canvas.width(l)
     let h = canvas.height(l)
-    let mut con_alfa = false
+    let mut with_alpha = false
     for y in 0..h {
         for x in 0..w {
             if canvas.channel_a(canvas.get(l, x, y)) != 255 {
-                con_alfa = true
+                with_alpha = true
             }
         }
     }
-    let bpp = if con_alfa { 4 } else { 3 }
-    let crudo: Vec<i32> = vec_new(h * (w * bpp + 1))
-    let datos = zlib.Bytes { v: crudo }
-    let previa = zlib.Bytes { v: vec_new(w * bpp) }
+    let bpp = if with_alpha { 4 } else { 3 }
+    let raw: Vec<i32> = vec_new(h * (w * bpp + 1))
+    let data = zlib.Bytes { v: raw }
+    let previous = zlib.Bytes { v: vec_new(w * bpp) }
     for i in 0..w * bpp {
-        previa.v.push(0)
+        previous.v.push(0)
     }
-    let fila = zlib.Bytes { v: vec_new(w * bpp) }
+    let row = zlib.Bytes { v: vec_new(w * bpp) }
     for y in 0..h {
-        while fila.v.len() > 0 {
-            fila.v.pop()
+        while row.v.len() > 0 {
+            row.v.pop()
         }
         for x in 0..w {
             let p = canvas.get(l, x, y)
-            fila.v.push(canvas.channel_r(p))
-            fila.v.push(canvas.channel_g(p))
-            fila.v.push(canvas.channel_b(p))
-            if con_alfa {
-                fila.v.push(canvas.channel_a(p))
+            row.v.push(canvas.channel_r(p))
+            row.v.push(canvas.channel_g(p))
+            row.v.push(canvas.channel_b(p))
+            if with_alpha {
+                row.v.push(canvas.channel_a(p))
             }
         }
         # el filtro que deja la menor suma de |byte| (como bytes con signo)
-        let mut mejor = 0
-        let mut mejor_suma = 0 - 1
+        let mut best = 0
+        let mut best_sum = 0 - 1
         for f in 0..5 {
-            let mut suma = 0
+            let mut total_sum = 0
             for i in 0..w * bpp {
-                let v = _filtrado(f, fila, previa, i, bpp)
-                suma = suma + (if v < 128 { v } else { 256 - v })
+                let v = _filtered(f, row, previous, i, bpp)
+                total_sum = total_sum + (if v < 128 { v } else { 256 - v })
             }
-            if mejor_suma < 0 or suma < mejor_suma {
-                mejor = f
-                mejor_suma = suma
+            if best_sum < 0 or total_sum < best_sum {
+                best = f
+                best_sum = total_sum
             }
         }
-        datos.v.push(mejor)
+        data.v.push(best)
         for i in 0..w * bpp {
-            datos.v.push(_filtrado(mejor, fila, previa, i, bpp))
+            data.v.push(_filtered(best, row, previous, i, bpp))
         }
         for i in 0..w * bpp {
-            previa.v.set(i, fila.v.get(i).unwrap_or(0))
+            previous.v.set(i, row.v.get(i).unwrap_or(0))
         }
     }
     let png = zlib.Bytes { v: [137, 80, 78, 71, 13, 10, 26, 10] }
@@ -417,37 +417,37 @@ fn to_png(l: canvas.Canvas) -> Vec<i32> {
     ihdr = _be32(ihdr, w)
     ihdr = _be32(ihdr, h)
     ihdr.push(8)                            # bits por canal
-    ihdr.push(if con_alfa { 6 } else { 2 }) # RGBA o RGB
+    ihdr.push(if with_alpha { 6 } else { 2 }) # RGBA o RGB
     ihdr.push(0)                            # compresión: DEFLATE
     ihdr.push(0)                            # filtros por fila
     ihdr.push(0)                            # sin entrelazar
     _chunk(png, "IHDR", ihdr)
-    let mut crudos: Vec<i32> = vec_new(datos.v.len())
-    for i in 0..datos.v.len() {
-        crudos.push(datos.v.get(i).unwrap_or(0))
+    let mut raw_items: Vec<i32> = vec_new(data.v.len())
+    for i in 0..data.v.len() {
+        raw_items.push(data.v.get(i).unwrap_or(0))
     }
-    _chunk(png, "IDAT", zlib.compress(crudos))
+    _chunk(png, "IDAT", zlib.compress(raw_items))
     _chunk(png, "IEND", vec_new())
-    let mut salida: Vec<i32> = vec_new(png.v.len())
+    let mut output: Vec<i32> = vec_new(png.v.len())
     for i in 0..png.v.len() {
-        salida.push(png.v.get(i).unwrap_or(0))
+        output.push(png.v.get(i).unwrap_or(0))
     }
-    return salida
+    return output
 }
 
 # Guarda l como PNG; devuelve cuántos bytes escribió.
-fn save_png(l: canvas.Canvas, ruta: str) -> Result<i32> {
-    return _escribir(ruta, to_png(l))
+fn save_png(l: canvas.Canvas, path: str) -> Result<i32> {
+    return _write(path, to_png(l))
 }
 
-fn _be32_de(d: Bytes, i: i32) -> i32 {
-    return (_byte_de(d, i) << 24) | (_byte_de(d, i + 1) << 16) | (_byte_de(d, i + 2) << 8) | _byte_de(d, i + 3)
+fn _be32_of(d: Bytes, i: i32) -> i32 {
+    return (_byte_of(d, i) << 24) | (_byte_of(d, i + 1) << 16) | (_byte_of(d, i + 2) << 8) | _byte_of(d, i + 3)
 }
 
-fn _tipo_chunk(d: Bytes, i: i32) -> str {
+fn _kind_chunk(d: Bytes, i: i32) -> str {
     let mut t = ""
     for k in 0..4 {
-        let c = _byte_de(d, i + k)
+        let c = _byte_of(d, i + k)
         t = t + (if c >= 32 and c < 127 { chr(c) } else { "?" })
     }
     return t
@@ -458,134 +458,134 @@ fn _tipo_chunk(d: Bytes, i: i32) -> str {
 fn from_png(bytes: Vec<i32>) -> Result<canvas.Canvas> {
     let d = Bytes { b: bytes }
     let n = d.b.len()
-    let firma = [137, 80, 78, 71, 13, 10, 26, 10]
+    let signature = [137, 80, 78, 71, 13, 10, 26, 10]
     for i in 0..8 {
-        if _byte_de(d, i) != firma.get(i).unwrap_or(0) {
+        if _byte_of(d, i) != signature.get(i).unwrap_or(0) {
             return Err("imagen: no es un PNG (la firma no coincide)")
         }
     }
     # una copia para el CRC (zlib.crc32_range presta un zlib.Bytes)
-    let mut copia: Vec<i32> = vec_new(n)
+    let mut copy: Vec<i32> = vec_new(n)
     for i in 0..n {
-        copia.push(_byte_de(d, i))
+        copy.push(_byte_of(d, i))
     }
-    let todo = zlib.Bytes { v: copia }
+    let all = zlib.Bytes { v: copy }
     let mut w = 0
     let mut h = 0
-    let mut tipo_color = 0 - 1
-    let mut paleta: Vec<i32> = vec_new()
+    let mut color_kind = 0 - 1
+    let mut palette: Vec<i32> = vec_new()
     let mut trns: Vec<i32> = vec_new()
     let mut idat: Vec<i32> = vec_new()
     let mut pos = 8
-    let mut fin = false
-    let mut vio_ihdr = false
-    while not fin {
+    let mut end = false
+    let mut saw_ihdr = false
+    while not end {
         if pos + 12 > n {
             return Err("imagen: PNG cortado (falta el chunk IEND)")
         }
-        let largo = _be32_de(d, pos)
-        let tipo = _tipo_chunk(d, pos + 4)
-        if largo < 0 or pos + 12 + largo > n {
-            return Err("imagen: PNG cortado (el chunk " + tipo + " no entra)")
+        let length = _be32_of(d, pos)
+        let kind = _kind_chunk(d, pos + 4)
+        if length < 0 or pos + 12 + length > n {
+            return Err("imagen: PNG cortado (el chunk " + kind + " no entra)")
         }
-        let crc = _be32_de(d, pos + 8 + largo)
-        if zlib.crc32_range(todo, pos + 4, pos + 8 + largo) != crc {
-            return Err("imagen: PNG dañado (el CRC del chunk " + tipo + " no coincide)")
+        let crc = _be32_of(d, pos + 8 + length)
+        if zlib.crc32_range(all, pos + 4, pos + 8 + length) != crc {
+            return Err("imagen: PNG dañado (el CRC del chunk " + kind + " no coincide)")
         }
         let dat = pos + 8
-        if tipo == "IHDR" {
-            w = _be32_de(d, dat)
-            h = _be32_de(d, dat + 4)
-            let prof = _byte_de(d, dat + 8)
-            tipo_color = _byte_de(d, dat + 9)
-            if _byte_de(d, dat + 10) != 0 or _byte_de(d, dat + 11) != 0 {
+        if kind == "IHDR" {
+            w = _be32_of(d, dat)
+            h = _be32_of(d, dat + 4)
+            let prof = _byte_of(d, dat + 8)
+            color_kind = _byte_of(d, dat + 9)
+            if _byte_of(d, dat + 10) != 0 or _byte_of(d, dat + 11) != 0 {
                 return Err("imagen: PNG con un método de compresión o de filtro desconocido")
             }
-            if _byte_de(d, dat + 12) != 0 {
+            if _byte_of(d, dat + 12) != 0 {
                 return Err("imagen: PNG entrelazado (Adam7) todavía no")
             }
             if prof != 8 {
                 return Err("imagen: PNG de " + to_str(prof) + " bits por canal todavía no (solo 8)")
             }
-            if tipo_color != 0 and tipo_color != 2 and tipo_color != 3 and tipo_color != 4 and tipo_color != 6 {
-                return Err("imagen: PNG con tipo de color " + to_str(tipo_color) + " inválido")
+            if color_kind != 0 and color_kind != 2 and color_kind != 3 and color_kind != 4 and color_kind != 6 {
+                return Err("imagen: PNG con tipo de color " + to_str(color_kind) + " inválido")
             }
             if w <= 0 or h <= 0 {
                 return Err("imagen: PNG sin píxeles")
             }
-            vio_ihdr = true
-        } else if tipo == "PLTE" {
-            for k in 0..largo {
-                paleta.push(_byte_de(d, dat + k))
+            saw_ihdr = true
+        } else if kind == "PLTE" {
+            for k in 0..length {
+                palette.push(_byte_of(d, dat + k))
             }
-        } else if tipo == "tRNS" {
-            for k in 0..largo {
-                trns.push(_byte_de(d, dat + k))
+        } else if kind == "tRNS" {
+            for k in 0..length {
+                trns.push(_byte_of(d, dat + k))
             }
-        } else if tipo == "IDAT" {
-            for k in 0..largo {
-                idat.push(_byte_de(d, dat + k))
+        } else if kind == "IDAT" {
+            for k in 0..length {
+                idat.push(_byte_of(d, dat + k))
             }
-        } else if tipo == "IEND" {
-            fin = true
+        } else if kind == "IEND" {
+            end = true
         }
-        pos = pos + 12 + largo
+        pos = pos + 12 + length
     }
-    if not vio_ihdr {
+    if not saw_ihdr {
         return Err("imagen: PNG sin IHDR")
     }
-    let crudo = zlib.decompress(idat)?
-    let bpp = if tipo_color == 0 or tipo_color == 3 { 1 } else if tipo_color == 4 { 2 } else if tipo_color == 2 { 3 } else { 4 }
-    let ancho_fila = w * bpp
-    if crudo.len() != h * (ancho_fila + 1) {
-        return Err("imagen: PNG con " + to_str(crudo.len()) + " bytes de imagen, se esperaban "
-                   + to_str(h * (ancho_fila + 1)))
+    let raw = zlib.decompress(idat)?
+    let bpp = if color_kind == 0 or color_kind == 3 { 1 } else if color_kind == 4 { 2 } else if color_kind == 2 { 3 } else { 4 }
+    let row_width = w * bpp
+    if raw.len() != h * (row_width + 1) {
+        return Err("imagen: PNG con " + to_str(raw.len()) + " bytes de imagen, se esperaban "
+                   + to_str(h * (row_width + 1)))
     }
-    if tipo_color == 3 and paleta.len() == 0 {
+    if color_kind == 3 and palette.len() == 0 {
         return Err("imagen: PNG con paleta pero sin PLTE")
     }
-    let c = zlib.Bytes { v: crudo }
+    let c = zlib.Bytes { v: raw }
     # sacar los filtros, fila por fila, en el lugar
     for y in 0..h {
-        let base = y * (ancho_fila + 1)
+        let base = y * (row_width + 1)
         let f = c.v.get(base).unwrap_or(0)
         if f > 4 {
             return Err("imagen: PNG con un filtro inválido (" + to_str(f) + ") en la fila " + to_str(y))
         }
-        for i in 0..ancho_fila {
+        for i in 0..row_width {
             let p = base + 1 + i
             let a = if i >= bpp { c.v.get(p - bpp).unwrap_or(0) } else { 0 }
-            let b = if y > 0 { c.v.get(p - ancho_fila - 1).unwrap_or(0) } else { 0 }
-            let cc = if y > 0 and i >= bpp { c.v.get(p - ancho_fila - 1 - bpp).unwrap_or(0) } else { 0 }
+            let b = if y > 0 { c.v.get(p - row_width - 1).unwrap_or(0) } else { 0 }
+            let cc = if y > 0 and i >= bpp { c.v.get(p - row_width - 1 - bpp).unwrap_or(0) } else { 0 }
             let pred = if f == 0 { 0 } else if f == 1 { a } else if f == 2 { b } else if f == 3 { (a + b) / 2 } else { _paeth(a, b, cc) }
             c.v.set(p, (c.v.get(p).unwrap_or(0) + pred) & 255)
         }
     }
     let l = canvas.new(w, h, 0)
     let tp = zlib.Bytes { v: trns }
-    let pal = zlib.Bytes { v: paleta }
+    let pal = zlib.Bytes { v: palette }
     for y in 0..h {
-        let base = y * (ancho_fila + 1) + 1
+        let base = y * (row_width + 1) + 1
         for x in 0..w {
             let i = base + x * bpp
             let v0 = c.v.get(i).unwrap_or(0)
-            if tipo_color == 0 {
+            if color_kind == 0 {
                 let a = if tp.v.len() >= 2 and v0 == tp.v.get(1).unwrap_or(0 - 1) { 0 } else { 255 }
                 canvas.set(l, x, y, canvas.color_alpha(v0, v0, v0, a))
-            } else if tipo_color == 2 {
+            } else if color_kind == 2 {
                 let g = c.v.get(i + 1).unwrap_or(0)
                 let b = c.v.get(i + 2).unwrap_or(0)
                 let a = if tp.v.len() >= 6 and v0 == tp.v.get(1).unwrap_or(0 - 1) and g == tp.v.get(3).unwrap_or(0 - 1)
                             and b == tp.v.get(5).unwrap_or(0 - 1) { 0 } else { 255 }
                 canvas.set(l, x, y, canvas.color_alpha(v0, g, b, a))
-            } else if tipo_color == 3 {
+            } else if color_kind == 3 {
                 if v0 * 3 + 2 >= pal.v.len() {
                     return Err("imagen: PNG con un índice de paleta fuera de la paleta")
                 }
                 let a = if v0 < tp.v.len() { tp.v.get(v0).unwrap_or(255) } else { 255 }
                 canvas.set(l, x, y, canvas.color_alpha(pal.v.get(v0 * 3).unwrap_or(0), pal.v.get(v0 * 3 + 1).unwrap_or(0),
                                                      pal.v.get(v0 * 3 + 2).unwrap_or(0), a))
-            } else if tipo_color == 4 {
+            } else if color_kind == 4 {
                 canvas.set(l, x, y, canvas.color_alpha(v0, v0, v0, c.v.get(i + 1).unwrap_or(0)))
             } else {
                 canvas.set(l, x, y, canvas.color_alpha(v0, c.v.get(i + 1).unwrap_or(0), c.v.get(i + 2).unwrap_or(0),
@@ -597,7 +597,7 @@ fn from_png(bytes: Vec<i32>) -> Result<canvas.Canvas> {
 }
 
 # Lee un PNG (ver arriba qué tipos).
-fn load_png(ruta: str) -> Result<canvas.Canvas> {
-    let bytes = read_bytes(ruta)?
+fn load_png(path: str) -> Result<canvas.Canvas> {
+    let bytes = read_bytes(path)?
     return from_png(bytes)
 }

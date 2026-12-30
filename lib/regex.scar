@@ -44,7 +44,7 @@
 #   - Las mayúsculas/minúsculas con (?i) se igualan en ASCII, Latin-1, Latin extendido A,
 #     griego y cirílico (no en el resto del Unicode, ni las rarezas como la ß o la K del kelvin).
 #   - Las posiciones son de caracteres (puntos de código), igual que en Python.
-#   - Un grupo que no participó da "" en `grupo` (en Python da None); `hay_grupo` lo distingue.
+#   - Un grupo que no participó da "" en `group` (en Python da None); `has_group` lo distingue.
 #
 # Probada contra `re` de Python.
 
@@ -85,7 +85,7 @@ struct Subject {
 # Mayúsculas y minúsculas (las letras que cubre la lib, ver arriba)
 # ---------------------------------------------------------------------------
 
-fn _baja(c: i32) -> i32 {
+fn _low(c: i32) -> i32 {
     if c < 65 {
         return c
     }
@@ -134,7 +134,7 @@ fn _baja(c: i32) -> i32 {
     return c
 }
 
-fn _sube(c: i32) -> i32 {
+fn _rises(c: i32) -> i32 {
     if c < 97 {
         return c
     }
@@ -188,32 +188,32 @@ fn _sube(c: i32) -> i32 {
 # un patrón que las usa. Los números van como diferencias en hexadecimal.
 # ---------------------------------------------------------------------------
 
-fn _decodificar(t: str) -> Vec<i32> {
+fn _decode(t: str) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     let n = t.len()
-    let mut acum = 0
+    let mut acc = 0
     let mut v = 0
-    let mut en_numero = false
+    let mut in_number = false
     let mut i = 0
     while i < n {
         let c = ord(t[i])
         if c == 32 {
-            if en_numero {
-                acum = acum + v
-                r.push(acum)
+            if in_number {
+                acc = acc + v
+                r.push(acc)
                 v = 0
-                en_numero = false
+                in_number = false
             }
         } else {
             let d = if c >= 97 { c - 87 } else { c - 48 }
             v = v * 16 + d
-            en_numero = true
+            in_number = true
         }
         i = i + 1
     }
-    if en_numero {
-        acum = acum + v
-        r.push(acum)
+    if in_number {
+        acc = acc + v
+        r.push(acc)
     }
     return r
 }
@@ -273,17 +273,17 @@ fn _txt_decimal() -> str {
 # ---- FIN DE LAS TABLAS ----
 
 # Búsqueda binaria en los rangos de \w (palabra = true) o de \d.
-fn _en_tabla(p: Regex, palabra: bool, c: i32) -> bool {
-    let n = if palabra { p.tw.len() } else { p.td.len() }
+fn _in_table(p: Regex, word: bool, c: i32) -> bool {
+    let n = if word { p.tw.len() } else { p.td.len() }
     let mut lo = 0
     let mut hi = n / 2 - 1
     while lo <= hi {
         let mid = (lo + hi) / 2
-        let desde = if palabra { p.tw.get(2 * mid).unwrap_or(0) } else { p.td.get(2 * mid).unwrap_or(0) }
-        let hasta = if palabra { p.tw.get(2 * mid + 1).unwrap_or(0) } else { p.td.get(2 * mid + 1).unwrap_or(0) }
-        if c < desde {
+        let start_at = if word { p.tw.get(2 * mid).unwrap_or(0) } else { p.td.get(2 * mid).unwrap_or(0) }
+        let until = if word { p.tw.get(2 * mid + 1).unwrap_or(0) } else { p.td.get(2 * mid + 1).unwrap_or(0) }
+        if c < start_at {
             hi = mid - 1
-        } else if c > hasta {
+        } else if c > until {
             lo = mid + 1
         } else {
             return true
@@ -292,21 +292,21 @@ fn _en_tabla(p: Regex, palabra: bool, c: i32) -> bool {
     return false
 }
 
-fn _es_w(p: Regex, c: i32) -> bool {
+fn _is_w(p: Regex, c: i32) -> bool {
     if c < 128 {
         return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
     }
-    return _en_tabla(p, true, c)
+    return _in_table(p, true, c)
 }
 
-fn _es_dig(p: Regex, c: i32) -> bool {
+fn _is_digit(p: Regex, c: i32) -> bool {
     if c < 128 {
         return c >= 48 and c <= 57
     }
-    return _en_tabla(p, false, c)
+    return _in_table(p, false, c)
 }
 
-fn _es_esp(c: i32) -> bool {
+fn _is_space(c: i32) -> bool {
     if c >= 9 and c <= 13 {
         return true
     }
@@ -340,8 +340,8 @@ struct Parser {
     nc: Vec<i32>
     nd: Vec<i32>
     p: Regex
-    usa_w: bool
-    usa_d: bool
+    uses_w: bool
+    uses_d: bool
     ult_as: bool
     qmin: i32
     qmax: i32
@@ -349,21 +349,21 @@ struct Parser {
     ea: i32
 }
 
-fn _fallo(ps: Parser, msg: str) {
+fn _failure(ps: Parser, msg: str) {
     if ps.err == "" {
         ps.err = "patron: " + msg + " (posición " + to_str(ps.i) + ")"
     }
 }
 
-fn _ver(ps: Parser) -> i32 {
+fn _peek(ps: Parser) -> i32 {
     return ps.c.get(ps.i).unwrap_or(-1)
 }
 
-fn _ver_en(ps: Parser, k: i32) -> i32 {
+fn _peek_at(ps: Parser, k: i32) -> i32 {
     return ps.c.get(ps.i + k).unwrap_or(-1)
 }
 
-fn _nodo(ps: Parser, k: i32, a: i32, b: i32, c: i32, d: i32) -> i32 {
+fn _node(ps: Parser, k: i32, a: i32, b: i32, c: i32, d: i32) -> i32 {
     ps.nk.push(k)
     ps.na.push(a)
     ps.nb.push(b)
@@ -385,23 +385,23 @@ fn _hexv(c: i32) -> i32 {
     return -1
 }
 
-fn _es_letra_ascii(c: i32) -> bool {
+fn _is_letter_ascii(c: i32) -> bool {
     return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
 }
 
 # Lee n cifras hexadecimales (exactas).
-fn _leer_hex(ps: Parser, n: i32) -> i32 {
+fn _read_hex(ps: Parser, n: i32) -> i32 {
     let mut v = 0
     for k in 0..n {
-        let d = _hexv(_ver(ps))
+        let d = _hexv(_peek(ps))
         if d < 0 {
-            _fallo(ps, "escape \\x, \\u o \\U incompleto")
+            _failure(ps, "escape \\x, \\u o \\U incompleto")
             return 0
         }
         v = v * 16 + d
         ps.i = ps.i + 1
         if v > 1114111 {
-            _fallo(ps, "código de carácter fuera de rango")
+            _failure(ps, "código de carácter fuera de rango")
             return 0
         }
     }
@@ -410,11 +410,11 @@ fn _leer_hex(ps: Parser, n: i32) -> i32 {
 
 # Después de la barra y de la letra c (ya leídas). Deja en ps.et el tipo (0 carácter,
 # 1 \d 2 \D 3 \w 4 \W 5 \s 6 \S 7 aserción) y en ps.ea el valor.
-fn _escape(ps: Parser, en_clase: bool) {
+fn _escape(ps: Parser, in_class: bool) {
     ps.i = ps.i + 1
-    let c = _ver(ps)
+    let c = _peek(ps)
     if c < 0 {
-        _fallo(ps, "barra al final del patrón")
+        _failure(ps, "barra al final del patrón")
         return
     }
     ps.i = ps.i + 1
@@ -422,22 +422,22 @@ fn _escape(ps: Parser, en_clase: bool) {
     ps.ea = c
     if c == 100 {
         ps.et = 1
-        ps.usa_d = true
+        ps.uses_d = true
         return
     }
     if c == 68 {
         ps.et = 2
-        ps.usa_d = true
+        ps.uses_d = true
         return
     }
     if c == 119 {
         ps.et = 3
-        ps.usa_w = true
+        ps.uses_w = true
         return
     }
     if c == 87 {
         ps.et = 4
-        ps.usa_w = true
+        ps.uses_w = true
         return
     }
     if c == 115 {
@@ -449,23 +449,23 @@ fn _escape(ps: Parser, en_clase: bool) {
         return
     }
     if c == 65 or c == 90 or c == 66 {
-        if en_clase {
-            _fallo(ps, "escape inválido en una clase: \\" + chr(c))
+        if in_class {
+            _failure(ps, "escape inválido en una clase: \\" + chr(c))
             return
         }
         ps.et = 7
         ps.ea = if c == 65 { 5 } else if c == 90 { 6 } else { 8 }
-        ps.usa_w = ps.usa_w or c == 66
+        ps.uses_w = ps.uses_w or c == 66
         return
     }
     if c == 98 {
-        if en_clase {
+        if in_class {
             ps.ea = 8
             return
         }
         ps.et = 7
         ps.ea = 7
-        ps.usa_w = true
+        ps.uses_w = true
         return
     }
     if c == 97 {
@@ -493,26 +493,26 @@ fn _escape(ps: Parser, en_clase: bool) {
         return
     }
     if c == 120 {
-        ps.ea = _leer_hex(ps, 2)
+        ps.ea = _read_hex(ps, 2)
         return
     }
     if c == 117 {
-        ps.ea = _leer_hex(ps, 4)
+        ps.ea = _read_hex(ps, 4)
         return
     }
     if c == 85 {
-        ps.ea = _leer_hex(ps, 8)
+        ps.ea = _read_hex(ps, 8)
         return
     }
     if c == 78 {
-        _fallo(ps, "\\N{nombre} no está soportado")
+        _failure(ps, "\\N{nombre} no está soportado")
         return
     }
     if c == 48 {
         let mut v = 0
         let mut k = 0
-        while k < 2 and _ver(ps) >= 48 and _ver(ps) <= 55 {
-            v = v * 8 + (_ver(ps) - 48)
+        while k < 2 and _peek(ps) >= 48 and _peek(ps) <= 55 {
+            v = v * 8 + (_peek(ps) - 48)
             ps.i = ps.i + 1
             k = k + 1
         }
@@ -521,58 +521,58 @@ fn _escape(ps: Parser, en_clase: bool) {
     }
     if c >= 49 and c <= 57 {
         # octal de tres cifras (\123); si no, es una referencia a un grupo
-        let d1 = _ver(ps)
-        let d2 = _ver_en(ps, 1)
+        let d1 = _peek(ps)
+        let d2 = _peek_at(ps, 1)
         if c <= 55 and d1 >= 48 and d1 <= 55 and d2 >= 48 and d2 <= 55 {
             let v = (c - 48) * 64 + (d1 - 48) * 8 + (d2 - 48)
             if v > 255 {
-                _fallo(ps, "escape octal fuera de rango")
+                _failure(ps, "escape octal fuera de rango")
                 return
             }
             ps.i = ps.i + 2
             ps.ea = v
             return
         }
-        if en_clase {
-            _fallo(ps, "escape inválido: \\" + chr(c))
+        if in_class {
+            _failure(ps, "escape inválido: \\" + chr(c))
             return
         }
-        _fallo(ps, "las referencias hacia atrás (\\" + chr(c) + ") no están soportadas")
+        _failure(ps, "las referencias hacia atrás (\\" + chr(c) + ") no están soportadas")
         return
     }
-    if _es_letra_ascii(c) {
-        _fallo(ps, "escape inválido: \\" + chr(c))
+    if _is_letter_ascii(c) {
+        _failure(ps, "escape inválido: \\" + chr(c))
         return
     }
     return
 }
 
-fn _agregar_item(ps: Parser, tipo: i32, a: i32, b: i32) {
-    ps.p.it_kind.push(tipo)
+fn _add_item(ps: Parser, kind: i32, a: i32, b: i32) {
+    ps.p.it_kind.push(kind)
     ps.p.it_a.push(a)
     ps.p.it_b.push(b)
 }
 
-fn _clase(ps: Parser) -> i32 {
+fn _class(ps: Parser) -> i32 {
     ps.i = ps.i + 1
     let mut neg = 0
-    if _ver(ps) == 94 {
+    if _peek(ps) == 94 {
         neg = 1
         ps.i = ps.i + 1
     }
     let ini = ps.p.it_kind.len()
-    let mut primero = true
+    let mut first = true
     while true {
-        let c = _ver(ps)
+        let c = _peek(ps)
         if c < 0 {
-            _fallo(ps, "falta cerrar el corchete [")
+            _failure(ps, "falta cerrar el corchete [")
             return 0
         }
-        if c == 93 and not primero {
+        if c == 93 and not first {
             ps.i = ps.i + 1
             break
         }
-        primero = false
+        first = false
         let mut t1 = 0
         let mut a1 = c
         if c == 92 {
@@ -585,20 +585,20 @@ fn _clase(ps: Parser) -> i32 {
         } else {
             ps.i = ps.i + 1
         }
-        if _ver(ps) == 45 {
+        if _peek(ps) == 45 {
             ps.i = ps.i + 1
-            let d = _ver(ps)
+            let d = _peek(ps)
             if d < 0 {
-                _fallo(ps, "falta cerrar el corchete [")
+                _failure(ps, "falta cerrar el corchete [")
                 return 0
             }
             if d == 93 {
                 if t1 == 0 {
-                    _agregar_item(ps, 0, a1, a1)
+                    _add_item(ps, 0, a1, a1)
                 } else {
-                    _agregar_item(ps, t1, 0, 0)
+                    _add_item(ps, t1, 0, 0)
                 }
-                _agregar_item(ps, 0, 45, 45)
+                _add_item(ps, 0, 45, 45)
                 ps.i = ps.i + 1
                 break
             }
@@ -615,19 +615,19 @@ fn _clase(ps: Parser) -> i32 {
                 ps.i = ps.i + 1
             }
             if t1 != 0 or t2 != 0 {
-                _fallo(ps, "rango de caracteres inválido")
+                _failure(ps, "rango de caracteres inválido")
                 return 0
             }
             if a2 < a1 {
-                _fallo(ps, "rango de caracteres al revés")
+                _failure(ps, "rango de caracteres al revés")
                 return 0
             }
-            _agregar_item(ps, 0, a1, a2)
+            _add_item(ps, 0, a1, a2)
         } else {
             if t1 == 0 {
-                _agregar_item(ps, 0, a1, a1)
+                _add_item(ps, 0, a1, a1)
             } else {
-                _agregar_item(ps, t1, 0, 0)
+                _add_item(ps, t1, 0, 0)
             }
         }
     }
@@ -635,13 +635,13 @@ fn _clase(ps: Parser) -> i32 {
     ps.p.cl_end.push(ps.p.it_kind.len())
     ps.p.cl_neg.push(neg)
     let idx = ps.p.cl_start.len() - 1
-    return _nodo(ps, 3, idx, ps.flags & 1, 0, 0)
+    return _node(ps, 3, idx, ps.flags & 1, 0, 0)
 }
 
 # Un cuantificador en la posición actual: * + ? {n} {n,} {,m} {n,m}. Si lo es, lo consume
 # y deja ps.qmin / ps.qmax (-1 = sin tope); si no, no mueve nada (un { suelto es un carácter).
-fn _cuantificador(ps: Parser) -> bool {
-    let c = _ver(ps)
+fn _quantizer(ps: Parser) -> bool {
+    let c = _peek(ps)
     if c == 42 {
         ps.i = ps.i + 1
         ps.qmin = 0
@@ -665,191 +665,191 @@ fn _cuantificador(ps: Parser) -> bool {
     }
     let i0 = ps.i
     ps.i = ps.i + 1
-    if _ver(ps) == 125 {
+    if _peek(ps) == 125 {
         ps.i = i0
         return false
     }
     let mut lo = 0
-    let mut hay_lo = false
+    let mut has_lo = false
     let mut nl = 0
-    while _ver(ps) >= 48 and _ver(ps) <= 57 {
-        lo = lo * 10 + (_ver(ps) - 48)
-        hay_lo = true
+    while _peek(ps) >= 48 and _peek(ps) <= 57 {
+        lo = lo * 10 + (_peek(ps) - 48)
+        has_lo = true
         nl = nl + 1
         if nl > 8 {
             ps.i = i0
-            _fallo(ps, "repetición demasiado grande")
+            _failure(ps, "repetición demasiado grande")
             return false
         }
         ps.i = ps.i + 1
     }
     let mut hi = lo
-    let mut hay_hi = hay_lo
-    if _ver(ps) == 44 {
+    let mut has_hi = has_lo
+    if _peek(ps) == 44 {
         ps.i = ps.i + 1
         hi = 0
-        hay_hi = false
+        has_hi = false
         let mut nh = 0
-        while _ver(ps) >= 48 and _ver(ps) <= 57 {
-            hi = hi * 10 + (_ver(ps) - 48)
-            hay_hi = true
+        while _peek(ps) >= 48 and _peek(ps) <= 57 {
+            hi = hi * 10 + (_peek(ps) - 48)
+            has_hi = true
             nh = nh + 1
             if nh > 8 {
                 ps.i = i0
-                _fallo(ps, "repetición demasiado grande")
+                _failure(ps, "repetición demasiado grande")
                 return false
             }
             ps.i = ps.i + 1
         }
     }
-    if _ver(ps) != 125 {
+    if _peek(ps) != 125 {
         ps.i = i0
         return false
     }
     ps.i = ps.i + 1
-    ps.qmin = if hay_lo { lo } else { 0 }
-    ps.qmax = if hay_hi { hi } else { -1 }
+    ps.qmin = if has_lo { lo } else { 0 }
+    ps.qmax = if has_hi { hi } else { -1 }
     if ps.qmax >= 0 and ps.qmax < ps.qmin {
-        _fallo(ps, "el mínimo de la repetición es mayor que el máximo")
+        _failure(ps, "el mínimo de la repetición es mayor que el máximo")
         return false
     }
     return true
 }
 
-fn _es_ident(c: i32, primero: bool) -> bool {
-    if _es_letra_ascii(c) or c == 95 or c > 127 {
+fn _is_ident(c: i32, first: bool) -> bool {
+    if _is_letter_ascii(c) or c == 95 or c > 127 {
         return true
     }
-    return (not primero) and c >= 48 and c <= 57
+    return (not first) and c >= 48 and c <= 57
 }
 
-fn _grupo(ps: Parser, prof: i32) -> i32 {
+fn _group(ps: Parser, prof: i32) -> i32 {
     let ini = ps.i
     ps.i = ps.i + 1
-    if _ver(ps) != 63 {
+    if _peek(ps) != 63 {
         ps.p.ngroups = ps.p.ngroups + 1
         let k = ps.p.ngroups
         ps.p.names.push("")
-        let hijo = _alt(ps, prof + 1)
+        let child = _alt(ps, prof + 1)
         if ps.err != "" {
             return 0
         }
-        if _ver(ps) != 41 {
-            _fallo(ps, "falta cerrar el paréntesis (")
+        if _peek(ps) != 41 {
+            _failure(ps, "falta cerrar el paréntesis (")
             return 0
         }
         ps.i = ps.i + 1
         ps.ult_as = false
-        return _nodo(ps, 7, hijo, k, 0, 0)
+        return _node(ps, 7, child, k, 0, 0)
     }
     ps.i = ps.i + 1
-    let d = _ver(ps)
+    let d = _peek(ps)
     if d < 0 {
-        _fallo(ps, "falta algo después de (?")
+        _failure(ps, "falta algo después de (?")
         return 0
     }
     if d == 58 {
         ps.i = ps.i + 1
-        let hijo = _alt(ps, prof + 1)
+        let child = _alt(ps, prof + 1)
         if ps.err != "" {
             return 0
         }
-        if _ver(ps) != 41 {
-            _fallo(ps, "falta cerrar el paréntesis (")
+        if _peek(ps) != 41 {
+            _failure(ps, "falta cerrar el paréntesis (")
             return 0
         }
         ps.i = ps.i + 1
         ps.ult_as = false
-        return hijo
+        return child
     }
     if d == 80 {
         ps.i = ps.i + 1
-        let e = _ver(ps)
+        let e = _peek(ps)
         if e == 61 {
-            _fallo(ps, "las referencias hacia atrás (?P=nombre) no están soportadas")
+            _failure(ps, "las referencias hacia atrás (?P=nombre) no están soportadas")
             return 0
         }
         if e != 60 {
-            _fallo(ps, "construcción (?P desconocida")
+            _failure(ps, "construcción (?P desconocida")
             return 0
         }
         ps.i = ps.i + 1
-        let mut nombre = ""
+        let mut name = ""
         let mut n = 0
         while true {
-            let c = _ver(ps)
+            let c = _peek(ps)
             if c < 0 {
-                _fallo(ps, "falta el > del nombre del grupo")
+                _failure(ps, "falta el > del nombre del grupo")
                 return 0
             }
             if c == 62 {
                 ps.i = ps.i + 1
                 break
             }
-            if not _es_ident(c, n == 0) {
-                _fallo(ps, "nombre de grupo inválido")
+            if not _is_ident(c, n == 0) {
+                _failure(ps, "nombre de grupo inválido")
                 return 0
             }
-            nombre = nombre + chr(c)
+            name = name + chr(c)
             n = n + 1
             ps.i = ps.i + 1
         }
         if n == 0 {
-            _fallo(ps, "nombre de grupo vacío")
+            _failure(ps, "nombre de grupo vacío")
             return 0
         }
-        if group_index(ps.p, nombre) >= 0 {
-            _fallo(ps, "el nombre de grupo " + nombre + " está repetido")
+        if group_index(ps.p, name) >= 0 {
+            _failure(ps, "el nombre de grupo " + name + " está repetido")
             return 0
         }
         ps.p.ngroups = ps.p.ngroups + 1
         let k = ps.p.ngroups
-        ps.p.names.push(nombre)
-        let hijo = _alt(ps, prof + 1)
+        ps.p.names.push(name)
+        let child = _alt(ps, prof + 1)
         if ps.err != "" {
             return 0
         }
-        if _ver(ps) != 41 {
-            _fallo(ps, "falta cerrar el paréntesis (")
+        if _peek(ps) != 41 {
+            _failure(ps, "falta cerrar el paréntesis (")
             return 0
         }
         ps.i = ps.i + 1
         ps.ult_as = false
-        return _nodo(ps, 7, hijo, k, 0, 0)
+        return _node(ps, 7, child, k, 0, 0)
     }
     if d == 35 {
-        while _ver(ps) >= 0 and _ver(ps) != 41 {
+        while _peek(ps) >= 0 and _peek(ps) != 41 {
             ps.i = ps.i + 1
         }
-        if _ver(ps) < 0 {
-            _fallo(ps, "falta cerrar el comentario (?#")
+        if _peek(ps) < 0 {
+            _failure(ps, "falta cerrar el comentario (?#")
             return 0
         }
         ps.i = ps.i + 1
         ps.ult_as = true
-        return _nodo(ps, 0, 0, 0, 0, 0)
+        return _node(ps, 0, 0, 0, 0, 0)
     }
     if d == 61 or d == 33 or d == 60 or d == 62 or d == 40 {
-        _fallo(ps, "mirar adelante/atrás, grupos atómicos y condicionales no están soportados")
+        _failure(ps, "mirar adelante/atrás, grupos atómicos y condicionales no están soportados")
         return 0
     }
     # banderas: (?ims) al principio, (?i: ) (?-i: ) en un trozo
     let mut add = 0
-    let mut quita = 0
-    let mut negativo = false
+    let mut removes = 0
+    let mut negative = false
     while true {
-        let c = _ver(ps)
+        let c = _peek(ps)
         if c < 0 {
-            _fallo(ps, "banderas sin terminar")
+            _failure(ps, "banderas sin terminar")
             return 0
         }
-        if c == 45 and not negativo {
-            negativo = true
+        if c == 45 and not negative {
+            negative = true
             ps.i = ps.i + 1
         } else if c == 105 or c == 109 or c == 115 {
             let b = if c == 105 { 1 } else if c == 109 { 2 } else { 4 }
-            if negativo {
-                quita = quita | b
+            if negative {
+                removes = removes | b
             } else {
                 add = add | b
             }
@@ -857,69 +857,69 @@ fn _grupo(ps: Parser, prof: i32) -> i32 {
         } else if c == 41 or c == 58 {
             break
         } else if c == 97 or c == 117 or c == 76 or c == 120 {
-            _fallo(ps, "la bandera " + chr(c) + " no está soportada")
+            _failure(ps, "la bandera " + chr(c) + " no está soportada")
             return 0
         } else {
-            _fallo(ps, "construcción (? desconocida")
+            _failure(ps, "construcción (? desconocida")
             return 0
         }
     }
-    if add | quita == 0 {
-        _fallo(ps, "faltan las banderas en (?...)")
+    if add | removes == 0 {
+        _failure(ps, "faltan las banderas en (?...)")
         return 0
     }
-    if _ver(ps) == 41 {
-        if ini != 0 or negativo or prof != 0 {
-            _fallo(ps, "las banderas globales deben ir al principio del patrón")
+    if _peek(ps) == 41 {
+        if ini != 0 or negative or prof != 0 {
+            _failure(ps, "las banderas globales deben ir al principio del patrón")
             return 0
         }
         ps.i = ps.i + 1
         ps.flags = ps.flags | add
         ps.ult_as = true
-        return _nodo(ps, 0, 0, 0, 0, 0)
+        return _node(ps, 0, 0, 0, 0, 0)
     }
-    if add & quita != 0 {
-        _fallo(ps, "bandera puesta y quitada a la vez")
+    if add & removes != 0 {
+        _failure(ps, "bandera puesta y quitada a la vez")
         return 0
     }
     ps.i = ps.i + 1
-    let viejas = ps.flags
-    ps.flags = (ps.flags | add) & (7 - quita)
-    let hijo = _alt(ps, prof + 1)
+    let old = ps.flags
+    ps.flags = (ps.flags | add) & (7 - removes)
+    let child = _alt(ps, prof + 1)
     if ps.err != "" {
         return 0
     }
-    if _ver(ps) != 41 {
-        _fallo(ps, "falta cerrar el paréntesis (")
+    if _peek(ps) != 41 {
+        _failure(ps, "falta cerrar el paréntesis (")
         return 0
     }
     ps.i = ps.i + 1
-    ps.flags = viejas
+    ps.flags = old
     ps.ult_as = false
-    return hijo
+    return child
 }
 
-fn _atomo(ps: Parser, prof: i32) -> i32 {
-    let c = _ver(ps)
+fn _atom(ps: Parser, prof: i32) -> i32 {
+    let c = _peek(ps)
     if c == 40 {
-        return _grupo(ps, prof)
+        return _group(ps, prof)
     }
     if c == 91 {
-        return _clase(ps)
+        return _class(ps)
     }
     if c == 46 {
         ps.i = ps.i + 1
-        return _nodo(ps, 2, if ps.flags & 4 != 0 { 1 } else { 0 }, 0, 0, 0)
+        return _node(ps, 2, if ps.flags & 4 != 0 { 1 } else { 0 }, 0, 0, 0)
     }
     if c == 94 {
         ps.i = ps.i + 1
         ps.ult_as = true
-        return _nodo(ps, 8, if ps.flags & 2 != 0 { 2 } else { 1 }, 0, 0, 0)
+        return _node(ps, 8, if ps.flags & 2 != 0 { 2 } else { 1 }, 0, 0, 0)
     }
     if c == 36 {
         ps.i = ps.i + 1
         ps.ult_as = true
-        return _nodo(ps, 8, if ps.flags & 2 != 0 { 4 } else { 3 }, 0, 0, 0)
+        return _node(ps, 8, if ps.flags & 2 != 0 { 4 } else { 3 }, 0, 0, 0)
     }
     if c == 92 {
         _escape(ps, false)
@@ -927,11 +927,11 @@ fn _atomo(ps: Parser, prof: i32) -> i32 {
             return 0
         }
         if ps.et == 0 {
-            return _nodo(ps, 1, ps.ea, ps.flags & 1, 0, 0)
+            return _node(ps, 1, ps.ea, ps.flags & 1, 0, 0)
         }
         if ps.et == 7 {
             ps.ult_as = true
-            return _nodo(ps, 8, ps.ea, 0, 0, 0)
+            return _node(ps, 8, ps.ea, 0, 0, 0)
         }
         ps.p.it_kind.push(ps.et)
         ps.p.it_a.push(0)
@@ -939,16 +939,16 @@ fn _atomo(ps: Parser, prof: i32) -> i32 {
         ps.p.cl_start.push(ps.p.it_kind.len() - 1)
         ps.p.cl_end.push(ps.p.it_kind.len())
         ps.p.cl_neg.push(0)
-        return _nodo(ps, 3, ps.p.cl_start.len() - 1, 0, 0, 0)
+        return _node(ps, 3, ps.p.cl_start.len() - 1, 0, 0, 0)
     }
     if c == 42 or c == 43 or c == 63 {
-        _fallo(ps, "no hay nada que repetir")
+        _failure(ps, "no hay nada que repetir")
         return 0
     }
     if c == 123 {
         let ant = ps.err
-        if _cuantificador(ps) {
-            _fallo(ps, "no hay nada que repetir")
+        if _quantizer(ps) {
+            _failure(ps, "no hay nada que repetir")
             return 0
         }
         if ps.err != ant {
@@ -956,58 +956,58 @@ fn _atomo(ps: Parser, prof: i32) -> i32 {
         }
     }
     ps.i = ps.i + 1
-    return _nodo(ps, 1, c, ps.flags & 1, 0, 0)
+    return _node(ps, 1, c, ps.flags & 1, 0, 0)
 }
 
 fn _item(ps: Parser, prof: i32) -> i32 {
     ps.ult_as = false
-    let mut a = _atomo(ps, prof)
+    let mut a = _atom(ps, prof)
     if ps.err != "" {
         return 0
     }
-    let es_as = ps.ult_as
-    let mut cuantificado = false
+    let is_as = ps.ult_as
+    let mut quantized = false
     while true {
         let ant = ps.err
-        if not _cuantificador(ps) {
+        if not _quantizer(ps) {
             if ps.err != ant {
                 return 0
             }
             break
         }
-        if es_as {
-            _fallo(ps, "no hay nada que repetir")
+        if is_as {
+            _failure(ps, "no hay nada que repetir")
             return 0
         }
-        if cuantificado {
-            _fallo(ps, "repetición múltiple")
+        if quantized {
+            _failure(ps, "repetición múltiple")
             return 0
         }
-        let mut perezosa = 0
-        if _ver(ps) == 63 {
-            perezosa = 1
+        let mut lazy = 0
+        if _peek(ps) == 63 {
+            lazy = 1
             ps.i = ps.i + 1
-        } else if _ver(ps) == 43 {
-            _fallo(ps, "los cuantificadores posesivos no están soportados")
+        } else if _peek(ps) == 43 {
+            _failure(ps, "los cuantificadores posesivos no están soportados")
             return 0
         }
-        a = _nodo(ps, 6, a, ps.qmin, ps.qmax, perezosa)
-        cuantificado = true
+        a = _node(ps, 6, a, ps.qmin, ps.qmax, lazy)
+        quantized = true
     }
     return a
 }
 
 fn _cat(ps: Parser, prof: i32) -> i32 {
-    let mut r = _nodo(ps, 0, 0, 0, 0, 0)
-    let mut primero = true
+    let mut r = _node(ps, 0, 0, 0, 0, 0)
+    let mut first = true
     while true {
-        let c = _ver(ps)
+        let c = _peek(ps)
         if c < 0 or c == 124 {
             break
         }
         if c == 41 {
             if prof == 0 {
-                _fallo(ps, "paréntesis ) sin abrir")
+                _failure(ps, "paréntesis ) sin abrir")
                 return 0
             }
             break
@@ -1016,30 +1016,30 @@ fn _cat(ps: Parser, prof: i32) -> i32 {
         if ps.err != "" {
             return 0
         }
-        if primero {
+        if first {
             r = it
-            primero = false
+            first = false
         } else {
-            r = _nodo(ps, 4, r, it, 0, 0)
+            r = _node(ps, 4, r, it, 0, 0)
         }
     }
     return r
 }
 
 fn _alt(ps: Parser, prof: i32) -> i32 {
-    let mut izq = _cat(ps, prof)
+    let mut left_side = _cat(ps, prof)
     if ps.err != "" {
         return 0
     }
-    while _ver(ps) == 124 {
+    while _peek(ps) == 124 {
         ps.i = ps.i + 1
-        let der = _cat(ps, prof)
+        let right_side = _cat(ps, prof)
         if ps.err != "" {
             return 0
         }
-        izq = _nodo(ps, 5, izq, der, 0, 0)
+        left_side = _node(ps, 5, left_side, right_side, 0, 0)
     }
-    return izq
+    return left_side
 }
 
 # ---------------------------------------------------------------------------
@@ -1070,32 +1070,32 @@ fn _b(ps: Parser, n: i32) -> i32 {
 }
 
 # ¿Puede el nodo calzar sin consumir nada?
-fn _vacio_posible(ps: Parser, n: i32) -> bool {
+fn _empty_possible(ps: Parser, n: i32) -> bool {
     let k = _k(ps, n)
     if k == 0 or k == 8 {
         return true
     }
     if k == 4 {
-        return _vacio_posible(ps, _a(ps, n)) and _vacio_posible(ps, _b(ps, n))
+        return _empty_possible(ps, _a(ps, n)) and _empty_possible(ps, _b(ps, n))
     }
     if k == 5 {
-        return _vacio_posible(ps, _a(ps, n)) or _vacio_posible(ps, _b(ps, n))
+        return _empty_possible(ps, _a(ps, n)) or _empty_possible(ps, _b(ps, n))
     }
     if k == 6 {
-        return _b(ps, n) == 0 or _vacio_posible(ps, _a(ps, n))
+        return _b(ps, n) == 0 or _empty_possible(ps, _a(ps, n))
     }
     if k == 7 {
-        return _vacio_posible(ps, _a(ps, n))
+        return _empty_possible(ps, _a(ps, n))
     }
     return false
 }
 
-fn _emitir(ps: Parser, n: i32) {
+fn _emit(ps: Parser, n: i32) {
     if ps.err != "" {
         return
     }
     if ps.p.op.len() > 300000 {
-        _fallo(ps, "el patrón es demasiado grande")
+        _failure(ps, "el patrón es demasiado grande")
         return
     }
     let k = _k(ps, n)
@@ -1104,8 +1104,8 @@ fn _emitir(ps: Parser, n: i32) {
     }
     if k == 1 {
         let c = _a(ps, n)
-        if _b(ps, n) != 0 and _baja(c) != _sube(c) {
-            _ins(ps, 1, _baja(c), 0)
+        if _b(ps, n) != 0 and _low(c) != _rises(c) {
+            _ins(ps, 1, _low(c), 0)
         } else {
             _ins(ps, 0, c, 0)
         }
@@ -1120,23 +1120,23 @@ fn _emitir(ps: Parser, n: i32) {
         return
     }
     if k == 4 {
-        _emitir(ps, _a(ps, n))
-        _emitir(ps, _b(ps, n))
+        _emit(ps, _a(ps, n))
+        _emit(ps, _b(ps, n))
         return
     }
     if k == 5 {
         let s = _ins(ps, 5, 0, 0)
         ps.p.ax.set(s, s + 1)
-        _emitir(ps, _a(ps, n))
+        _emit(ps, _a(ps, n))
         let j = _ins(ps, 6, 0, 0)
         ps.p.ay.set(s, j + 1)
-        _emitir(ps, _b(ps, n))
+        _emit(ps, _b(ps, n))
         ps.p.ax.set(j, ps.p.op.len())
         return
     }
     if k == 7 {
         _ins(ps, 7, 2 * _b(ps, n), 0)
-        _emitir(ps, _a(ps, n))
+        _emit(ps, _a(ps, n))
         _ins(ps, 7, 2 * _b(ps, n) + 1, 0)
         return
     }
@@ -1145,107 +1145,107 @@ fn _emitir(ps: Parser, n: i32) {
         return
     }
     # repetición
-    let hijo = _a(ps, n)
+    let child = _a(ps, n)
     let mn = _b(ps, n)
     let mx = ps.nc.get(n).unwrap_or(-1)
     let perez = ps.nd.get(n).unwrap_or(0) != 0
-    if mx < 0 and _vacio_posible(ps, hijo) {
+    if mx < 0 and _empty_possible(ps, child) {
         # Como `re`: una vuelta que no avanzó ninguna posición corta el bucle (pero se queda
         # con lo que esa vuelta capturó). La posición de entrada a cada vuelta va en un registro.
         for q in 0..mn {
-            _emitir(ps, hijo)
+            _emit(ps, child)
         }
         let reg = 2 * (ps.p.ngroups + 1) + ps.p.nregs
         ps.p.nregs = ps.p.nregs + 1
         let s = _ins(ps, 5, 0, 0)
         _ins(ps, 7, reg, 0)
-        _emitir(ps, hijo)
+        _emit(ps, child)
         _ins(ps, 10, reg, s)
-        let fin = ps.p.op.len()
+        let end = ps.p.op.len()
         if perez {
-            ps.p.ax.set(s, fin)
+            ps.p.ax.set(s, end)
             ps.p.ay.set(s, s + 1)
         } else {
             ps.p.ax.set(s, s + 1)
-            ps.p.ay.set(s, fin)
+            ps.p.ay.set(s, end)
         }
         return
     }
     if mx < 0 {
         if mn == 0 {
             let s = _ins(ps, 5, 0, 0)
-            _emitir(ps, hijo)
+            _emit(ps, child)
             _ins(ps, 6, s, 0)
-            let fin = ps.p.op.len()
+            let end = ps.p.op.len()
             if perez {
-                ps.p.ax.set(s, fin)
+                ps.p.ax.set(s, end)
                 ps.p.ay.set(s, s + 1)
             } else {
                 ps.p.ax.set(s, s + 1)
-                ps.p.ay.set(s, fin)
+                ps.p.ay.set(s, end)
             }
         } else {
             for q in 0..(mn - 1) {
-                _emitir(ps, hijo)
+                _emit(ps, child)
             }
             let ini = ps.p.op.len()
-            _emitir(ps, hijo)
+            _emit(ps, child)
             let s = _ins(ps, 5, 0, 0)
-            let fin = ps.p.op.len()
+            let end = ps.p.op.len()
             if perez {
-                ps.p.ax.set(s, fin)
+                ps.p.ax.set(s, end)
                 ps.p.ay.set(s, ini)
             } else {
                 ps.p.ax.set(s, ini)
-                ps.p.ay.set(s, fin)
+                ps.p.ay.set(s, end)
             }
         }
         return
     }
     for q in 0..mn {
-        _emitir(ps, hijo)
+        _emit(ps, child)
     }
     let splits: Vec<i32> = vec_new()
-    let salidas: Vec<i32> = vec_new()
-    let vacio_ok = _vacio_posible(ps, hijo) and mx > mn
+    let outputs: Vec<i32> = vec_new()
+    let empty_ok = _empty_possible(ps, child) and mx > mn
     let mut reg = 0
-    if vacio_ok {
+    if empty_ok {
         reg = 2 * (ps.p.ngroups + 1) + ps.p.nregs
         ps.p.nregs = ps.p.nregs + 1
     }
     for q in 0..(mx - mn) {
         let s = _ins(ps, 5, 0, 0)
         splits.push(s)
-        if vacio_ok {
+        if empty_ok {
             _ins(ps, 7, reg, 0)
         }
-        _emitir(ps, hijo)
-        if vacio_ok {
-            salidas.push(_ins(ps, 11, reg, 0))
+        _emit(ps, child)
+        if empty_ok {
+            outputs.push(_ins(ps, 11, reg, 0))
         }
         if ps.err != "" {
             return
         }
     }
-    let fin = ps.p.op.len()
-    for q in 0..salidas.len() {
-        ps.p.ay.set(salidas.get(q).unwrap_or(0), fin)
+    let end = ps.p.op.len()
+    for q in 0..outputs.len() {
+        ps.p.ay.set(outputs.get(q).unwrap_or(0), end)
     }
     for q in 0..splits.len() {
         let s = splits.get(q).unwrap_or(0)
         if perez {
-            ps.p.ax.set(s, fin)
+            ps.p.ax.set(s, end)
             ps.p.ay.set(s, s + 1)
         } else {
             ps.p.ax.set(s, s + 1)
-            ps.p.ay.set(s, fin)
+            ps.p.ay.set(s, end)
         }
     }
     return
 }
 
-fn _vacio_patron(fuente: str) -> Regex {
-    let nombres: Vec<str> = vec_new()
+fn _empty_pattern(source: str) -> Regex {
+    let names: Vec<str> = vec_new()
     let a: Vec<i32> = vec_new()
     let b: Vec<i32> = vec_new()
     let c: Vec<i32> = vec_new()
@@ -1258,10 +1258,10 @@ fn _vacio_patron(fuente: str) -> Regex {
     let j: Vec<i32> = vec_new()
     let k: Vec<i32> = vec_new()
     let l: Vec<i32> = vec_new()
-    return Regex { source: fuente, ngroups: 0, nregs: 0, names: nombres, op: a, ax: b, ay: c, cl_start: d, cl_end: e, cl_neg: f, it_kind: g, it_a: h, it_b: i, tw: j, td: k }
+    return Regex { source: source, ngroups: 0, nregs: 0, names: names, op: a, ax: b, ay: c, cl_start: d, cl_end: e, cl_neg: f, it_kind: g, it_a: h, it_b: i, tw: j, td: k }
 }
 
-fn _puntos(s: str) -> Vec<i32> {
+fn _points(s: str) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     let n = s.len()
     for i in 0..n {
@@ -1270,21 +1270,21 @@ fn _puntos(s: str) -> Vec<i32> {
     return r
 }
 
-fn _nuevo_parser(fuente: str, flags: i32) -> Parser {
+fn _new_parser(source: str, flags: i32) -> Parser {
     let k: Vec<i32> = vec_new()
     let a: Vec<i32> = vec_new()
     let b: Vec<i32> = vec_new()
     let c: Vec<i32> = vec_new()
     let d: Vec<i32> = vec_new()
-    return Parser { c: _puntos(fuente), i: 0, flags: flags, err: "", nk: k, na: a, nb: b, nc: c, nd: d, p: _vacio_patron(fuente), usa_w: false, usa_d: false, ult_as: false, qmin: 0, qmax: 0, et: 0, ea: 0 }
+    return Parser { c: _points(source), i: 0, flags: flags, err: "", nk: k, na: a, nb: b, nc: c, nd: d, p: _empty_pattern(source), uses_w: false, uses_d: false, ult_as: false, qmin: 0, qmax: 0, et: 0, ea: 0 }
 }
 
 # Compila un patrón. Las banderas son letras sueltas: "i" (ignorar mayúsculas),
 # "m" (^ y $ en cada línea), "s" (el punto también toma \n), en cualquier combinación.
-fn compile_with(fuente: str, banderas: str) -> Result<Regex> {
+fn compile_with(source: str, flags: str) -> Result<Regex> {
     let mut f = 0
-    for i in 0..banderas.len() {
-        let c = ord(banderas[i])
+    for i in 0..flags.len() {
+        let c = ord(flags[i])
         if c == 105 {
             f = f | 1
         } else if c == 109 {
@@ -1292,35 +1292,35 @@ fn compile_with(fuente: str, banderas: str) -> Result<Regex> {
         } else if c == 115 {
             f = f | 4
         } else {
-            return Err("patron: bandera desconocida " + banderas[i])
+            return Err("patron: bandera desconocida " + flags[i])
         }
     }
-    let ps = _nuevo_parser(fuente, f)
-    let raiz = _alt(ps, 0)
-    if ps.err == "" and _ver(ps) >= 0 {
-        _fallo(ps, "paréntesis ) sin abrir")
+    let ps = _new_parser(source, f)
+    let root = _alt(ps, 0)
+    if ps.err == "" and _peek(ps) >= 0 {
+        _failure(ps, "paréntesis ) sin abrir")
     }
     if ps.err != "" {
         return Err(ps.err)
     }
     _ins(ps, 7, 0, 0)
-    _emitir(ps, raiz)
+    _emit(ps, root)
     _ins(ps, 7, 1, 0)
     _ins(ps, 9, 0, 0)
     if ps.err != "" {
         return Err(ps.err)
     }
-    if ps.usa_w {
-        ps.p.tw = _decodificar(_txt_alnum())
+    if ps.uses_w {
+        ps.p.tw = _decode(_txt_alnum())
     }
-    if ps.usa_d {
-        ps.p.td = _decodificar(_txt_decimal())
+    if ps.uses_d {
+        ps.p.td = _decode(_txt_decimal())
     }
     return Ok(ps.p)
 }
 
-fn compile(fuente: str) -> Result<Regex> {
-    return compile_with(fuente, "")
+fn compile(source: str) -> Result<Regex> {
+    return compile_with(source, "")
 }
 
 fn group_count(p: Regex) -> i32 {
@@ -1332,9 +1332,9 @@ fn source(p: Regex) -> str {
 }
 
 # Número del grupo con ese nombre, o -1.
-fn group_index(p: Regex, nombre: str) -> i32 {
+fn group_index(p: Regex, name: str) -> i32 {
     for j in 0..p.names.len() {
-        if group_name(p, j + 1) == nombre {
+        if group_name(p, j + 1) == name {
             return j + 1
         }
     }
@@ -1373,7 +1373,7 @@ struct Vm {
     nn: i32
 }
 
-fn _relleno(n: i32, v: i32) -> Vec<i32> {
+fn _fill(n: i32, v: i32) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     for i in 0..n {
         r.push(v)
@@ -1381,47 +1381,47 @@ fn _relleno(n: i32, v: i32) -> Vec<i32> {
     return r
 }
 
-fn _texto(s: str) -> Subject {
-    return Subject { c: _puntos(s), s: s }
+fn _text(s: str) -> Subject {
+    return Subject { c: _points(s), s: s }
 }
 
-fn _item_ok(p: Regex, tipo: i32, a: i32, b: i32, c: i32) -> bool {
-    if tipo == 0 {
+fn _item_ok(p: Regex, kind: i32, a: i32, b: i32, c: i32) -> bool {
+    if kind == 0 {
         return c >= a and c <= b
     }
-    if tipo == 1 {
-        return _es_dig(p, c)
+    if kind == 1 {
+        return _is_digit(p, c)
     }
-    if tipo == 2 {
-        return not _es_dig(p, c)
+    if kind == 2 {
+        return not _is_digit(p, c)
     }
-    if tipo == 3 {
-        return _es_w(p, c)
+    if kind == 3 {
+        return _is_w(p, c)
     }
-    if tipo == 4 {
-        return not _es_w(p, c)
+    if kind == 4 {
+        return not _is_w(p, c)
     }
-    if tipo == 5 {
-        return _es_esp(c)
+    if kind == 5 {
+        return _is_space(c)
     }
-    return not _es_esp(c)
+    return not _is_space(c)
 }
 
-fn _clase_ok(p: Regex, idx: i32, c: i32, ignora: bool) -> bool {
+fn _class_ok(p: Regex, idx: i32, c: i32, ignores: bool) -> bool {
     let ini = p.cl_start.get(idx).unwrap_or(0)
-    let fin = p.cl_end.get(idx).unwrap_or(0)
+    let end = p.cl_end.get(idx).unwrap_or(0)
     let neg = p.cl_neg.get(idx).unwrap_or(0) != 0
-    let c2 = if ignora { _baja(c) } else { c }
-    let c3 = if ignora { _sube(c) } else { c }
+    let c2 = if ignores { _low(c) } else { c }
+    let c3 = if ignores { _rises(c) } else { c }
     let mut hit = false
     let mut k = ini
-    while k < fin and not hit {
+    while k < end and not hit {
         let t = p.it_kind.get(k).unwrap_or(0)
         let a = p.it_a.get(k).unwrap_or(0)
         let b = p.it_b.get(k).unwrap_or(0)
         if _item_ok(p, t, a, b, c) {
             hit = true
-        } else if ignora and (_item_ok(p, t, a, b, c2) or _item_ok(p, t, a, b, c3)) {
+        } else if ignores and (_item_ok(p, t, a, b, c2) or _item_ok(p, t, a, b, c3)) {
             hit = true
         }
         k = k + 1
@@ -1429,40 +1429,40 @@ fn _clase_ok(p: Regex, idx: i32, c: i32, ignora: bool) -> bool {
     return hit != neg
 }
 
-fn _es_w_en(p: Regex, t: Subject, i: i32) -> bool {
+fn _is_w_at(p: Regex, t: Subject, i: i32) -> bool {
     if i < 0 or i >= t.c.len() {
         return false
     }
-    return _es_w(p, t.c.get(i).unwrap_or(0))
+    return _is_w(p, t.c.get(i).unwrap_or(0))
 }
 
-fn _aserto(p: Regex, t: Subject, tipo: i32, pos: i32) -> bool {
+fn _assertion(p: Regex, t: Subject, kind: i32, pos: i32) -> bool {
     let n = t.c.len()
-    if tipo == 1 or tipo == 5 {
+    if kind == 1 or kind == 5 {
         return pos == 0
     }
-    if tipo == 2 {
+    if kind == 2 {
         return pos == 0 or t.c.get(pos - 1).unwrap_or(0) == 10
     }
-    if tipo == 3 {
+    if kind == 3 {
         return pos == n or (pos == n - 1 and t.c.get(pos).unwrap_or(0) == 10)
     }
-    if tipo == 4 {
+    if kind == 4 {
         return pos == n or t.c.get(pos).unwrap_or(0) == 10
     }
-    if tipo == 6 {
+    if kind == 6 {
         return pos == n
     }
-    let borde = _es_w_en(p, t, pos - 1) != _es_w_en(p, t, pos)
-    if tipo == 7 {
-        return borde
+    let edge = _is_w_at(p, t, pos - 1) != _is_w_at(p, t, pos)
+    if kind == 7 {
+        return edge
     }
-    return not borde
+    return not edge
 }
 
 # Con bucles que pueden ser vacíos, un mismo pc se puede volver a visitar en la misma
 # posición si es otra vuelta (el estado es el pc y qué registros valen la posición actual).
-fn _primera_vez(p: Regex, m: Vm, pc: i32, pos: i32) -> bool {
+fn _first_time(p: Regex, m: Vm, pc: i32, pos: i32) -> bool {
     let base = 2 * (p.ngroups + 1)
     let mut mask = 0
     for k in 0..p.nregs {
@@ -1494,23 +1494,23 @@ fn _primera_vez(p: Regex, m: Vm, pc: i32, pos: i32) -> bool {
     return true
 }
 
-fn _agregar(p: Regex, t: Subject, m: Vm, banco: i32, pc: i32, pos: i32) {
+fn _add(p: Regex, t: Subject, m: Vm, bench: i32, pc: i32, pos: i32) {
     let op = p.op.get(pc).unwrap_or(9)
     if op == 11 {
         # fin de una vuelta de un {n,m} que puede ser vacío: si no avanzó, se corta
         if m.tmp.get(p.ax.get(pc).unwrap_or(0)).unwrap_or(-1) == pos {
-            _agregar(p, t, m, banco, p.ay.get(pc).unwrap_or(0), pos)
+            _add(p, t, m, bench, p.ay.get(pc).unwrap_or(0), pos)
         } else {
-            _agregar(p, t, m, banco, pc + 1, pos)
+            _add(p, t, m, bench, pc + 1, pos)
         }
         return
     }
     if op == 10 {
         # fin de una vuelta de un bucle que puede ser vacío: si no avanzó, se sale
         if m.tmp.get(p.ax.get(pc).unwrap_or(0)).unwrap_or(-1) == pos {
-            _agregar(p, t, m, banco, pc + 1, pos)
+            _add(p, t, m, bench, pc + 1, pos)
         } else {
-            _agregar(p, t, m, banco, p.ay.get(pc).unwrap_or(0), pos)
+            _add(p, t, m, bench, p.ay.get(pc).unwrap_or(0), pos)
         }
         return
     }
@@ -1519,42 +1519,42 @@ fn _agregar(p: Regex, t: Subject, m: Vm, banco: i32, pc: i32, pos: i32) {
             return
         }
         m.mark.set(pc, m.gen)
-    } else if not _primera_vez(p, m, pc, pos) {
+    } else if not _first_time(p, m, pc, pos) {
         return
     }
     if op == 6 {
-        _agregar(p, t, m, banco, p.ax.get(pc).unwrap_or(0), pos)
+        _add(p, t, m, bench, p.ax.get(pc).unwrap_or(0), pos)
         return
     }
     if op == 5 {
-        _agregar(p, t, m, banco, p.ax.get(pc).unwrap_or(0), pos)
-        _agregar(p, t, m, banco, p.ay.get(pc).unwrap_or(0), pos)
+        _add(p, t, m, bench, p.ax.get(pc).unwrap_or(0), pos)
+        _add(p, t, m, bench, p.ay.get(pc).unwrap_or(0), pos)
         return
     }
     if op == 7 {
         let s = p.ax.get(pc).unwrap_or(0)
-        let viejo = m.tmp.get(s).unwrap_or(-1)
+        let old = m.tmp.get(s).unwrap_or(-1)
         m.tmp.set(s, pos)
-        _agregar(p, t, m, banco, pc + 1, pos)
-        m.tmp.set(s, viejo)
+        _add(p, t, m, bench, pc + 1, pos)
+        m.tmp.set(s, old)
         return
     }
     if op == 8 {
-        if _aserto(p, t, p.ax.get(pc).unwrap_or(0), pos) {
-            _agregar(p, t, m, banco, pc + 1, pos)
+        if _assertion(p, t, p.ax.get(pc).unwrap_or(0), pos) {
+            _add(p, t, m, bench, pc + 1, pos)
         }
         return
     }
     let nc = 2 * (p.ngroups + 1) + p.nregs
-    let k = m.cnt.get(banco).unwrap_or(0)
-    _guardar(m, banco, k, pc, nc)
-    m.cnt.set(banco, k + 1)
+    let k = m.cnt.get(bench).unwrap_or(0)
+    _save(m, bench, k, pc, nc)
+    m.cnt.set(bench, k + 1)
 }
 
 # Guarda un hilo (su pc y sus capturas) en la lista del banco; las listas crecen si hace falta
 # (con bucles que pueden ser vacíos puede haber más de un hilo por pc).
-fn _guardar(m: Vm, banco: i32, k: i32, pc: i32, nc: i32) {
-    if banco == 0 {
+fn _save(m: Vm, bench: i32, k: i32, pc: i32, nc: i32) {
+    if bench == 0 {
         if k < m.pcs0.len() {
             m.pcs0.set(k, pc)
         } else {
@@ -1587,53 +1587,53 @@ fn _guardar(m: Vm, banco: i32, k: i32, pc: i32, nc: i32) {
     }
 }
 
-fn _pc_de(m: Vm, banco: i32, k: i32) -> i32 {
-    if banco == 0 {
+fn _pc_of(m: Vm, bench: i32, k: i32) -> i32 {
+    if bench == 0 {
         return m.pcs0.get(k).unwrap_or(0)
     }
     return m.pcs1.get(k).unwrap_or(0)
 }
 
-fn _cap_de(m: Vm, banco: i32, i: i32) -> i32 {
-    if banco == 0 {
+fn _cap_of(m: Vm, bench: i32, i: i32) -> i32 {
+    if bench == 0 {
         return m.caps0.get(i).unwrap_or(-1)
     }
     return m.caps1.get(i).unwrap_or(-1)
 }
 
-# Busca un calce a partir de `desde`. ancla: solo con inicio en `desde` (match);
+# Busca un calce a partir de `start_at`. ancla: solo con inicio en `start_at` (match);
 # completo: tiene que llegar hasta el final (fullmatch); avanzar: no vale un calce vacío
-# en `desde` (para seguir después de uno vacío). Devuelve las posiciones o un Vec vacío.
-fn _correr(p: Regex, t: Subject, desde0: i32, ancla: bool, completo: bool, avanzar: bool) -> Vec<i32> {
+# en `start_at` (para seguir después de uno vacío). Devuelve las posiciones o un Vec vacío.
+fn _run(p: Regex, t: Subject, from0: i32, anchor: bool, complete: bool, advance: bool) -> Vec<i32> {
     let n = t.c.len()
     let np = p.op.len()
     let nc = 2 * (p.ngroups + 1) + p.nregs
     let nr = 2 * (p.ngroups + 1)
-    let desde = if desde0 < 0 { 0 } else if desde0 > n { n } else { desde0 }
-    let m = Vm { pcs0: _relleno(np, 0), pcs1: _relleno(np, 0), caps0: _relleno(np * nc, -1), caps1: _relleno(np * nc, -1), cnt: _relleno(2, 0), mark: _relleno(np, 0), tmp: _relleno(nc, -1), best: _relleno(nc, -1), gen: 1, head: _relleno(np, -1), nmask: _relleno(1, 0), nnext: _relleno(1, 0), nn: 0 }
-    let mut hay = false
-    let mut banco = 0
-    let mut pos = desde
-    _agregar(p, t, m, 0, 0, pos)
+    let start_at = if from0 < 0 { 0 } else if from0 > n { n } else { from0 }
+    let m = Vm { pcs0: _fill(np, 0), pcs1: _fill(np, 0), caps0: _fill(np * nc, -1), caps1: _fill(np * nc, -1), cnt: _fill(2, 0), mark: _fill(np, 0), tmp: _fill(nc, -1), best: _fill(nc, -1), gen: 1, head: _fill(np, -1), nmask: _fill(1, 0), nnext: _fill(1, 0), nn: 0 }
+    let mut found = false
+    let mut bench = 0
+    let mut pos = start_at
+    _add(p, t, m, 0, 0, pos)
     while pos <= n {
-        let nb = 1 - banco
+        let nb = 1 - bench
         m.cnt.set(nb, 0)
         m.gen = m.gen + 1
         m.nn = 0
-        let cnt = m.cnt.get(banco).unwrap_or(0)
+        let cnt = m.cnt.get(bench).unwrap_or(0)
         let mut k = 0
         while k < cnt {
-            let fila = k
-            let pc = _pc_de(m, banco, k)
+            let row = k
+            let pc = _pc_of(m, bench, k)
             let op = p.op.get(pc).unwrap_or(9)
             if op == 9 {
-                let ini = _cap_de(m, banco, fila * nc)
-                let rechazo = (completo and pos != n) or (avanzar and ini == desde and pos == desde)
-                if not rechazo {
+                let ini = _cap_of(m, bench, row * nc)
+                let rejection = (complete and pos != n) or (advance and ini == start_at and pos == start_at)
+                if not rejection {
                     for j in 0..nc {
-                        m.best.set(j, _cap_de(m, banco, fila * nc + j))
+                        m.best.set(j, _cap_of(m, bench, row * nc + j))
                     }
-                    hay = true
+                    found = true
                     break
                 }
             } else if pos < n {
@@ -1642,19 +1642,19 @@ fn _correr(p: Regex, t: Subject, desde0: i32, ancla: bool, completo: bool, avanz
                 let ok = if op == 0 {
                     c == a
                 } else if op == 1 {
-                    _baja(c) == a
+                    _low(c) == a
                 } else if op == 2 {
                     c != 10
                 } else if op == 3 {
                     true
                 } else {
-                    _clase_ok(p, a, c, p.ay.get(pc).unwrap_or(0) != 0)
+                    _class_ok(p, a, c, p.ay.get(pc).unwrap_or(0) != 0)
                 }
                 if ok {
                     for j in 0..nc {
-                        m.tmp.set(j, _cap_de(m, banco, fila * nc + j))
+                        m.tmp.set(j, _cap_of(m, bench, row * nc + j))
                     }
-                    _agregar(p, t, m, nb, pc + 1, pos + 1)
+                    _add(p, t, m, nb, pc + 1, pos + 1)
                 }
             }
             k = k + 1
@@ -1662,20 +1662,20 @@ fn _correr(p: Regex, t: Subject, desde0: i32, ancla: bool, completo: bool, avanz
         if pos == n {
             break
         }
-        banco = nb
+        bench = nb
         pos = pos + 1
-        if (not hay) and (not ancla) {
+        if (not found) and (not anchor) {
             for j in 0..nc {
                 m.tmp.set(j, -1)
             }
-            _agregar(p, t, m, banco, 0, pos)
+            _add(p, t, m, bench, 0, pos)
         }
-        if m.cnt.get(banco).unwrap_or(0) == 0 and (hay or ancla) {
+        if m.cnt.get(bench).unwrap_or(0) == 0 and (found or anchor) {
             break
         }
     }
     let r: Vec<i32> = vec_new()
-    if hay {
+    if found {
         for j in 0..nr {
             r.push(m.best.get(j).unwrap_or(-1))
         }
@@ -1687,7 +1687,7 @@ fn _correr(p: Regex, t: Subject, desde0: i32, ancla: bool, completo: bool, avanz
 # Resultados
 # ---------------------------------------------------------------------------
 
-fn _coincidencia(t: Subject, r: Vec<i32>) -> Match {
+fn _coincidence(t: Subject, r: Vec<i32>) -> Match {
     return Match { ok: r.len() > 0, pos: r, s: t.s }
 }
 
@@ -1724,8 +1724,8 @@ fn group(m: Match, k: i32) -> str {
 }
 
 # El grupo por su nombre ((?P<nombre>...)); "" si no existe ese nombre.
-fn group_by_name(p: Regex, m: Match, nombre: str) -> str {
-    let k = group_index(p, nombre)
+fn group_by_name(p: Regex, m: Match, name: str) -> str {
+    let k = group_index(p, name)
     if k < 0 {
         return ""
     }
@@ -1753,26 +1753,26 @@ fn _sub(t: Subject, a: i32, b: i32) -> str {
 
 # re.search: el primer calce en cualquier parte.
 fn search(p: Regex, s: str) -> Match {
-    let t = _texto(s)
-    return _coincidencia(t, _correr(p, t, 0, false, false, false))
+    let t = _text(s)
+    return _coincidence(t, _run(p, t, 0, false, false, false))
 }
 
-# re.search(s, desde): empieza a mirar en el carácter `desde` (^ sigue siendo el principio real).
-fn search_from(p: Regex, s: str, desde: i32) -> Match {
-    let t = _texto(s)
-    return _coincidencia(t, _correr(p, t, desde, false, false, false))
+# re.search(s, desde): empieza a mirar en el carácter `start_at` (^ sigue siendo el principio real).
+fn search_from(p: Regex, s: str, start_at: i32) -> Match {
+    let t = _text(s)
+    return _coincidence(t, _run(p, t, start_at, false, false, false))
 }
 
 # re.match: tiene que calzar desde el primer carácter.
 fn match_start(p: Regex, s: str) -> Match {
-    let t = _texto(s)
-    return _coincidencia(t, _correr(p, t, 0, true, false, false))
+    let t = _text(s)
+    return _coincidence(t, _run(p, t, 0, true, false, false))
 }
 
 # re.fullmatch: tiene que calzar todo el texto.
 fn fullmatch(p: Regex, s: str) -> Match {
-    let t = _texto(s)
-    return _coincidencia(t, _correr(p, t, 0, true, true, false))
+    let t = _text(s)
+    return _coincidence(t, _run(p, t, 0, true, true, false))
 }
 
 fn matches(p: Regex, s: str) -> bool {
@@ -1788,34 +1788,34 @@ struct Matches {
     nc: i32
 }
 
-fn _todos(p: Regex, t: Subject, maximo: i32) -> Matches {
+fn _all(p: Regex, t: Subject, max_value: i32) -> Matches {
     let nc = 2 * (p.ngroups + 1)
-    let plano: Vec<i32> = vec_new()
-    let mut cuenta = 0
+    let flat: Vec<i32> = vec_new()
+    let mut count = 0
     let n = t.c.len()
     let mut pos = 0
-    let mut avanzar = false
+    let mut advance = false
     while pos <= n {
-        if maximo >= 0 and cuenta >= maximo {
+        if max_value >= 0 and count >= max_value {
             break
         }
-        let r = _correr(p, t, pos, false, false, avanzar)
+        let r = _run(p, t, pos, false, false, advance)
         if r.len() == 0 {
             break
         }
         let s0 = r.get(0).unwrap_or(0)
         let e0 = r.get(1).unwrap_or(0)
         for j in 0..nc {
-            plano.push(r.get(j).unwrap_or(-1))
+            flat.push(r.get(j).unwrap_or(-1))
         }
-        cuenta = cuenta + 1
+        count = count + 1
         pos = e0
-        avanzar = e0 == s0
+        advance = e0 == s0
     }
-    return Matches { v: plano, n: cuenta, nc: nc }
+    return Matches { v: flat, n: count, nc: nc }
 }
 
-fn _fila(c: Matches, i: i32) -> Vec<i32> {
+fn _row(c: Matches, i: i32) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     for j in 0..c.nc {
         r.push(c.v.get(i * c.nc + j).unwrap_or(-1))
@@ -1825,30 +1825,30 @@ fn _fila(c: Matches, i: i32) -> Vec<i32> {
 
 # Todos los calces como Match (re.finditer).
 fn finditer(p: Regex, s: str) -> Vec<Match> {
-    let t = _texto(s)
-    let rs = _todos(p, t, -1)
+    let t = _text(s)
+    let rs = _all(p, t, -1)
     let out: Vec<Match> = vec_new()
     for i in 0..rs.n {
-        out.push(Match { ok: true, pos: _fila(rs, i), s: s })
+        out.push(Match { ok: true, pos: _row(rs, i), s: s })
     }
     return out
 }
 
 # Los textos de todos los calces (grupo 0 de cada uno).
 fn findall(p: Regex, s: str) -> Vec<str> {
-    let t = _texto(s)
-    let rs = _todos(p, t, -1)
+    let t = _text(s)
+    let rs = _all(p, t, -1)
     let out: Vec<str> = vec_new()
     for i in 0..rs.n {
-        let r: Vec<i32> = _fila(rs, i)
+        let r: Vec<i32> = _row(rs, i)
         out.push(_sub(t, r.get(0).unwrap_or(0), r.get(1).unwrap_or(0)))
     }
     return out
 }
 
 fn count(p: Regex, s: str) -> i32 {
-    let t = _texto(s)
-    return _todos(p, t, -1).n
+    let t = _text(s)
+    return _all(p, t, -1).n
 }
 
 # ---------------------------------------------------------------------------
@@ -1861,8 +1861,8 @@ struct Template {
     grp: Vec<i32>
 }
 
-fn _plantilla(p: Regex, tpl: str) -> Result<Template> {
-    let c = _puntos(tpl)
+fn _template(p: Regex, tpl: str) -> Result<Template> {
+    let c = _points(tpl)
     let n = c.len()
     let lit: Vec<str> = vec_new()
     let grp: Vec<i32> = vec_new()
@@ -1885,34 +1885,34 @@ fn _plantilla(p: Regex, tpl: str) -> Result<Template> {
                     return Err("patron: falta < después de \\g")
                 }
                 i = i + 1
-                let mut nombre = ""
+                let mut name = ""
                 while i < n and c.get(i).unwrap_or(0) != 62 {
-                    nombre = nombre + chr(c.get(i).unwrap_or(0))
+                    name = name + chr(c.get(i).unwrap_or(0))
                     i = i + 1
                 }
                 if i >= n {
                     return Err("patron: falta el > de \\g<")
                 }
                 i = i + 1
-                if nombre.len() == 0 {
+                if name.len() == 0 {
                     return Err("patron: falta el nombre del grupo en \\g<>")
                 }
-                let primero = ord(nombre[0])
+                let first = ord(name[0])
                 let mut k = -1
-                if primero >= 48 and primero <= 57 {
+                if first >= 48 and first <= 57 {
                     let mut v = 0
-                    for q in 0..nombre.len() {
-                        let dq = ord(nombre[q])
+                    for q in 0..name.len() {
+                        let dq = ord(name[q])
                         if dq < 48 or dq > 57 or v > 100000 {
-                            return Err("patron: número de grupo inválido en \\g<" + nombre + ">")
+                            return Err("patron: número de grupo inválido en \\g<" + name + ">")
                         }
                         v = v * 10 + (dq - 48)
                     }
                     k = v
                 } else {
-                    k = group_index(p, nombre)
+                    k = group_index(p, name)
                     if k < 0 {
-                        return Err("patron: no existe el grupo " + nombre)
+                        return Err("patron: no existe el grupo " + name)
                     }
                 }
                 if k > p.ngroups {
@@ -1979,7 +1979,7 @@ fn _plantilla(p: Regex, tpl: str) -> Result<Template> {
                 cur = cur + chr(11)
             } else if d == 92 {
                 cur = cur + "\\"
-            } else if _es_letra_ascii(d) {
+            } else if _is_letter_ascii(d) {
                 return Err("patron: escape inválido en la plantilla: \\" + chr(d))
             } else {
                 cur = cur + "\\" + chr(d)
@@ -1991,7 +1991,7 @@ fn _plantilla(p: Regex, tpl: str) -> Result<Template> {
     return Ok(Template { lit: lit, grp: grp })
 }
 
-fn _lit_en(tp: Template, i: i32) -> str {
+fn _lit_at(tp: Template, i: i32) -> str {
     match tp.lit.get(i) {
         Some(x) => {
             return x + ""
@@ -2003,10 +2003,10 @@ fn _lit_en(tp: Template, i: i32) -> str {
     return ""
 }
 
-fn _expandir(tp: Template, t: Subject, r: Vec<i32>) -> str {
+fn _expand(tp: Template, t: Subject, r: Vec<i32>) -> str {
     let v: Vec<str> = vec_new()
     for i in 0..tp.lit.len() {
-        v.push(_lit_en(tp, i))
+        v.push(_lit_at(tp, i))
         let k = tp.grp.get(i).unwrap_or(-1)
         if k >= 0 {
             let a = r.get(2 * k).unwrap_or(-1)
@@ -2019,29 +2019,29 @@ fn _expandir(tp: Template, t: Subject, r: Vec<i32>) -> str {
     return text.join(v, "")
 }
 
-fn _reemplazar(p: Regex, s: str, tp: Template, maximo: i32) -> str {
-    let t = _texto(s)
-    let rs = _todos(p, t, maximo)
+fn _replace(p: Regex, s: str, tp: Template, max_value: i32) -> str {
+    let t = _text(s)
+    let rs = _all(p, t, max_value)
     let v: Vec<str> = vec_new()
-    let mut ultimo = 0
+    let mut last = 0
     for i in 0..rs.n {
-        let r: Vec<i32> = _fila(rs, i)
+        let r: Vec<i32> = _row(rs, i)
         let a = r.get(0).unwrap_or(0)
         let b = r.get(1).unwrap_or(0)
-        v.push(_sub(t, ultimo, a))
-        v.push(_expandir(tp, t, r))
-        ultimo = b
+        v.push(_sub(t, last, a))
+        v.push(_expand(tp, t, r))
+        last = b
     }
-    v.push(_sub(t, ultimo, t.c.len()))
+    v.push(_sub(t, last, t.c.len()))
     return text.join(v, "")
 }
 
 # re.sub con una plantilla: \1, \g<1>, \g<nombre>, \0 (octal), \n \t etc. Un grupo que no
 # participó se reemplaza por "". maximo < 0 = todos (en re.sub, count=0).
-fn sub_n(p: Regex, s: str, plantilla: str, maximo: i32) -> Result<str> {
-    match _plantilla(p, plantilla) {
+fn sub_n(p: Regex, s: str, template: str, max_value: i32) -> Result<str> {
+    match _template(p, template) {
         Ok(tp) => {
-            return Ok(_reemplazar(p, s, tp, maximo))
+            return Ok(_replace(p, s, tp, max_value))
         }
         Err(e) => {
             return Err(e)
@@ -2050,35 +2050,35 @@ fn sub_n(p: Regex, s: str, plantilla: str, maximo: i32) -> Result<str> {
     return Err("patron: error")
 }
 
-fn sub(p: Regex, s: str, plantilla: str) -> Result<str> {
-    return sub_n(p, s, plantilla, -1)
+fn sub(p: Regex, s: str, template: str) -> Result<str> {
+    return sub_n(p, s, template, -1)
 }
 
 # Reemplaza por un texto tal cual, sin interpretar barras. maximo < 0 = todos.
-fn sub_literal_n(p: Regex, s: str, nuevo: str, maximo: i32) -> str {
+fn sub_literal_n(p: Regex, s: str, fresh: str, max_value: i32) -> str {
     let lit: Vec<str> = vec_new()
     let grp: Vec<i32> = vec_new()
-    lit.push(nuevo)
+    lit.push(fresh)
     grp.push(-1)
-    return _reemplazar(p, s, Template { lit: lit, grp: grp }, maximo)
+    return _replace(p, s, Template { lit: lit, grp: grp }, max_value)
 }
 
-fn sub_literal(p: Regex, s: str, nuevo: str) -> str {
-    return sub_literal_n(p, s, nuevo, -1)
+fn sub_literal(p: Regex, s: str, fresh: str) -> str {
+    return sub_literal_n(p, s, fresh, -1)
 }
 
 # re.split: el texto cortado en los calces; los grupos que capturan van en medio (un grupo
 # que no participó da ""). maximo < 0 = sin tope de cortes.
-fn split_n(p: Regex, s: str, maximo: i32) -> Vec<str> {
-    let t = _texto(s)
-    let rs = _todos(p, t, maximo)
+fn split_n(p: Regex, s: str, max_value: i32) -> Vec<str> {
+    let t = _text(s)
+    let rs = _all(p, t, max_value)
     let out: Vec<str> = vec_new()
-    let mut ultimo = 0
+    let mut last = 0
     for i in 0..rs.n {
-        let r: Vec<i32> = _fila(rs, i)
+        let r: Vec<i32> = _row(rs, i)
         let a = r.get(0).unwrap_or(0)
         let b = r.get(1).unwrap_or(0)
-        out.push(_sub(t, ultimo, a))
+        out.push(_sub(t, last, a))
         for k in 1..(p.ngroups + 1) {
             let ga = r.get(2 * k).unwrap_or(-1)
             let gb = r.get(2 * k + 1).unwrap_or(-1)
@@ -2088,9 +2088,9 @@ fn split_n(p: Regex, s: str, maximo: i32) -> Vec<str> {
                 out.push("")
             }
         }
-        ultimo = b
+        last = b
     }
-    out.push(_sub(t, ultimo, t.c.len()))
+    out.push(_sub(t, last, t.c.len()))
     return out
 }
 
@@ -2100,11 +2100,11 @@ fn split(p: Regex, s: str) -> Vec<str> {
 
 # re.escape: pone una barra delante de lo que en un patrón tiene significado.
 fn escape(s: str) -> str {
-    let especiales = "()[]{}?*+-|^$\\.&~# \t\n\r" + chr(11) + chr(12)
+    let special = "()[]{}?*+-|^$\\.&~# \t\n\r" + chr(11) + chr(12)
     let v: Vec<str> = vec_new()
     for i in 0..s.len() {
         let ch = s[i]
-        if text.contains(especiales, ch) {
+        if text.contains(special, ch) {
             v.push("\\")
         }
         v.push(ch)

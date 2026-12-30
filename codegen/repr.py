@@ -10,7 +10,7 @@ El resto del generador pregunta acá en vez de escribir `{T}*`, `->` o
 recursivos por valor; V3: structs) es cambiar estas funciones y los lugares
 que las llaman, no buscar el patrón en todo el backend.
 
-V1 no cambia el C: la foto (ci/foto_c.json) queda idéntica byte a byte.
+V1 no cambia el C: la foto (ci/c_snapshot.json) queda idéntica byte a byte.
 """
 
 from types_ import VEC_MARK

@@ -4,6 +4,9 @@
 // (scar_switch_to_fiber).
 static void scar_tls_save(ScarFiber *f) {
     f->tls_ctx = __scar_ctx;
+    f->tls_frame = scar_frame;
+    f->tls_leaf = scar_leaf;
+    f->tls_leaf_line = scar_leaf_line;
     f->tls_live = scar_live;
     f->tls_n_live = scar_n_live;
     f->tls_cap_live = scar_cap_live;
@@ -14,6 +17,9 @@ static void scar_tls_save(ScarFiber *f) {
 
 static void scar_tls_restore(ScarFiber *f) {
     __scar_ctx = f->tls_ctx;
+    scar_frame = f->tls_frame;
+    scar_leaf = f->tls_leaf;
+    scar_leaf_line = f->tls_leaf_line;
     scar_live = f->tls_live;
     scar_n_live = f->tls_n_live;
     scar_cap_live = f->tls_cap_live;

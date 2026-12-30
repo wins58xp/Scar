@@ -1,4 +1,4 @@
-"""`lend v { ... }`: prestar un valor, en solo lectura, a las tareas de un bloque.
+"""`lend v, mut w { ... }`: prestar un valor a las tareas de un bloque, para leer o, de a pedazos, para escribir.
 
     lend v {
         let t1 = spawn suma(v, 0, 500)
@@ -10,6 +10,10 @@ Adentro del bloque nadie cambia v: ni quien lo presta, ni las tareas, ni las fn 
 salir (por el final, un return, un break, un `?`, un panic o una cancelación) se espera a las tareas del
 bloque antes de que v se pueda soltar o cambiar. Así, sin copiar ni contar referencias, varias tareas
 leen lo mismo sin que haya una carrera.
+
+Con `mut`, un Vec de números o bool se presta para escribir. Cada tarea recibe un pedazo (`spawn t(c.px[a..b])`) y nadie
+más lo toca: ni quien lo presta, que en el bloque solo le pide `len()`, ni otra tarea, porque dos pedazos que se cruzan son un
+panic al lanzarla (lend.c). El resto de `c` queda prestado para leer.
 
 Acá está lo que se decide al compilar:
   - `mark`: qué argumentos de cada `spawn` se prestan y qué parámetros de cada tarea llegan prestados;
@@ -24,8 +28,8 @@ from parser import (
     AssignStmt, Block, Call, EnumPayload, EnumTag, FnDecl, ForStmt, Ident, LendStmt, LetStmt, MethodCall, Node, ReturnStmt,
     SliceExpr, SpawnExpr, child_nodes,
 )
-from slices import IDX, _Walk, path_of, path_text, root_of
-from types_ import CHAN_MARK, COMP_MARK, SCALAR_TYPES_STR, VEC_LENT_ARGS, vec_arg_is_read
+from slices import IDX, _READS, _Walk, is_prefix, path_of, path_text, root_of
+from types_ import CHAN_MARK, COMP_MARK, SCALAR_TYPES, SCALAR_TYPES_STR, VEC_LENT_ARGS, vec_arg_is_read
 
 # los métodos que solo leen, sean de lo que sean (un Vec, un Map, un Array, un GpuVec)
 READING = frozenset(["len", "get", "sum", "dot", "dot_crelu", "dot_crelu2", "prefetch", "contains", "keys", "values",
@@ -52,6 +56,12 @@ def names_declared(block):
     return out
 
 
+def _is_place(c, place):
+    """¿El camino c es uno de los que nombra `place`? `capas[i].px` son los px de cualquier capa: no se sabe cuál es i,
+    así que ninguno se toca, y a las tareas se les da de cualquiera (que no se crucen se mira por la memoria)."""
+    return c is not None and len(c) == len(place) and all(a == b or a[0] == IDX and b == (IDX, None) for a, b in zip(c, place))
+
+
 def _lend_roots(stmt):
     """Con `for c in capas { lend c { ... } }`, c es un lugar de adentro de capas: lo que se presta es capas."""
     named = []
@@ -66,38 +76,46 @@ def _lend_roots(stmt):
 
 def mark(items):
     """Anota cada spawn que está adentro de un lend (`in_lend`), sus argumentos prestados (`lent`: un lugar que
-    empieza en una variable prestada) y los parámetros de cada tarea que alguna vez llegan prestados
-    (`decl.lent_params`). ¿Hay algún lend?"""
+    empieza en una variable prestada, o un pedazo de él), cuáles son para escribir (`pieces`) y los parámetros de cada
+    tarea que alguna vez llegan así (`decl.lent_params`, `decl.mut_params`). ¿Hay algún lend?"""
     tasks = {it.name: it for it in items if isinstance(it, FnDecl) and it.is_task}
     other = {}
     for t in tasks.values():
-        t.lent_params = set()
-    found = False
+        t.lent_params, t.mut_params = set(), set()
+    found = 0
 
-    def visit(n, lent, inside):
+    def visit(n, lent, inside, muts=()):
         nonlocal found
         lends = lambda r: r is not None and (r.name in lent or (r.name in other and other[r.name] & lent))
         if isinstance(n, LendStmt):
-            found = True
+            found += 1
+            n.serial = found
             _lend_roots(n)
-            visit(n.then_block, lent | {v.name for v in n.lent_vars}, True)
+            visit(n.then_block, lent | {v.name for v in n.lent_vars}, True, muts + tuple((path_of(m), found) for m in n.mut_places))
             return
         if isinstance(n, SpawnExpr) and isinstance(n.call, Call):
             n.in_lend = inside
-            roots = [root_of(a) for a in n.call.args]
+            roots = [root_of(a.obj if isinstance(a, SliceExpr) else a) for a in n.call.args]
             n.lent = frozenset(j for j, r in enumerate(roots) if lends(r))
+            n.pieces = {}
+            for j, a in enumerate(n.call.args):
+                own = [k for place, k in muts if _is_place(path_of(a.obj), place)] if isinstance(a, SliceExpr) else []
+                if own:
+                    n.pieces[j] = own[-1]
+            n.call._pieces = tuple(n.pieces)
             target = tasks.get(n.call.callee.name) if isinstance(n.call.callee, Ident) else None
             if target is not None:
                 target.lent_params |= n.lent
+                target.mut_params |= set(n.pieces)
         if isinstance(n, (Node, list, tuple, dict)):
             for h in child_nodes(n):
-                visit(h, lent, inside)
+                visit(h, lent, inside, muts)
 
     for it in items:
         if isinstance(it, FnDecl):
             other = _only_views(it)
             visit(it.body, frozenset(), False)
-    return found
+    return found > 0
 
 
 class Tables:
@@ -144,20 +162,20 @@ class Tables:
 
     def type_of(self, cam, kind):
         """El tipo de un camino desde el de su raíz, o None si no se sabe."""
-        for seg in cam[1:]:
+        for part in cam[1:]:
             if kind is None:
                 return None
             args = kind.args
-            if seg[0] == IDX:
+            if part[0] == IDX:
                 if kind.name in self.arrays:
                     kind = self.arrays[kind.name][0]
                 else:
                     kind = args[0] if kind.name in ("Vec", "GpuVec") and args else None
-            elif seg[0] == GET:
+            elif part[0] == GET:
                 inner = args[1] if kind.name == "Map" and len(args) > 1 else args[0] if kind.name == "Vec" and args else None
                 kind = None if inner is None else type(kind)("Option", [inner])
-            elif seg[0] == PAYLOAD:
-                _, variant, j = seg
+            elif part[0] == PAYLOAD:
+                _, variant, j = part
                 if kind.name == "Option":
                     kind = args[0] if args else None
                 elif kind.name == "Result":
@@ -167,7 +185,7 @@ class Tables:
             else:
                 fields = self.structs.get(kind.name)
                 kind = None if fields is None else self._substitute(
-                    fields.get(seg[1]), self.struct_params.get(kind.name) or [], args)
+                    fields.get(part[1]), self.struct_params.get(kind.name) or [], args)
         return kind
 
     def _variant(self, kind, variant, j):
@@ -261,7 +279,12 @@ class _Reads(_Walk):
     def look(self, node, ctx):
         if isinstance(node, SpawnExpr) and isinstance(node.call, Call):
             for j, a in enumerate(node.call.args):
-                self.look(a, ("arg_fn", node.call, j) if j in node.lent else ("spawn", node))
+                if j in node.pieces:
+                    self.on_use(a.obj, path_of(a.obj), ("piece", node, j))
+                    self.look(a.from_pos, _READS)
+                    self.look(a.to_pos, _READS)
+                else:
+                    self.look(a, ("fn_arg", node.call, j) if j in node.lent else ("spawn", node))
             return
         super().look(node, ctx)
 
@@ -275,7 +298,7 @@ class _Reads(_Walk):
         return out
 
     def on_use(self, node, cam, ctx):
-        if cam[0] in self.alias and len(cam) == 1 and ctx[0] == "destino" and isinstance(ctx[1], AssignStmt) \
+        if cam[0] in self.alias and len(cam) == 1 and ctx[0] == "target_of" and isinstance(ctx[1], AssignStmt) \
                 and ctx[1].target is node:
             return   # `p = v[c..d]`: p pasa a mirar otra cosa
         for c in self._bases(cam):
@@ -289,32 +312,34 @@ class _Reads(_Walk):
         """None si ese uso solo lee; si no, por qué no."""
         text = f"'{path_text(tuple(s for s in written if isinstance(s, str) or s[0] in ('.', IDX)))}'"
         kind = ctx[0]
-        if kind == "destino":
+        if kind == "target_of":
             return tr(f"changes {text}", f"cambia {text}")
-        if kind == "lee":
+        if kind == "reads":
             return None
-        if kind == "metodo":
+        if kind == "piece":
+            return tr(f"gives a slice of {text} to a task that may change it", f"le da un pedazo de {text} a una tarea que lo puede cambiar")
+        if kind == "method_of":
             return self._method(ty, ctx[1], text)
         if _is_copy(ty):
             return None   # un número o un texto: se copia
         if ty is not None and ty.name in (CHAN_MARK, COMP_MARK):
             return None   # hechos para que los usen varias tareas a la vez
-        if kind == "arg_metodo":
+        if kind == "method_arg":
             if vec_arg_is_read(ctx[1].method, ctx[2]) or ctx[2] in READ_ARGS.get(ctx[1].method, ()):
                 return None
             own = self._own_method(ctx[1].method)
             if own is not None and all(ctx[2] + 1 in self.read_only.get(f, ()) for f in own):
                 return None
             return tr(f"passes {text} to .{ctx[1].method}(), which may keep it", f"le pasa {text} a .{ctx[1].method}(), que se lo puede quedar")
-        if kind == "arg_fn":
+        if kind == "fn_arg":
             return self._call(ctx[1], ctx[2], text)
-        if kind == "pedazo":
+        if kind == "cut":
             return self._slice(ctx[2], text)
         if kind == "spawn":
             return tr(f"gives {text} to a task outside a 'lend'", f"le da {text} a una tarea fuera de un 'lend'")
-        if kind == "valor" and isinstance(ctx[1], (EnumTag, EnumPayload)):
+        if kind == "used" and isinstance(ctx[1], (EnumTag, EnumPayload)):
             return None   # `match c.m { Some(x) => ... }`: x es otro nombre de lo de adentro
-        if kind == "devuelve":
+        if kind == "returned":
             return tr(f"returns {text}", f"devuelve {text}")
         return tr(f"keeps {text}", f"se queda con {text}")
 
@@ -352,19 +377,74 @@ class _Reads(_Walk):
                   f"le pasa {text} a {name or 'una función'}(), y no se sabe qué hace con él")
 
     def _slice(self, out, text):
-        if out[0] == "lee":
+        if out[0] == "reads":
             return None
-        if out[0] == "metodo" and out[1].method in READING:
+        if out[0] == "method_of" and out[1].method in READING:
             return None
-        if out[0] == "arg_metodo" and vec_arg_is_read(out[1].method, out[2]):
+        if out[0] == "method_arg" and vec_arg_is_read(out[1].method, out[2]):
             return None
-        if out[0] == "arg_fn":
+        if out[0] == "fn_arg":
             return self._call(out[1], out[2], text)
-        if out[0] == "valor" and isinstance(out[1], (LetStmt, AssignStmt)):
+        if out[0] == "used" and isinstance(out[1], (LetStmt, AssignStmt)):
             target = out[1].name if isinstance(out[1], LetStmt) else out[1].target.name if isinstance(out[1].target, Ident) else None
             if target in self.alias:
                 return None   # un pedazo guardado: lo que se le haga se mira por su nombre
         return tr(f"uses a slice of {text} to change it or keep it", f"usa un pedazo de {text} para cambiarlo o quedárselo")
+
+
+class _Body(_Reads):
+    """El bloque de un lend: además de leer lo prestado, lo que tiene un `mut` no se toca. `muts`: raíz -> los caminos
+    prestados para escribir (el de la raíz sola si la variable es otro nombre de algo). `told(nodo, texto)` avisa.
+    `carriers`: los nombres que guardan un pedazo adentro, de los que no se sabe cuál."""
+
+    def __init__(self, tables, read_only, serial, muts, carriers, told):
+        super().__init__(tables, read_only)
+        self.serial, self.muts, self.carriers, self.told = serial, muts, carriers, told
+
+    def on_use(self, node, cam, ctx):
+        if cam[0] in self.alias and len(cam) == 1 and ctx[0] == "target_of" and isinstance(ctx[1], AssignStmt) \
+                and ctx[1].target is node:
+            return   # `p = v[c..d]`: p pasa a mirar otra cosa
+        for c in self._bases(cam):
+            for place in self.muts.get(c[0], ()):
+                through = self._through_carrier(cam[0])
+                if through or is_prefix(c, place) or is_prefix(place, c):
+                    why = None if not through and self._allowed(c, place, ctx) else self._touches(c, place, cam)
+                    if why:
+                        self.told(node, why)
+                    return
+        super().on_use(node, cam, ctx)
+
+    def _through_carrier(self, name):
+        pending, seen = [name], set()
+        while pending:
+            k = pending.pop()
+            if k in self.carriers:
+                return True
+            if k not in seen:
+                seen.add(k)
+                pending.extend(c[0] for c in self.alias.get(k, ()))
+        return False
+
+    def _allowed(self, c, place, ctx):
+        """Lo que se puede hacer con lo prestado con `mut`: darle un pedazo a una tarea, o preguntarle el largo (o al
+        Vec que lo tiene adentro: `capas.len()`)."""
+        if ctx[0] == "piece":
+            return ctx[1].pieces[ctx[2]] == self.serial and _is_place(c, place)
+        return ctx[0] == "method_of" and ctx[1].method == "len" and len(c) <= len(place)
+
+    def _touches(self, c, place, written):
+        lent = path_text(place)
+        if len(c) < len(place):
+            return tr(f"'{path_text(c)}' has '{lent}' inside, which is lent with 'mut': a task may be writing it. Inside the block "
+                      f"use the other fields one by one ('{path_text(c)}.field'), not the whole '{path_text(c)}'",
+                      f"'{path_text(c)}' tiene adentro a '{lent}', que está prestado con 'mut': una tarea lo puede estar escribiendo. "
+                      f"Adentro del bloque usa los demás campos uno por uno ('{path_text(c)}.campo'), no '{path_text(c)}' entero")
+        other = "" if written[0] == place[0] else tr(f" ('{written[0]}' is another name for it)", f" ('{written[0]}' es otro nombre de lo mismo)")
+        return tr(f"'{lent}' is lent with 'mut'{other}: a task may be writing it. Inside the block it is only given to a task in slices "
+                  f"('spawn t({lent}[a..b])') or asked for its len()",
+                  f"'{lent}' está prestado con 'mut'{other}: una tarea lo puede estar escribiendo. Adentro del bloque solo se le da a una "
+                  f"tarea de a pedazos ('spawn t({lent}[a..b])') o se le pide len()")
 
 
 def resolve_read_only(tables):
@@ -453,6 +533,22 @@ def _values_of(e):
     return [h for h in out if isinstance(h, Node)]
 
 
+def check_places(stmt, type_of_place, fail):
+    """Lo que va después de cada `mut`: un Vec de números o bool, y ninguno dos veces."""
+    seen = []
+    for m in stmt.mut_places:
+        ty, text, place = type_of_place(m), path_text(path_of(m)), path_of(m)
+        if ty is not None and not (ty.name == "Vec" and ty.args and ty.args[0].name in SCALAR_TYPES and not ty.args[0].args):
+            fail(tr(f"'lend mut' lends a Vec of numbers or bool, to give each task a slice of it, and '{text}' is {ty!r}",
+                    f"'lend mut' presta un Vec de números o bool, para darle un pedazo a cada tarea, y '{text}' es {ty!r}")
+                 + (tr(". To change the Vecs inside a Vec, move them to the task and get them back (book §9.9)",
+                       ". Para cambiar los Vec de adentro de un Vec, muévelos a la tarea y recíbelos de vuelta (libro §9.9)")
+                    if ty.name == "Vec" and ty.args and ty.args[0].name == "Vec" else ""), m)
+        elif place in seen:
+            fail(tr(f"'{text}' is twice in the same 'lend'", f"'{text}' está dos veces en el mismo 'lend'"), m)
+        seen.append(place)
+
+
 def check_body(stmt, body, type_of, returned, tables, read_only, reasons, fail):
     """El bloque de un lend: `body` es el cuerpo de la fn donde está, `type_of` da el tipo de una variable y
     `returned` son las fn que devuelven un pedazo de lo que reciben."""
@@ -483,6 +579,18 @@ def check_body(stmt, body, type_of, returned, tables, read_only, reasons, fail):
                 f"'{name}' está prestada: adentro de 'lend' solo se lee, y aquí el programa {why}{extra}"), node)
 
     outer = _outer_aliases(body, stmt.then_block, returned)
+    muts = {}
+    for m in stmt.mut_places:
+        place = path_of(m)
+        muts.setdefault(place[0], []).append(place)
+        # si la variable es otro nombre de algo (el `c` de `for c in capas`), de ese algo no se toca nada
+        pending, seen = [b[0] for b in outer.get(place[0], ())], {place[0]}
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                muts.setdefault(name, []).append((name,))
+                pending.extend(b[0] for b in outer.get(name, ()))
     roots = {}
     for v in stmt.lent_vars:   # si lo prestado es otro nombre (el `m` de `match c.m`), tampoco se cambia c
         pending = [v.name]
@@ -491,7 +599,20 @@ def check_body(stmt, body, type_of, returned, tables, read_only, reasons, fail):
             if name not in roots:
                 roots[name] = (v.name, type_of(name))
                 pending.extend(c[0] for c in outer.get(name, ()))
-    _Reads(tables, read_only).start(roots, stmt.then_block, changes, outer)
+    if not muts:
+        _Reads(tables, read_only).start(roots, stmt.then_block, changes, outer)
+        return
+    exact = {}
+    _aliases(body, exact)
+    carriers = {name for name, places in outer.items() if len(places) > len(exact.get(name, ()))}
+
+    def told(node, why):
+        line = getattr(node, "line", None)
+        if (why, line) not in said:
+            said.add((why, line))
+            fail(why, node)
+
+    _Body(tables, read_only, stmt.serial, muts, carriers, told).start(roots, stmt.then_block, changes, outer)
 
 
 # ---- el mismo valor por dos parámetros ----
@@ -550,8 +671,10 @@ def _fn_values(decl, tables):
 
 
 def resolve_lending(tables):
-    """nombre -> los parámetros que la fn presta a tareas, ella o una que llama."""
+    """nombre -> los parámetros que la fn presta a tareas, ella o una que llama; lo mismo, de los que presta con
+    `mut`; y los otros nombres de cada fn."""
     out = {name: set() for name in tables.fns}
+    writing = {name: set() for name in tables.fns}
     alias = {}
     for name, d in tables.fns.items():
         alias[name] = {}
@@ -563,6 +686,8 @@ def resolve_lending(tables):
             if isinstance(n, LendStmt):
                 for v in n.lent_vars:
                     out[name] |= {index[r] for r in _root_names(v, alias[name]) if r in index}
+                for m in n.mut_places:
+                    writing[name] |= {index[r] for r in _root_names(m, alias[name]) if r in index}
             if isinstance(n, (Node, list, tuple, dict)):
                 stack.extend(child_nodes(n))
     changed = True
@@ -571,20 +696,33 @@ def resolve_lending(tables):
         for name, d in tables.fns.items():
             index = {p.name: j for j, p in enumerate(d.params)}
             for _, fns, args in _calls_in(d.body, tables):
-                for f in fns or ():
-                    for j in out[f]:
-                        if j < len(args):
-                            new = {index[r] for r in _root_names(args[j], alias[name]) if r in index} - out[name]
-                            if new:
-                                out[name] |= new
-                                changed = True
-    return out, alias
+                for table in (out, writing):
+                    for f in fns or ():
+                        for j in table[f]:
+                            if j < len(args):
+                                new = {index[r] for r in _root_names(args[j], alias[name]) if r in index} - table[name]
+                                if new:
+                                    table[name] |= new
+                                    changed = True
+    return out, writing, alias
 
 
-def check_calls(tables, read_only, lending, alias, fail):
-    """`f(c, c)`: si f presta uno a sus tareas y cambia el otro, cambiaría lo que ellas están leyendo."""
+def check_calls(tables, read_only, lending, writing, alias, fail):
+    """`f(c, c)`: si f presta uno a sus tareas y cambia el otro, cambiaría lo que ellas están leyendo. Si lo presta con
+    `mut`, tampoco puede leer el otro."""
+    def copied(f, k):
+        params = tables.fns[f].params
+        return k < len(params) and (_is_copy(params[k].type_ann) or getattr(params[k].type_ann, "name", None) in (CHAN_MARK, COMP_MARK))
+
     for name, d in tables.fns.items():
         for n in _fn_values(d, tables):
+            j = min(writing[n.name], default=None)
+            if j is not None and any(k != j and not copied(n.name, k) for k in range(len(tables.fns[n.name].params))):
+                fail(tr(f"{n.name}() lends a parameter to tasks with 'mut' and gets another one: it cannot be used as a value, "
+                        f"because then it is not known if it gets the same thing twice",
+                        f"{n.name}() presta un parámetro a tareas con 'mut' y recibe otro: no se puede usar como valor, porque así no "
+                        f"se sabe si recibe lo mismo dos veces"), n)
+                continue
             j = min(lending[n.name], default=None)
             if j is not None and any(k not in read_only[n.name] for k in range(len(tables.fns[n.name].params)) if k != j):
                 fail(tr(f"{n.name}() lends a parameter to tasks and changes another one: it cannot be used as a value, "
@@ -594,8 +732,17 @@ def check_calls(tables, read_only, lending, alias, fail):
         for node, fns, args in _calls_in(d.body, tables):
             if len(args) < 2 or fns is None:
                 continue
+            pieces = getattr(node, "_pieces", ())
             for f in fns:
-                for j in lending[f]:
+                for j in writing[f]:
+                    for k in range(len(args)):
+                        who = _same_value(args[j], args[k], alias[name]) if j < len(args) and k != j and not copied(f, k) else None
+                        if who is not None and not (j in pieces and k in pieces):   # dos pedazos: se revisan al lanzarla
+                            fail(tr(f"{f}() gets '{who}' twice and lends it to tasks with 'mut': through the other one it could read or "
+                                    f"change what they are writing",
+                                    f"{f}() recibe '{who}' dos veces y la presta a tareas con 'mut': por la otra podría leer o cambiar lo que "
+                                    f"ellas están escribiendo"), node)
+                for j in lending[f] - writing[f]:
                     for k in range(len(args)):
                         who = _same_value(args[j], args[k], alias[name]) if j < len(args) and k != j else None
                         if who is not None and k not in read_only.get(f, ()):

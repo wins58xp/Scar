@@ -1,0 +1,19 @@
+# espera: además se queda con 'p'
+struct Layer {
+    w: Vec<f64>
+    n: i32
+}
+fn layer(params: Vec<f64>, n: i32) -> Layer {
+    return Layer { w: params[0..n], n: n }
+}
+fn keeps(p: Vec<f64>, list: Vec<Vec<f64>>) -> Layer {
+    let c = Layer { w: p[0..1], n: 1 }
+    list.push(p)
+    return c
+}
+fn main() {
+    let p = [1.0, 2.0, 3.0]
+    let list: Vec<Vec<f64>> = vec_new()
+    let c = keeps(p, list)
+    print(c.w)
+}

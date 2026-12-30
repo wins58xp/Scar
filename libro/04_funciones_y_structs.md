@@ -6,17 +6,17 @@ Una función tiene un nombre, parámetros con su tipo y, si devuelve algo, el
 tipo de lo que devuelve después de `->`:
 
 ```scar
-fn area_rectangulo(ancho: f64, alto: f64) -> f64 {
-    return ancho * alto
+fn area_rectangulo(width: f64, height: f64) -> f64 {
+    return width * height
 }
 
-fn saludar(nombre: str) {
-    print("Hola,", nombre)
+fn greet(name: str) {
+    print("Hola,", name)
 }
 
 fn main() {
     print(area_rectangulo(3.0, 4.5))
-    saludar("Ana")
+    greet("Ana")
 }
 ```
 
@@ -32,7 +32,7 @@ antes o después de donde se usa: el orden en el archivo no importa.
 llegar al final sin devolver nada, el compilador lo dice:
 
 ```scar-error
-fn signo(n: i32) -> str {
+fn sign(n: i32) -> str {
     if n > 0 {
         return "positivo"
     } else if n < 0 {
@@ -70,21 +70,21 @@ Un `struct` agrupa varios valores con nombre en un tipo nuevo. Los campos van
 uno por línea, sin coma:
 
 ```scar
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
-fn distancia(a: Punto, b: Punto) -> f64 {
+fn distance(a: Point, b: Point) -> f64 {
     let dx = a.x - b.x
     let dy = a.y - b.y
     return sqrt(dx * dx + dy * dy)
 }
 
 fn main() {
-    let origen = Punto { x: 0.0, y: 0.0 }
-    let p = Punto { x: 3.0, y: 4.0 }
-    print("distancia:", distancia(origen, p))
+    let origin = Point { x: 0.0, y: 0.0 }
+    let p = Point { x: 3.0, y: 4.0 }
+    print("distancia:", distance(origin, p))
     print("p está en", p.x, p.y)
 }
 ```
@@ -98,20 +98,20 @@ Al crear un struct van todos los campos, en cualquier orden. Un campo puede
 ser de cualquier tipo, también otro struct:
 
 ```scar
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
 struct Rectangulo {
-    esquina: Punto
-    ancho: f64
-    alto: f64
+    corner: Point
+    width: f64
+    height: f64
 }
 
 fn main() {
-    let r = Rectangulo { esquina: Punto { x: 1.0, y: 2.0 }, ancho: 10.0, alto: 5.0 }
-    print("esquina:", r.esquina.x, r.esquina.y, "área:", r.ancho * r.alto)
+    let r = Rectangulo { corner: Point { x: 1.0, y: 2.0 }, width: 10.0, height: 5.0 }
+    print("esquina:", r.corner.x, r.corner.y, "área:", r.width * r.height)
 }
 ```
 
@@ -125,16 +125,16 @@ Los campos se cambian con `=`. No hace falta `mut`: `mut` dice si el nombre
 puede pasar a ser **otro** struct, no si se puede cambiar lo de adentro.
 
 ```scar
-struct Contador {
-    nombre: str
-    cuenta: i32
+struct Counter {
+    name: str
+    count: i32
 }
 
 fn main() {
-    let c = Contador { nombre: "visitas", cuenta: 0 }
-    c.cuenta = c.cuenta + 1
-    c.cuenta = c.cuenta + 1
-    print(c.nombre, c.cuenta)
+    let c = Counter { name: "visitas", count: 0 }
+    c.count = c.count + 1
+    c.count = c.count + 1
+    print(c.name, c.count)
 }
 ```
 
@@ -149,19 +149,19 @@ mismo struct que tiene quien la llama, sin copiarlo. Lo que cambie adentro, se
 ve afuera:
 
 ```scar
-struct Cuenta {
-    saldo: i64
+struct Count {
+    balance: i64
 }
 
-fn depositar(c: Cuenta, monto: i64) {
-    c.saldo = c.saldo + monto
+fn deposit(c: Count, amount: i64) {
+    c.balance = c.balance + amount
 }
 
 fn main() {
-    let mia = Cuenta { saldo: 100 }
-    depositar(mia, 50)
-    depositar(mia, 25)
-    print("saldo:", mia.saldo)
+    let mine = Count { balance: 100 }
+    deposit(mine, 50)
+    deposit(mine, 25)
+    print("saldo:", mine.balance)
 }
 ```
 
@@ -181,17 +181,17 @@ Una función puede crear un struct y devolverlo. Quien la llama pasa a ser su
 dueño:
 
 ```scar
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
-fn punto_medio(a: Punto, b: Punto) -> Punto {
-    return Punto { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
+fn middle_point(a: Point, b: Point) -> Point {
+    return Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
 }
 
 fn main() {
-    let m = punto_medio(Punto { x: 0.0, y: 0.0 }, Punto { x: 4.0, y: 2.0 })
+    let m = middle_point(Point { x: 0.0, y: 0.0 }, Point { x: 4.0, y: 2.0 })
     print(m.x, m.y)
 }
 ```
@@ -207,24 +207,24 @@ bloque `impl`. Son métodos: su primer parámetro se llama `self` y es el valor 
 el que se llaman:
 
 ```scar
-struct Cuenta {
-    nombre: str
-    saldo: i32
+struct Count {
+    name: str
+    balance: i32
 }
 
-impl Cuenta {
-    fn depositar(self, n: i32) {
-        self.saldo = self.saldo + n
+impl Count {
+    fn deposit(self, n: i32) {
+        self.balance = self.balance + n
     }
-    fn alcanza(self, n: i32) -> bool {
-        return self.saldo >= n
+    fn reaches(self, n: i32) -> bool {
+        return self.balance >= n
     }
 }
 
 fn main() {
-    let c = Cuenta { nombre: "Ana", saldo: 100 }
-    c.depositar(50)
-    print(c.nombre, c.saldo, c.alcanza(200))
+    let c = Count { name: "Ana", balance: 100 }
+    c.deposit(50)
+    print(c.name, c.balance, c.reaches(200))
 }
 ```
 
@@ -232,7 +232,7 @@ fn main() {
 Ana 150 false
 ```
 
-`c.depositar(50)` es la llamada `Cuenta.depositar(c, 50)`, y `self` sigue las
+`c.deposit(50)` es la llamada `Count.deposit(c, 50)`, y `self` sigue las
 reglas de cualquier parámetro (§4.4): llega prestado, el método lo puede cambiar
 (quien llama ve el cambio), y si el método se lo queda (lo devuelve, o devuelve un
 pedazo), el valor de quien llama queda movido. Un enum también puede tener métodos;
@@ -240,15 +240,15 @@ pedazo), el valor de quien llama queda movido. Un enum también puede tener mét
 
 ## 4.7 Ejercicios
 
-1. Escribe `fn es_primo(n: i32) -> bool` y úsala para imprimir los primos
+1. Escribe `fn is_prime(n: i32) -> bool` y úsala para imprimir los primos
    menores que 50.
 2. Define `struct Fraccion { num: i32  den: i32 }` y una función
    `sumar(a, b) -> Fraccion`.
-3. Escribe `fn mover(p: Punto, dx: f64, dy: f64)` que cambie el punto que
+3. Escribe `fn move_by(p: Point, dx: f64, dy: f64)` que cambie el punto que
    recibe, y comprueba que el cambio se ve afuera.
 4. Escribe una función recursiva que calcule el n-ésimo número de Fibonacci.
    ¿Hasta qué `n` cabe en un `i32`? ¿Y en un `i64`?
-5. Pasa `mover` del ejercicio 3 a un método de `Punto` (`impl Punto`) y llámalo
+5. Pasa `move_by` del ejercicio 3 a un método de `Point` (`impl Point`) y llámalo
    como `p.mover(1.0, 2.0)`.
 
 El programa de este capítulo está en `tutorial/04_functions_and_structs.scar`.

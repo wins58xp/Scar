@@ -184,13 +184,13 @@ def main():
             esp = sorted(((k, i) for i, k in enumerate(keys_)), key=lambda t: t[0])
             out_ = p[2:] if int(p[1]) > 0 else []
             equal(e, [tuple(int(y) for y in x.split(":")) for x in out_], esp)
-        elif etq == "FIN":
+        elif etq == "END":
             end = True
         else:
             bad_list.append(f"etiqueta desconocida: {line_[:80]}")
 
     if not end:
-        bad_list.append("la salida no llegó a FIN")
+        bad_list.append("la salida no llegó a END")
     if bad_list or n < 10000:
         for m in bad_list[:20]:
             print("  ", m)

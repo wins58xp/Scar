@@ -65,7 +65,7 @@ from parser import (
     ExprStmt, IndexExpr,
     FieldAccess, FnDecl, ForStmt, Ident, IfExpr, IfStmt, LetStmt, MatchExpr, Node,
     NumLit, Param, ReturnStmt, StrLit, StructDecl, StructLit, WhileLetStmt, WhileStmt,
-    MatchArm, Pattern, PrintExpr,
+    MatchArm, Pattern, PrintExpr, NoValue,
     ExternFnDecl, ExternTypeDecl,
 )
 from types_ import INTEGER_TYPES, SCALAR_TYPES_STR, FLOAT_TYPES  # familias de tipos (types_.py)
@@ -437,7 +437,7 @@ class _Lowering:
             params = []
             args = []
             for j, t in enumerate(v.types):
-                pname = f"dato{j + 1}"
+                pname = f"value{j + 1}"
                 params.append(_pos(Param(pname, t), v))
                 args.append(_pos(Ident(pname), v))
             fresh = _pos(EnumNew(e.name, v.name, idx, args), v)
@@ -473,7 +473,7 @@ class _Lowering:
         if isinstance(st, AssignStmt):
             st.target = self._expr(st.target)
             if isinstance(st.expr, MatchExpr):
-                return self._match(st.expr, ("asignar", st.target, st))
+                return self._match(st.expr, ("assign", st.target, st))
             st.expr = self._expr(st.expr)
             return [st]
         if isinstance(st, ReturnStmt):
@@ -484,7 +484,7 @@ class _Lowering:
             return [st]
         if isinstance(st, ExprStmt):
             if isinstance(st.expr, MatchExpr) and st.expr.is_statement:
-                return self._match(st.expr, ("sentencia",))
+                return self._match(st.expr, ("statement",))
             st.expr = self._expr(st.expr)
             return [st]
         if isinstance(st, IfStmt):
@@ -760,16 +760,11 @@ class _Lowering:
         tmp = self._temp()
         default = self._default_value(st.declared_type, st)
         if default is None:
-            self._err(tr(f"a match that gives a '{st.declared_type!r}' cannot be stored "
-                      f"with let yet: use `return match ...` or assign it to a variable "
-                      f"that already exists",
-                f"un match que da un '{st.declared_type!r}' todavía no se puede "
-                      f"guardar con let: usa `return match ...` o asígnalo a una variable "
-                      f"que ya existe"), st)
-            return [st]
+            # nace sin valor: cada brazo le da uno (parser.NoValue)
+            default = _pos(NoValue(copy.deepcopy(st.declared_type)), st)
         decl_tmp = _pos(LetStmt(tmp, default, True, copy.deepcopy(st.declared_type)), st)
         decl_tmp.hidden = True
-        chain = self._match(m, ("asignar", _pos(Ident(tmp), st)))
+        chain = self._match(m, ("assign", _pos(Ident(tmp), st)))
         st.expr = _pos(Ident(tmp), st)
         return [decl_tmp] + chain + [st]
 
@@ -891,12 +886,12 @@ class _Lowering:
     def _body(self, arm, shape):
         body = arm.body
         kind = shape[0]
-        if kind == "sentencia":
+        if kind == "statement":
             if isinstance(body, Block):
                 self._slice_block(body)
                 return list(body.stmts)
             if isinstance(body, MatchExpr):
-                return self._match(body, ("sentencia",))
+                return self._match(body, ("statement",))
             return [_pos(ExprStmt(self._expr(body)), body)]
         if isinstance(body, Block):
             self._err(tr("in a match that gives a value, each arm is an expression, without "
@@ -978,6 +973,7 @@ def lower_main_result(program):
         # (the match is an if/else whose two arms return: nothing after it)
         wrapper = _pos(FnDecl("main", [], _pos(Block([_pos(ExprStmt(m), item)]), item),
                                  is_task=False, return_type=TypeAnn("i32")), item)
+        wrapper.hidden_frame = True   # un panic nombra a la main que escribió el programa, no a esta
         program.items.insert(i + 1, wrapper)
         return errors
     return errors

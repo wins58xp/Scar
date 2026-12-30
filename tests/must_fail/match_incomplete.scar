@@ -1,0 +1,13 @@
+# espera: el match no cubre todas las variantes de 'Color': falta
+enum Color {
+    Red
+    Green
+    Blue
+}
+fn main() {
+    let c = Color.Red
+    match c {
+        Red => print("rojo")
+        Green => print("verde")
+    }
+}

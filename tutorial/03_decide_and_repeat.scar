@@ -5,7 +5,7 @@
 fn main() {
     # fizzbuzz con un if que da un valor
     for i in 1..16 {
-        let texto = if i % 15 == 0 {
+        let text = if i % 15 == 0 {
             "fizzbuzz"
         } else if i % 3 == 0 {
             "fizz"
@@ -14,7 +14,7 @@ fn main() {
         } else {
             to_str(i)
         }
-        print(texto)
+        print(text)
     }
 
     # while con break: el primer cubo que pasa de 10.000
@@ -28,12 +28,12 @@ fn main() {
     print("primer cubo mayor que 10000:", n, "->", n * n * n)
 
     # continue: los impares del 1 al 9
-    let mut impares = ""
+    let mut odd = ""
     for i in 1..10 {
         if i % 2 == 0 {
             continue
         }
-        impares = impares + to_str(i) + " "
+        odd = odd + to_str(i) + " "
     }
-    print("impares:", impares)
+    print("impares:", odd)
 }

@@ -1,0 +1,13 @@
+# espera: un pedazo se guarda solo adentro de una variable de esta fn
+struct Layer {
+    w: Vec<f64>
+    n: i32
+}
+fn save(list: Vec<Layer>, params: Vec<f64>) {
+    list.push(Layer { w: params[0..2], n: 1 })
+}
+fn main() {
+    let params = [1.0, 2.0, 3.0]
+    let list: Vec<Layer> = vec_new()
+    save(list, params)
+}

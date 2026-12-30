@@ -1,0 +1,8 @@
+# espera: 'greets()' no devuelve nada: no se puede usar como valor
+fn greets() {
+    print("hola")
+}
+
+fn main() {
+    let x = greets()
+}

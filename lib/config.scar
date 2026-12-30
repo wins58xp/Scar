@@ -39,12 +39,12 @@ use "text"
 # ---------------------------------------------------------------------------
 
 # Un entero como lo lee int() de Python (espacios, signo, guiones bajos entre cifras).
-# Si no es un entero o no cabe en un i64, `defecto`.
-fn int_or(s: str, defecto: i64) -> i64 {
+# Si no es un entero o no cabe en un i64, `default`.
+fn int_or(s: str, default: i64) -> i64 {
     let t = text.trim(s)
     let n = len(t)
     if n == 0 {
-        return defecto
+        return default
     }
     let mut i = 0
     let mut neg = false
@@ -54,23 +54,23 @@ fn int_or(s: str, defecto: i64) -> i64 {
         i = 1
     }
     if i >= n {
-        return defecto
+        return default
     }
     let mut v: i64 = 0
-    let mut previo_cifra = false
+    let mut previous_digit = false
     while i < n {
         let c = ord(t[i])
         if c >= 48 and c <= 57 {
             let dig = to_i64(c - 48)
             if v > (9223372036854775807 - dig) / 10 {
-                return defecto
+                return default
             }
             v = v * 10 + dig
-            previo_cifra = true
-        } else if c == 95 and previo_cifra and i + 1 < n and ord(t[i + 1]) >= 48 and ord(t[i + 1]) <= 57 {
-            previo_cifra = false
+            previous_digit = true
+        } else if c == 95 and previous_digit and i + 1 < n and ord(t[i + 1]) >= 48 and ord(t[i + 1]) <= 57 {
+            previous_digit = false
         } else {
-            return defecto
+            return default
         }
         i = i + 1
     }
@@ -80,23 +80,23 @@ fn int_or(s: str, defecto: i64) -> i64 {
     return v
 }
 
-# Un número con decimales (text.parse_f64); si no lo es, `defecto`.
-fn float_or(s: str, defecto: f64) -> f64 {
+# Un número con decimales (text.parse_f64); si no lo es, `default`.
+fn float_or(s: str, default: f64) -> f64 {
     let r = text.parse_f64(s)
     match r {
         Ok(x) => {
             return x
         }
         Err(e) => {
-            return defecto
+            return default
         }
     }
-    return defecto
+    return default
 }
 
 # Un booleano como getboolean de configparser: 1 yes true on / 0 no false off (sin
-# importar mayúsculas, y sin quitar espacios: un valor de varias líneas no es un booleano). Si no es ninguno, `defecto`.
-fn bool_or(s: str, defecto: bool) -> bool {
+# importar mayúsculas, y sin quitar espacios: un valor de varias líneas no es un booleano). Si no es ninguno, `default`.
+fn bool_or(s: str, default: bool) -> bool {
     let t = text.lower(s)
     if t == "1" or t == "yes" or t == "true" or t == "on" {
         return true
@@ -104,7 +104,7 @@ fn bool_or(s: str, defecto: bool) -> bool {
     if t == "0" or t == "no" or t == "false" or t == "off" {
         return false
     }
-    return defecto
+    return default
 }
 
 # ---------------------------------------------------------------------------
@@ -116,27 +116,27 @@ struct Out {
     written: bool
 }
 
-fn _sal() -> Out {
+fn _output() -> Out {
     let p: Vec<str> = vec_new()
     return Out { parts: p, written: false }
 }
 
 # Junta las partes de a pares (así no se copia el texto entero por cada parte).
-fn _juntar_partes(partes: Vec<str>) -> str {
-    let mut actual = partes
-    while actual.len() > 1 {
+fn _join_parts(parts: Vec<str>) -> str {
+    let mut current = parts
+    while current.len() > 1 {
         let sig: Vec<str> = vec_new()
-        let n = actual.len()
+        let n = current.len()
         let mut i = 0
         while i < n {
             let mut t = ""
-            let mut a = actual.get(i)
+            let mut a = current.get(i)
             while let Some(e) = a {
                 t = e + ""
                 a = None
             }
             if i + 1 < n {
-                let mut b = actual.get(i + 1)
+                let mut b = current.get(i + 1)
                 while let Some(e) = b {
                     t = t + e
                     b = None
@@ -145,10 +145,10 @@ fn _juntar_partes(partes: Vec<str>) -> str {
             sig.push(t)
             i = i + 2
         }
-        actual = sig
+        current = sig
     }
     let mut r = ""
-    let mut a = actual.get(0)
+    let mut a = current.get(0)
     while let Some(e) = a {
         r = e + ""
         a = None
@@ -156,24 +156,24 @@ fn _juntar_partes(partes: Vec<str>) -> str {
     return r
 }
 
-fn _leer_texto(ruta: str) -> Result<str> {
-    let f = file_open(ruta, "r")?
-    let todo = f.read_all()?
+fn _read_text(path: str) -> Result<str> {
+    let f = file_open(path, "r")?
+    let all = f.read_all()?
     f.close()
-    return Ok(todo)
+    return Ok(all)
 }
 
-fn _guardar_texto(ruta: str, s: str) -> Result<i32> {
+fn _save_text(path: str, s: str) -> Result<i32> {
     let bytes = json.to_bytes(s)
-    let f = file_open(ruta, "w")?
+    let f = file_open(path, "w")?
     f.write_bytes(bytes)?
     f.close()
     return Ok(bytes.len())
 }
 
 # Guarda un texto en un archivo. Devuelve cuántos bytes escribió.
-fn save(ruta: str, s: str) -> Result<i32> {
-    return _guardar_texto(ruta, s)
+fn save(path: str, s: str) -> Result<i32> {
+    return _save_text(path, s)
 }
 
 # ---------------------------------------------------------------------------
@@ -184,7 +184,7 @@ struct Ls {
     v: Vec<str>
 }
 
-fn _linea(l: Ls, i: i32) -> str {
+fn _line(l: Ls, i: i32) -> str {
     let mut s = ""
     let mut o = l.v.get(i)
     while let Some(e) = o {
@@ -194,79 +194,79 @@ fn _linea(l: Ls, i: i32) -> str {
     return s
 }
 
-fn _fin_opcion(d: json.Doc, nodo: i32, valor: str) {
-    if nodo >= 0 {
-        d.values.set(nodo, text.trim_end(valor))
+fn _option_end(d: json.Doc, node: i32, value: str) {
+    if node >= 0 {
+        d.values.set(node, text.trim_end(value))
     }
 }
 
 # Lee un INI como RawConfigParser().read_string. Árbol: la raíz es un objeto con una
 # sección por clave (cada una un objeto de texto).
-fn parse_ini(contenido: str) -> Result<json.Doc> {
+fn parse_ini(content: str) -> Result<json.Doc> {
     let d = json.new_object()
-    let lineas = Ls { v: text.split(contenido, "\n") }
-    let mut total = lineas.v.len()
-    if total > 0 and _linea(lineas, total - 1) == "" {
+    let lines = Ls { v: text.split(content, "\n") }
+    let mut total = lines.v.len()
+    if total > 0 and _line(lines, total - 1) == "" {
         total = total - 1
     }
     let mut sec = 0 - 1
-    let mut en_opcion = false
-    let mut nodo_op = 0 - 1
-    let mut valor_op = ""
-    let mut sangria_ref = 0
+    let mut in_option = false
+    let mut node_op = 0 - 1
+    let mut value_op = ""
+    let mut indent_ref = 0
     let mut k = 0
     while k < total {
-        let raw = _linea(lineas, k)
+        let raw = _line(lines, k)
         let est = text.trim(raw)
-        let mut limpio = est + ""
-        let mut comentario = false
+        let mut clean = est + ""
+        let mut comment = false
         if len(est) > 0 {
             let c0 = ord(est[0])
             if c0 == 35 or c0 == 59 {
-                limpio = ""
-                comentario = true
+                clean = ""
+                comment = true
             }
         }
-        if len(limpio) == 0 {
-            if comentario == false and sec >= 0 and en_opcion {
-                valor_op = valor_op + "\n"
+        if len(clean) == 0 {
+            if comment == false and sec >= 0 and in_option {
+                value_op = value_op + "\n"
             }
         } else {
             let mut ind = 0
             while ind < len(raw) and text.is_space(raw[ind]) {
                 ind = ind + 1
             }
-            if sec >= 0 and en_opcion and ind > sangria_ref {
-                valor_op = valor_op + "\n" + limpio
+            if sec >= 0 and in_option and ind > indent_ref {
+                value_op = value_op + "\n" + clean
             } else {
-                _fin_opcion(d, nodo_op, valor_op)
-                en_opcion = false
-                nodo_op = 0 - 1
-                valor_op = ""
-                sangria_ref = ind
-                let ult = text.rfind(limpio, "]")
-                if ord(limpio[0]) == 91 and ult >= 2 {
-                    let nombre = text.substr(limpio, 1, ult)
-                    let existente = json.child(d, 0, nombre)
-                    if nombre == "DEFAULT" {
-                        if existente >= 0 {
-                            sec = existente
+                _option_end(d, node_op, value_op)
+                in_option = false
+                node_op = 0 - 1
+                value_op = ""
+                indent_ref = ind
+                let ult = text.rfind(clean, "]")
+                if ord(clean[0]) == 91 and ult >= 2 {
+                    let name = text.substr(clean, 1, ult)
+                    let existing = json.child(d, 0, name)
+                    if name == "DEFAULT" {
+                        if existing >= 0 {
+                            sec = existing
                         } else {
-                            sec = json.set_object(d, 0, nombre)
+                            sec = json.set_object(d, 0, name)
                         }
                     } else {
-                        if existente >= 0 {
-                            return Err("INI: sección repetida '" + nombre + "' (línea " + to_str(k + 1) + ")")
+                        if existing >= 0 {
+                            return Err("INI: sección repetida '" + name + "' (línea " + to_str(k + 1) + ")")
                         }
-                        sec = json.set_object(d, 0, nombre)
+                        sec = json.set_object(d, 0, name)
                     }
                 } else if sec < 0 {
                     return Err("INI: el archivo no empieza con una sección (línea " + to_str(k + 1) + ")")
                 } else {
                     let mut idx = 0 - 1
                     let mut i = 0
-                    while i < len(limpio) and idx < 0 {
-                        let c = ord(limpio[i])
+                    while i < len(clean) and idx < 0 {
+                        let c = ord(clean[i])
                         if c == 61 or c == 58 {
                             idx = i
                         }
@@ -275,32 +275,32 @@ fn parse_ini(contenido: str) -> Result<json.Doc> {
                     if idx < 0 {
                         return Err("INI: línea sin = ni : (línea " + to_str(k + 1) + ")")
                     }
-                    let opcion = text.trim_end(text.substr(limpio, 0, idx))
-                    if len(opcion) == 0 {
+                    let option = text.trim_end(text.substr(clean, 0, idx))
+                    if len(option) == 0 {
                         return Err("INI: clave vacía (línea " + to_str(k + 1) + ")")
                     }
-                    let nombre = text.lower(opcion)
-                    if json.child(d, sec, nombre) >= 0 {
-                        return Err("INI: clave repetida '" + nombre + "' (línea " + to_str(k + 1) + ")")
+                    let name = text.lower(option)
+                    if json.child(d, sec, name) >= 0 {
+                        return Err("INI: clave repetida '" + name + "' (línea " + to_str(k + 1) + ")")
                     }
-                    valor_op = text.trim(text.substr(limpio, idx + 1, len(limpio)))
-                    nodo_op = json.set_str(d, sec, nombre, valor_op)
-                    en_opcion = true
+                    value_op = text.trim(text.substr(clean, idx + 1, len(clean)))
+                    node_op = json.set_str(d, sec, name, value_op)
+                    in_option = true
                 }
             }
         }
         k = k + 1
     }
-    _fin_opcion(d, nodo_op, valor_op)
+    _option_end(d, node_op, value_op)
     return Ok(d)
 }
 
-fn read_ini_file(ruta: str) -> Result<json.Doc> {
-    return parse_ini(_leer_texto(ruta)?)
+fn read_ini_file(path: str) -> Result<json.Doc> {
+    return parse_ini(_read_text(path)?)
 }
 
-fn _seccion(d: json.Doc, seccion: str) -> i32 {
-    let s = json.child(d, 0, seccion)
+fn _section(d: json.Doc, section: str) -> i32 {
+    let s = json.child(d, 0, section)
     if s >= 0 and json.doc_kind(d, s) == 5 {
         return s
     }
@@ -309,58 +309,58 @@ fn _seccion(d: json.Doc, seccion: str) -> i32 {
 
 # El nodo de una clave de una sección (la clave se baja a minúsculas). Si la sección no
 # la tiene, el de [DEFAULT]. -1 si no está.
-fn _opcion(d: json.Doc, seccion: str, clave: str) -> i32 {
-    let c = text.lower(clave)
-    let s = _seccion(d, seccion)
-    if s >= 0 and seccion != "DEFAULT" {
+fn _option(d: json.Doc, section: str, key: str) -> i32 {
+    let c = text.lower(key)
+    let s = _section(d, section)
+    if s >= 0 and section != "DEFAULT" {
         let h = json.child(d, s, c)
         if h >= 0 {
             return h
         }
     }
-    let p = _seccion(d, "DEFAULT")
-    if p >= 0 and (s >= 0 or seccion == "DEFAULT") {
+    let p = _section(d, "DEFAULT")
+    if p >= 0 and (s >= 0 or section == "DEFAULT") {
         return json.child(d, p, c)
     }
     return 0 - 1
 }
 
 # ¿Está la clave en la sección (o en [DEFAULT])?
-fn ini_has(d: json.Doc, seccion: str, clave: str) -> bool {
-    return _opcion(d, seccion, clave) >= 0
+fn ini_has(d: json.Doc, section: str, key: str) -> bool {
+    return _option(d, section, key) >= 0
 }
 
-# El valor de la clave, o `defecto` si no está.
-fn ini_str(d: json.Doc, seccion: str, clave: str, defecto: str) -> str {
-    let h = _opcion(d, seccion, clave)
+# El valor de la clave, o `default` si no está.
+fn ini_str(d: json.Doc, section: str, key: str, default: str) -> str {
+    let h = _option(d, section, key)
     if h < 0 {
-        return defecto
+        return default
     }
     return json.doc_value(d, h)
 }
 
-fn ini_int(d: json.Doc, seccion: str, clave: str, defecto: i64) -> i64 {
-    let h = _opcion(d, seccion, clave)
+fn ini_int(d: json.Doc, section: str, key: str, default: i64) -> i64 {
+    let h = _option(d, section, key)
     if h < 0 {
-        return defecto
+        return default
     }
-    return int_or(json.doc_value(d, h), defecto)
+    return int_or(json.doc_value(d, h), default)
 }
 
-fn ini_float(d: json.Doc, seccion: str, clave: str, defecto: f64) -> f64 {
-    let h = _opcion(d, seccion, clave)
+fn ini_float(d: json.Doc, section: str, key: str, default: f64) -> f64 {
+    let h = _option(d, section, key)
     if h < 0 {
-        return defecto
+        return default
     }
-    return float_or(json.doc_value(d, h), defecto)
+    return float_or(json.doc_value(d, h), default)
 }
 
-fn ini_bool(d: json.Doc, seccion: str, clave: str, defecto: bool) -> bool {
-    let h = _opcion(d, seccion, clave)
+fn ini_bool(d: json.Doc, section: str, key: str, default: bool) -> bool {
+    let h = _option(d, section, key)
     if h < 0 {
-        return defecto
+        return default
     }
-    return bool_or(json.doc_value(d, h), defecto)
+    return bool_or(json.doc_value(d, h), default)
 }
 
 # Los nombres de las secciones, sin DEFAULT, en el orden del archivo.
@@ -368,9 +368,9 @@ fn ini_sections(d: json.Doc) -> Vec<str> {
     let r: Vec<str> = vec_new()
     let mut h = json.doc_field(d, 0, 0)
     while h >= 0 {
-        let nombre = json.doc_name(d, h)
-        if nombre != "DEFAULT" {
-            r.push(nombre)
+        let name = json.doc_name(d, h)
+        if name != "DEFAULT" {
+            r.push(name)
         }
         h = json.doc_field(d, 2, h)
     }
@@ -379,9 +379,9 @@ fn ini_sections(d: json.Doc) -> Vec<str> {
 
 # Las claves de la sección (las suyas primero y después las de [DEFAULT] que no repite,
 # como items() de configparser, pero con las de DEFAULT al final).
-fn ini_keys(d: json.Doc, seccion: str) -> Vec<str> {
+fn ini_keys(d: json.Doc, section: str) -> Vec<str> {
     let r: Vec<str> = vec_new()
-    let s = _seccion(d, seccion)
+    let s = _section(d, section)
     if s >= 0 {
         let mut h = json.doc_field(d, 0, s)
         while h >= 0 {
@@ -392,7 +392,7 @@ fn ini_keys(d: json.Doc, seccion: str) -> Vec<str> {
     return r
 }
 
-fn _valor_escalar(d: json.Doc, h: i32) -> Result<str> {
+fn _value_scale(d: json.Doc, h: i32) -> Result<str> {
     let t = json.doc_kind(d, h)
     if t == 1 or t == 2 or t == 3 {
         return Ok(json.doc_value(d, h))
@@ -400,11 +400,11 @@ fn _valor_escalar(d: json.Doc, h: i32) -> Result<str> {
     return Err("config: '" + json.doc_name(d, h) + "' no es un texto, número ni booleano")
 }
 
-fn _ini_seccion(d: json.Doc, s: i32, nombre: str, o: Out) -> Result<i32> {
-    o.parts.push("[" + nombre + "]\n")
+fn _ini_section(d: json.Doc, s: i32, name: str, o: Out) -> Result<i32> {
+    o.parts.push("[" + name + "]\n")
     let mut h = json.doc_field(d, 0, s)
     while h >= 0 {
-        let v = _valor_escalar(d, h)?
+        let v = _value_scale(d, h)?
         o.parts.push(json.doc_name(d, h) + " = " + text.replace(text.replace(text.replace(v, "\r\n", "\n"), "\r", "\n"), "\n", "\n\t") + "\n")
         h = json.doc_field(d, 2, h)
     }
@@ -415,26 +415,26 @@ fn _ini_seccion(d: json.Doc, s: i32, nombre: str, o: Out) -> Result<i32> {
 # Escribe el árbol como RawConfigParser.write: primero [DEFAULT] (si no está vacía), después
 # las secciones, "clave = valor", los saltos de línea (\n, \r\n o \r) de un valor se escriben como salto y tab.
 fn write_ini(d: json.Doc) -> Result<str> {
-    let o = _sal()
+    let o = _output()
     if json.doc_kind(d, 0) != 5 {
         return Err("config: el INI tiene que ser un objeto de secciones")
     }
-    let p = _seccion(d, "DEFAULT")
+    let p = _section(d, "DEFAULT")
     if p >= 0 and json.doc_field(d, 3, p) > 0 {
-        _ini_seccion(d, p, "DEFAULT", o)?
+        _ini_section(d, p, "DEFAULT", o)?
     }
     let mut h = json.doc_field(d, 0, 0)
     while h >= 0 {
-        let nombre = json.doc_name(d, h)
-        if nombre != "DEFAULT" {
+        let name = json.doc_name(d, h)
+        if name != "DEFAULT" {
             if json.doc_kind(d, h) != 5 {
-                return Err("config: la sección '" + nombre + "' tiene que ser un objeto")
+                return Err("config: la sección '" + name + "' tiene que ser un objeto")
             }
-            _ini_seccion(d, h, nombre, o)?
+            _ini_section(d, h, name, o)?
         }
         h = json.doc_field(d, 2, h)
     }
-    return Ok(_juntar_partes(o.parts))
+    return Ok(_join_parts(o.parts))
 }
 
 # ---------------------------------------------------------------------------
@@ -444,48 +444,48 @@ fn write_ini(d: json.Doc) -> Result<str> {
 # Lee el texto: cada línea es una clave y el resto de la línea; las líneas en blanco y las
 # que empiezan con # no cuentan. La raíz es un objeto con un arreglo de textos por clave
 # (una clave puede repetirse: "estacion").
-fn parse_lines(contenido: str) -> json.Doc {
+fn parse_lines(content: str) -> json.Doc {
     let d = json.new_object()
-    let lineas = Ls { v: text.split(contenido, "\n") }
-    let total = lineas.v.len()
+    let lines = Ls { v: text.split(content, "\n") }
+    let total = lines.v.len()
     let mut k = 0
     while k < total {
-        let l = text.trim(_linea(lineas, k))
+        let l = text.trim(_line(lines, k))
         if len(l) > 0 and ord(l[0]) != 35 {
             let mut i = 0
             while i < len(l) and text.is_space(l[i]) == false {
                 i = i + 1
             }
-            let clave = text.substr(l, 0, i)
-            let resto = text.trim(text.substr(l, i, len(l)))
-            let mut arr = json.child(d, 0, clave)
+            let key = text.substr(l, 0, i)
+            let rest = text.trim(text.substr(l, i, len(l)))
+            let mut arr = json.child(d, 0, key)
             if arr < 0 {
-                arr = json.set_array(d, 0, clave)
+                arr = json.set_array(d, 0, key)
             }
-            json.push_str(d, arr, resto)
+            json.push_str(d, arr, rest)
         }
         k = k + 1
     }
     return d
 }
 
-fn read_lines_file(ruta: str) -> Result<json.Doc> {
-    return Ok(parse_lines(_leer_texto(ruta)?))
+fn read_lines_file(path: str) -> Result<json.Doc> {
+    return Ok(parse_lines(_read_text(path)?))
 }
 
-# El resto de la última línea con esa clave (la que manda cuando se repite), o `defecto`.
-fn last(d: json.Doc, clave: str, defecto: str) -> str {
-    let arr = json.child(d, 0, clave)
+# El resto de la última línea con esa clave (la que manda cuando se repite), o `default`.
+fn last(d: json.Doc, key: str, default: str) -> str {
+    let arr = json.child(d, 0, key)
     if arr < 0 or json.doc_field(d, 3, arr) == 0 {
-        return defecto
+        return default
     }
     return json.doc_value(d, json.doc_field(d, 1, arr))
 }
 
 # El resto de todas las líneas con esa clave, en orden.
-fn all(d: json.Doc, clave: str) -> Vec<str> {
+fn all(d: json.Doc, key: str) -> Vec<str> {
     let r: Vec<str> = vec_new()
-    let arr = json.child(d, 0, clave)
+    let arr = json.child(d, 0, key)
     if arr >= 0 {
         let mut h = json.doc_field(d, 0, arr)
         while h >= 0 {
@@ -498,33 +498,33 @@ fn all(d: json.Doc, clave: str) -> Vec<str> {
 
 # La palabra número `i` (desde 0) de un texto separado por espacios ("" si no hay).
 fn field(s: str, i: i32) -> str {
-    let partes = Ls { v: text.split_whitespace(s) }
-    return _linea(partes, i)
+    let parts = Ls { v: text.split_whitespace(s) }
+    return _line(parts, i)
 }
 
 fn write_lines(d: json.Doc) -> Result<str> {
-    let o = _sal()
+    let o = _output()
     if json.doc_kind(d, 0) != 5 {
         return Err("config: las líneas tienen que ser un objeto")
     }
     let mut h = json.doc_field(d, 0, 0)
     while h >= 0 {
-        let clave = json.doc_name(d, h)
+        let key = json.doc_name(d, h)
         let t = json.doc_kind(d, h)
         if t == 4 {
             let mut e = json.doc_field(d, 0, h)
             while e >= 0 {
-                let v = _valor_escalar(d, e)?
-                o.parts.push(clave + " " + v + "\n")
+                let v = _value_scale(d, e)?
+                o.parts.push(key + " " + v + "\n")
                 e = json.doc_field(d, 2, e)
             }
         } else {
-            let v = _valor_escalar(d, h)?
-            o.parts.push(clave + " " + v + "\n")
+            let v = _value_scale(d, h)?
+            o.parts.push(key + " " + v + "\n")
         }
         h = json.doc_field(d, 2, h)
     }
-    return Ok(_juntar_partes(o.parts))
+    return Ok(_join_parts(o.parts))
 }
 
 # ---------------------------------------------------------------------------
@@ -550,7 +550,7 @@ struct Key {
     p: Vec<str>
 }
 
-fn _clave_nueva() -> Key {
+fn _new_key() -> Key {
     let v: Vec<str> = vec_new()
     return Key { p: v }
 }
@@ -565,8 +565,8 @@ fn _kp(k: Key, i: i32) -> str {
     return s
 }
 
-fn _juntar(h: Key, k: Key) -> Key {
-    let r = _clave_nueva()
+fn _join(h: Key, k: Key) -> Key {
+    let r = _new_key()
     let mut i = 0
     while i < h.p.len() {
         r.p.push(_kp(h, i))
@@ -601,38 +601,38 @@ fn _ult(t: T) -> i32 {
     return t.r.get(0).unwrap_or(0 - 1)
 }
 
-fn _marcado(t: T, k: i32, bit: i32) -> bool {
+fn _marked(t: T, k: i32, bit: i32) -> bool {
     let v = t.fl.get(k).unwrap_or(0)
     return (v / bit) % 2 == 1
 }
 
-fn _marcar(t: T, k: i32, bit: i32) {
-    if k >= 0 and _marcado(t, k, bit) == false {
+fn _mark(t: T, k: i32, bit: i32) {
+    if k >= 0 and _marked(t, k, bit) == false {
         t.fl.set(k, t.fl.get(k).unwrap_or(0) + bit)
     }
 }
 
-fn _nuevo(t: T, d: json.Doc, tipo: i32, nombre: str, valor: str) -> i32 {
+fn _new(t: T, d: json.Doc, kind: i32, name: str, value: str) -> i32 {
     t.fl.push(0)
-    return json.doc_node(d, tipo, nombre, valor)
+    return json.doc_node(d, kind, name, value)
 }
 
 fn _coord(t: T, pos: i32) -> str {
     if pos >= t.n {
         return "fin del documento"
     }
-    let mut linea = 1
-    let mut ultimo = 0 - 1
+    let mut line = 1
+    let mut last = 0 - 1
     let mut i = 0
     while i < pos {
         if _cp(t, i) == 10 {
-            linea = linea + 1
-            ultimo = i
+            line = line + 1
+            last = i
         }
         i = i + 1
     }
-    let col = if linea == 1 { pos + 1 } else { pos - ultimo }
-    return "línea " + to_str(linea) + ", columna " + to_str(col)
+    let col = if line == 1 { pos + 1 } else { pos - last }
+    return "línea " + to_str(line) + ", columna " + to_str(col)
 }
 
 fn _err(t: T, pos: i32, msg: str) -> str {
@@ -655,7 +655,7 @@ fn _bare(c: i32) -> bool {
     return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95
 }
 
-fn _digito(c: i32) -> bool {
+fn _digit(c: i32) -> bool {
     return c >= 48 and c <= 57
 }
 
@@ -677,9 +677,9 @@ fn _wsnl(t: T, pos: i32) -> i32 {
 
 # El primer carácter de control no permitido entre desde y hasta (-1 si no hay). En las
 # cadenas de varias líneas se permite el salto de línea.
-fn _ilegal(t: T, desde: i32, hasta: i32, multi: bool) -> i32 {
-    let mut i = desde
-    while i < hasta {
+fn _illegal(t: T, start_at: i32, until: i32, multi: bool) -> i32 {
+    let mut i = start_at
+    while i < until {
         let c = _cp(t, i)
         if (c < 32 and c != 9 and not (multi and c == 10)) or c == 127 {
             return i
@@ -689,11 +689,11 @@ fn _ilegal(t: T, desde: i32, hasta: i32, multi: bool) -> i32 {
     return 0 - 1
 }
 
-# Dónde empieza la primera vez que aparece el carácter c, `veces` seguidas (1 o 3).
-fn _indice(t: T, pos: i32, c: i32, veces: i32) -> i32 {
+# Dónde empieza la primera vez que aparece el carácter c, `times` seguidas (1 o 3).
+fn _index(t: T, pos: i32, c: i32, times: i32) -> i32 {
     let mut i = pos
     while i < t.n {
-        if _cp(t, i) == c and (veces == 1 or (_cp(t, i + 1) == c and _cp(t, i + 2) == c)) {
+        if _cp(t, i) == c and (times == 1 or (_cp(t, i + 1) == c and _cp(t, i + 2) == c)) {
             return i
         }
         i = i + 1
@@ -702,37 +702,37 @@ fn _indice(t: T, pos: i32, c: i32, veces: i32) -> i32 {
 }
 
 # skip_until de tomllib: hasta el cierre, revisando que no haya caracteres ilegales.
-fn _hasta(t: T, pos: i32, c: i32, veces: i32, multi: bool, error_en_fin: bool) -> Result<i32> {
-    let k = _indice(t, pos, c, veces)
-    let mut fin = k
+fn _until(t: T, pos: i32, c: i32, times: i32, multi: bool, error_in_end: bool) -> Result<i32> {
+    let k = _index(t, pos, c, times)
+    let mut end = k
     if k < 0 {
-        fin = t.n
-        if error_en_fin {
-            return Err(_err(t, fin, "falta el cierre"))
+        end = t.n
+        if error_in_end {
+            return Err(_err(t, end, "falta el cierre"))
         }
     }
-    let mal = _ilegal(t, pos, fin, multi)
-    if mal >= 0 {
-        return Err(_err(t, mal, "carácter no permitido"))
+    let wrong = _illegal(t, pos, end, multi)
+    if wrong >= 0 {
+        return Err(_err(t, wrong, "carácter no permitido"))
     }
-    return Ok(fin)
+    return Ok(end)
 }
 
-fn _comentario(t: T, pos: i32) -> Result<i32> {
+fn _comment(t: T, pos: i32) -> Result<i32> {
     if _cp(t, pos) == 35 {
-        return _hasta(t, pos + 1, 10, 1, false, false)
+        return _until(t, pos + 1, 10, 1, false, false)
     }
     return Ok(pos)
 }
 
-fn _salta_com(t: T, pos: i32) -> Result<i32> {
+fn _jumps_com(t: T, pos: i32) -> Result<i32> {
     let mut p = pos
     while true {
-        let antes = p
+        let before = p
         p = _wsnl(t, p)
-        let q = _comentario(t, p)?
+        let q = _comment(t, p)?
         p = q
-        if p == antes {
+        if p == before {
             return Ok(p)
         }
     }
@@ -741,10 +741,10 @@ fn _salta_com(t: T, pos: i32) -> Result<i32> {
 
 # ---- cadenas ----
 
-fn _hex(t: T, pos: i32, largo: i32) -> Result<i32> {
+fn _hex(t: T, pos: i32, length: i32) -> Result<i32> {
     let mut v: i64 = 0
     let mut k = 0
-    while k < largo {
+    while k < length {
         let c = _cp(t, pos + k)
         let mut dig = 0 - 1
         if c >= 48 and c <= 57 {
@@ -761,13 +761,13 @@ fn _hex(t: T, pos: i32, largo: i32) -> Result<i32> {
         k = k + 1
     }
     if (v <= 55295) == false and (v >= 57344 and v <= 1114111) == false {
-        return Err(_err(t, pos + largo, "el carácter escapado no es un valor escalar Unicode"))
+        return Err(_err(t, pos + length, "el carácter escapado no es un valor escalar Unicode"))
     }
     if v == 0 {
-        return Err(_err(t, pos + largo, "un str de SCAR no puede guardar el carácter NUL (\\u0000)"))
+        return Err(_err(t, pos + length, "un str de SCAR no puede guardar el carácter NUL (\\u0000)"))
     }
     t.s.set(1, chr(to_i32(v)))
-    return Ok(pos + largo)
+    return Ok(pos + length)
 }
 
 # El escape que empieza en pos (una barra invertida). Deja lo que significa en s[1].
@@ -822,7 +822,7 @@ fn _escape(t: T, pos0: i32, multi: bool) -> Result<i32> {
 
 # Una cadena entre comillas dobles; pos0 es lo que sigue a la comilla de apertura. El
 # texto queda en s[0].
-fn _basica(t: T, pos0: i32, multi: bool) -> Result<i32> {
+fn _basic(t: T, pos0: i32, multi: bool) -> Result<i32> {
     let mut pos = pos0
     let mut ini = pos0
     let mut res = ""
@@ -859,9 +859,9 @@ fn _basica(t: T, pos0: i32, multi: bool) -> Result<i32> {
 
 fn _literal(t: T, pos0: i32) -> Result<i32> {
     let ini = pos0 + 1
-    let fin = _hasta(t, ini, 39, 1, false, true)?
-    t.s.set(0, text.substr(t.src, ini, fin))
-    return Ok(fin + 1)
+    let end = _until(t, ini, 39, 1, false, true)?
+    t.s.set(0, text.substr(t.src, ini, end))
+    return Ok(end + 1)
 }
 
 fn _multi(t: T, pos0: i32, literal: bool) -> Result<i32> {
@@ -873,11 +873,11 @@ fn _multi(t: T, pos0: i32, literal: bool) -> Result<i32> {
     let mut delim = 34
     if literal {
         delim = 39
-        let fin = _hasta(t, pos, 39, 3, true, true)?
-        res = text.substr(t.src, pos, fin)
-        pos = fin + 3
+        let end = _until(t, pos, 39, 3, true, true)?
+        res = text.substr(t.src, pos, end)
+        pos = end + 3
     } else {
-        let p2 = _basica(t, pos, true)?
+        let p2 = _basic(t, pos, true)?
         res = _sl(t, 0)
         pos = p2
     }
@@ -897,7 +897,7 @@ fn _multi(t: T, pos0: i32, literal: bool) -> Result<i32> {
 
 # ---- claves ----
 
-fn _parte_clave(t: T, pos: i32) -> Result<i32> {
+fn _key_part(t: T, pos: i32) -> Result<i32> {
     let c = _cp(t, pos)
     if _bare(c) {
         let mut p = pos
@@ -911,13 +911,13 @@ fn _parte_clave(t: T, pos: i32) -> Result<i32> {
         return _literal(t, pos)
     }
     if c == 34 {
-        return _basica(t, pos + 1, false)
+        return _basic(t, pos + 1, false)
     }
     return Err(_err(t, pos, "carácter inicial inválido para una parte de la clave"))
 }
 
-fn _clave(t: T, k: Key, pos0: i32) -> Result<i32> {
-    let p1 = _parte_clave(t, pos0)?
+fn _key(t: T, k: Key, pos0: i32) -> Result<i32> {
+    let p1 = _key_part(t, pos0)?
     k.p.push(_sl(t, 0))
     let mut pos = _ws(t, p1)
     while true {
@@ -925,7 +925,7 @@ fn _clave(t: T, k: Key, pos0: i32) -> Result<i32> {
             return Ok(pos)
         }
         pos = _ws(t, pos + 1)
-        let p2 = _parte_clave(t, pos)?
+        let p2 = _key_part(t, pos)?
         k.p.push(_sl(t, 0))
         if k.p.len() > 1000 {
             return Err(_err(t, pos, "la clave tiene demasiadas partes"))
@@ -940,7 +940,7 @@ fn _clave(t: T, k: Key, pos0: i32) -> Result<i32> {
 # Baja por los primeros m pedazos de la clave desde `base` (en un arreglo de tablas, por
 # su último elemento). Devuelve el nodo (-1 si no existe) y deja en r[1] si algún nodo del
 # camino está congelado.
-fn _resolver(t: T, d: json.Doc, base: i32, k: Key, m: i32) -> i32 {
+fn _resolve(t: T, d: json.Doc, base: i32, k: Key, m: i32) -> i32 {
     t.r.set(1, 0)
     let mut cur = base
     let mut i = 0
@@ -949,7 +949,7 @@ fn _resolver(t: T, d: json.Doc, base: i32, k: Key, m: i32) -> i32 {
         if h < 0 {
             return 0 - 1
         }
-        if _marcado(t, h, 2) {
+        if _marked(t, h, 2) {
             t.r.set(1, 1)
         }
         cur = h
@@ -965,24 +965,24 @@ fn _resolver(t: T, d: json.Doc, base: i32, k: Key, m: i32) -> i32 {
     return cur
 }
 
-fn _congelado(t: T) -> bool {
+fn _frozen(t: T) -> bool {
     return t.r.get(1).unwrap_or(0) == 1
 }
 
-# get_or_create_nest: la tabla de esos m pedazos, creando las que falten. Con `listas`,
+# get_or_create_nest: la tabla de esos m pedazos, creando las que falten. Con `lists`,
 # un arreglo de tablas se cruza por su último elemento.
-fn _nido(t: T, d: json.Doc, base: i32, k: Key, m: i32, listas: bool) -> Result<i32> {
+fn _nest(t: T, d: json.Doc, base: i32, k: Key, m: i32, lists: bool) -> Result<i32> {
     let mut cur = base
     let mut i = 0
     while i < m {
         let nom = _kp(k, i)
         let mut h = json.child(d, cur, nom)
         if h < 0 {
-            h = _nuevo(t, d, 5, nom, "")
+            h = _new(t, d, 5, nom, "")
             json.doc_attach(d, cur, h)
         }
         cur = h
-        if listas and json.doc_kind(d, cur) == 4 {
+        if lists and json.doc_kind(d, cur) == 4 {
             let u = json.doc_field(d, 1, cur)
             if u < 0 {
                 return Err(_err(t, 0, "no hay una tabla detrás de la clave"))
@@ -999,19 +999,19 @@ fn _nido(t: T, d: json.Doc, base: i32, k: Key, m: i32, listas: bool) -> Result<i
 
 # ---- valores ----
 
-fn _nodo_texto(t: T, d: json.Doc, p: i32, nombre: str) -> Result<i32> {
-    let k = _nuevo(t, d, 3, nombre, _sl(t, 0))
+fn _text_node(t: T, d: json.Doc, p: i32, name: str) -> Result<i32> {
+    let k = _new(t, d, 3, name, _sl(t, 0))
     t.r.set(0, k)
     return Ok(p)
 }
 
-fn _num_nodo(t: T, d: json.Doc, p: i32, nombre: str, valor: str) -> Result<i32> {
-    let k = _nuevo(t, d, 2, nombre, valor)
+fn _num_node(t: T, d: json.Doc, p: i32, name: str, value: str) -> Result<i32> {
+    let k = _new(t, d, 2, name, value)
     t.r.set(0, k)
     return Ok(p)
 }
 
-fn _valor_digito(c: i32, base: i32) -> i32 {
+fn _digit_value(c: i32, base: i32) -> i32 {
     let mut v = 0 - 1
     if c >= 48 and c <= 57 {
         v = c - 48
@@ -1027,13 +1027,13 @@ fn _valor_digito(c: i32, base: i32) -> i32 {
 }
 
 # (_?[0-9])*
-fn _cifras(t: T, p0: i32) -> i32 {
+fn _digits(t: T, p0: i32) -> i32 {
     let mut p = p0
     while true {
         let c = _cp(t, p)
-        if _digito(c) {
+        if _digit(c) {
             p = p + 1
-        } else if c == 95 and _digito(_cp(t, p + 1)) {
+        } else if c == 95 and _digit(_cp(t, p + 1)) {
             p = p + 2
         } else {
             return p
@@ -1043,7 +1043,7 @@ fn _cifras(t: T, p0: i32) -> i32 {
 }
 
 # RE_NUMBER de tomllib. Devuelve la posición después del número, o -1 si no hay uno.
-fn _numero(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
+fn _number(t: T, d: json.Doc, pos: i32, name: str) -> Result<i32> {
     let c0 = _cp(t, pos)
     let b1 = _cp(t, pos + 1)
     let mut base = 0
@@ -1057,30 +1057,30 @@ fn _numero(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
         }
     }
     if base > 0 {
-        let d0 = _valor_digito(_cp(t, pos + 2), base)
+        let d0 = _digit_value(_cp(t, pos + 2), base)
         if d0 >= 0 {
             let mut v: i64 = to_i64(d0)
             let mut p = pos + 3
-            let mut seguir = true
-            while seguir {
+            let mut follow = true
+            while follow {
                 let c = _cp(t, p)
-                let mut dd = _valor_digito(c, base)
-                let mut avance = 1
+                let mut dd = _digit_value(c, base)
+                let mut advance = 1
                 if c == 95 {
-                    dd = _valor_digito(_cp(t, p + 1), base)
-                    avance = 2
+                    dd = _digit_value(_cp(t, p + 1), base)
+                    advance = 2
                 }
                 if dd < 0 {
-                    seguir = false
+                    follow = false
                 } else {
                     if v > (9223372036854775807 - to_i64(dd)) / to_i64(base) {
                         return Err(_err(t, pos, "entero demasiado grande para SCAR (más de 63 bits)"))
                     }
                     v = v * to_i64(base) + to_i64(dd)
-                    p = p + avance
+                    p = p + advance
                 }
             }
-            return _num_nodo(t, d, p, nombre, to_str(v))
+            return _num_node(t, d, p, name, to_str(v))
         }
     }
     let mut p = pos
@@ -1091,14 +1091,14 @@ fn _numero(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
     if c1 == 48 {
         p = p + 1
     } else if c1 >= 49 and c1 <= 57 {
-        p = _cifras(t, p + 1)
+        p = _digits(t, p + 1)
     } else {
         return Ok(0 - 1)
     }
-    let mut flotante = false
-    if _cp(t, p) == 46 and _digito(_cp(t, p + 1)) {
-        p = _cifras(t, p + 2)
-        flotante = true
+    let mut floating = false
+    if _cp(t, p) == 46 and _digit(_cp(t, p + 1)) {
+        p = _digits(t, p + 2)
+        floating = true
     }
     let ce = _cp(t, p)
     if ce == 101 or ce == 69 {
@@ -1107,31 +1107,31 @@ fn _numero(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
         if cs == 43 or cs == 45 {
             q = q + 1
         }
-        if _digito(_cp(t, q)) {
-            p = _cifras(t, q + 1)
-            flotante = true
+        if _digit(_cp(t, q)) {
+            p = _digits(t, q + 1)
+            floating = true
         }
     }
-    let mut limpio = ""
+    let mut clean = ""
     let mut i = pos
     while i < p {
         let c = _cp(t, i)
         if c != 95 and not (i == pos and c == 43) {
-            limpio = limpio + chr(c)
+            clean = clean + chr(c)
         }
         i = i + 1
     }
-    if flotante == false and limpio == "-0" {
-        limpio = "0"
+    if floating == false and clean == "-0" {
+        clean = "0"
     }
-    return _num_nodo(t, d, p, nombre, limpio)
+    return _num_node(t, d, p, name, clean)
 }
 
 # ¿Empieza una fecha (RE_DATETIME) en pos?
-fn _es_fecha(t: T, pos: i32) -> bool {
+fn _is_date(t: T, pos: i32) -> bool {
     let mut i = 0
     while i < 4 {
-        if _digito(_cp(t, pos + i)) == false {
+        if _digit(_cp(t, pos + i)) == false {
             return false
         }
         i = i + 1
@@ -1141,7 +1141,7 @@ fn _es_fecha(t: T, pos: i32) -> bool {
     }
     let m1 = _cp(t, pos + 5) - 48
     let m2 = _cp(t, pos + 6) - 48
-    if _digito(_cp(t, pos + 5)) == false or _digito(_cp(t, pos + 6)) == false {
+    if _digit(_cp(t, pos + 5)) == false or _digit(_cp(t, pos + 6)) == false {
         return false
     }
     if (m1 == 0 and m2 >= 1) == false and (m1 == 1 and m2 <= 2) == false {
@@ -1149,7 +1149,7 @@ fn _es_fecha(t: T, pos: i32) -> bool {
     }
     let d1 = _cp(t, pos + 8) - 48
     let d2 = _cp(t, pos + 9) - 48
-    if _digito(_cp(t, pos + 8)) == false or _digito(_cp(t, pos + 9)) == false {
+    if _digit(_cp(t, pos + 8)) == false or _digit(_cp(t, pos + 9)) == false {
         return false
     }
     if (d1 == 0 and d2 >= 1) or d1 == 1 or d1 == 2 or (d1 == 3 and d2 <= 1) {
@@ -1159,10 +1159,10 @@ fn _es_fecha(t: T, pos: i32) -> bool {
 }
 
 # ¿Empieza una hora (RE_LOCALTIME) en pos?
-fn _es_hora(t: T, pos: i32) -> bool {
+fn _is_hour(t: T, pos: i32) -> bool {
     let h1 = _cp(t, pos) - 48
     let h2 = _cp(t, pos + 1) - 48
-    if _digito(_cp(t, pos)) == false or _digito(_cp(t, pos + 1)) == false {
+    if _digit(_cp(t, pos)) == false or _digit(_cp(t, pos + 1)) == false {
         return false
     }
     if (h1 <= 1) == false and (h1 == 2 and h2 <= 3) == false {
@@ -1173,10 +1173,10 @@ fn _es_hora(t: T, pos: i32) -> bool {
     }
     let a1 = _cp(t, pos + 3) - 48
     let b1 = _cp(t, pos + 6) - 48
-    if _digito(_cp(t, pos + 3)) == false or _digito(_cp(t, pos + 4)) == false {
+    if _digit(_cp(t, pos + 3)) == false or _digit(_cp(t, pos + 4)) == false {
         return false
     }
-    if _digito(_cp(t, pos + 6)) == false or _digito(_cp(t, pos + 7)) == false {
+    if _digit(_cp(t, pos + 6)) == false or _digit(_cp(t, pos + 7)) == false {
         return false
     }
     return a1 <= 5 and b1 <= 5
@@ -1184,27 +1184,27 @@ fn _es_hora(t: T, pos: i32) -> bool {
 
 # Un par clave = valor: deja la clave en k y el valor (un nodo suelto, con el nombre de la
 # última parte de la clave) en r[0].
-fn _par(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
-    let p1 = _clave(t, k, pos0)?
+fn _pair(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
+    let p1 = _key(t, k, pos0)?
     if _cp(t, p1) != 61 {
         return Err(_err(t, p1, "se esperaba '=' después de la clave"))
     }
     let p2 = _ws(t, p1 + 1)
-    let p3 = _valor(t, d, p2, _kp(k, k.p.len() - 1))?
+    let p3 = _value(t, d, p2, _kp(k, k.p.len() - 1))?
     return Ok(p3)
 }
 
-fn _matriz(t: T, d: json.Doc, pos0: i32, nombre: str) -> Result<i32> {
-    let arr = _nuevo(t, d, 4, nombre, "")
-    let mut pos = _salta_com(t, pos0 + 1)?
+fn _matrix(t: T, d: json.Doc, pos0: i32, name: str) -> Result<i32> {
+    let arr = _new(t, d, 4, name, "")
+    let mut pos = _jumps_com(t, pos0 + 1)?
     if _cp(t, pos) == 93 {
         t.r.set(0, arr)
         return Ok(pos + 1)
     }
     while true {
-        let q = _valor(t, d, pos, "")?
+        let q = _value(t, d, pos, "")?
         json.doc_attach(d, arr, _ult(t))
-        pos = _salta_com(t, q)?
+        pos = _jumps_com(t, q)?
         let c = _cp(t, pos)
         if c == 93 {
             t.r.set(0, arr)
@@ -1213,7 +1213,7 @@ fn _matriz(t: T, d: json.Doc, pos0: i32, nombre: str) -> Result<i32> {
         if c != 44 {
             return Err(_err(t, pos, "arreglo sin cerrar"))
         }
-        pos = _salta_com(t, pos + 1)?
+        pos = _jumps_com(t, pos + 1)?
         if _cp(t, pos) == 93 {
             t.r.set(0, arr)
             return Ok(pos + 1)
@@ -1222,31 +1222,31 @@ fn _matriz(t: T, d: json.Doc, pos0: i32, nombre: str) -> Result<i32> {
     return Ok(pos)
 }
 
-fn _en_linea(t: T, d: json.Doc, pos0: i32, nombre: str) -> Result<i32> {
-    let tabla = _nuevo(t, d, 5, nombre, "")
+fn _in_line(t: T, d: json.Doc, pos0: i32, name: str) -> Result<i32> {
+    let table = _new(t, d, 5, name, "")
     let mut pos = _ws(t, pos0 + 1)
     if _cp(t, pos) == 125 {
-        t.r.set(0, tabla)
+        t.r.set(0, table)
         return Ok(pos + 1)
     }
     while true {
-        let k = _clave_nueva()
-        let q = _par(t, d, k, pos)?
+        let k = _new_key()
+        let q = _pair(t, d, k, pos)?
         let v = _ult(t)
         let nk = k.p.len()
-        _resolver(t, d, tabla, k, nk)
-        if _congelado(t) {
+        _resolve(t, d, table, k, nk)
+        if _frozen(t) {
             return Err(_err(t, q, "no se puede modificar un espacio de nombres inmutable"))
         }
-        let nido = _nido(t, d, tabla, k, nk - 1, false)?
-        if json.child(d, nido, _kp(k, nk - 1)) >= 0 {
+        let nest = _nest(t, d, table, k, nk - 1, false)?
+        if json.child(d, nest, _kp(k, nk - 1)) >= 0 {
             return Err(_err(t, q, "clave repetida en la tabla en línea"))
         }
-        json.doc_attach(d, nido, v)
+        json.doc_attach(d, nest, v)
         pos = _ws(t, q)
         let c = _cp(t, pos)
         if c == 125 {
-            t.r.set(0, tabla)
+            t.r.set(0, table)
             return Ok(pos + 1)
         }
         if c != 44 {
@@ -1254,38 +1254,38 @@ fn _en_linea(t: T, d: json.Doc, pos0: i32, nombre: str) -> Result<i32> {
         }
         let tv = json.doc_kind(d, v)
         if tv == 4 or tv == 5 {
-            _marcar(t, v, 2)
+            _mark(t, v, 2)
         }
         pos = _ws(t, pos + 1)
     }
     return Ok(pos)
 }
 
-fn _valor(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
+fn _value(t: T, d: json.Doc, pos: i32, name: str) -> Result<i32> {
     let c = _cp(t, pos)
     if c == 34 {
         if _cp(t, pos + 1) == 34 and _cp(t, pos + 2) == 34 {
             let p = _multi(t, pos, false)?
-            return _nodo_texto(t, d, p, nombre)
+            return _text_node(t, d, p, name)
         }
-        let p = _basica(t, pos + 1, false)?
-        return _nodo_texto(t, d, p, nombre)
+        let p = _basic(t, pos + 1, false)?
+        return _text_node(t, d, p, name)
     }
     if c == 39 {
         if _cp(t, pos + 1) == 39 and _cp(t, pos + 2) == 39 {
             let p = _multi(t, pos, true)?
-            return _nodo_texto(t, d, p, nombre)
+            return _text_node(t, d, p, name)
         }
         let p = _literal(t, pos)?
-        return _nodo_texto(t, d, p, nombre)
+        return _text_node(t, d, p, name)
     }
     if c == 116 and _pref(t, pos, "true") {
-        let k = _nuevo(t, d, 1, nombre, "true")
+        let k = _new(t, d, 1, name, "true")
         t.r.set(0, k)
         return Ok(pos + 4)
     }
     if c == 102 and _pref(t, pos, "false") {
-        let k = _nuevo(t, d, 1, nombre, "false")
+        let k = _new(t, d, 1, name, "false")
         t.r.set(0, k)
         return Ok(pos + 5)
     }
@@ -1297,134 +1297,134 @@ fn _valor(t: T, d: json.Doc, pos: i32, nombre: str) -> Result<i32> {
         t.r.set(2, prof)
         let mut p = 0
         if c == 91 {
-            let q = _matriz(t, d, pos, nombre)?
+            let q = _matrix(t, d, pos, name)?
             p = q
         } else {
-            let q = _en_linea(t, d, pos, nombre)?
+            let q = _in_line(t, d, pos, name)?
             p = q
         }
         t.r.set(2, prof - 1)
         return Ok(p)
     }
-    if _es_fecha(t, pos) or _es_hora(t, pos) {
+    if _is_date(t, pos) or _is_hour(t, pos) {
         return Err(_err(t, pos, "las fechas y horas no están soportadas"))
     }
-    let pn = _numero(t, d, pos, nombre)?
+    let pn = _number(t, d, pos, name)?
     if pn >= 0 {
         return Ok(pn)
     }
     if _pref(t, pos, "inf") {
-        return _num_nodo(t, d, pos + 3, nombre, "inf")
+        return _num_node(t, d, pos + 3, name, "inf")
     }
     if _pref(t, pos, "nan") {
-        return _num_nodo(t, d, pos + 3, nombre, "nan")
+        return _num_node(t, d, pos + 3, name, "nan")
     }
     if _pref(t, pos, "-inf") {
-        return _num_nodo(t, d, pos + 4, nombre, "-inf")
+        return _num_node(t, d, pos + 4, name, "-inf")
     }
     if _pref(t, pos, "+inf") {
-        return _num_nodo(t, d, pos + 4, nombre, "inf")
+        return _num_node(t, d, pos + 4, name, "inf")
     }
     if _pref(t, pos, "-nan") or _pref(t, pos, "+nan") {
-        return _num_nodo(t, d, pos + 4, nombre, "nan")
+        return _num_node(t, d, pos + 4, name, "nan")
     }
     return Err(_err(t, pos, "valor inválido"))
 }
 
 # ---- reglas del documento ----
 
-fn _regla_kv(t: T, d: json.Doc, header: Key, pos0: i32) -> Result<i32> {
-    let k = _clave_nueva()
-    let pos = _par(t, d, k, pos0)?
+fn _rule_kv(t: T, d: json.Doc, header: Key, pos0: i32) -> Result<i32> {
+    let k = _new_key()
+    let pos = _pair(t, d, k, pos0)?
     let v = _ult(t)
     let nk = k.p.len()
     let nh = header.p.len()
-    let abs = _juntar(header, k)
+    let abs = _join(header, k)
     let mut i = 1
     while i < nk {
-        let nd = _resolver(t, d, 0, abs, nh + i)
-        if nd >= 0 and _marcado(t, nd, 1) {
+        let nd = _resolve(t, d, 0, abs, nh + i)
+        if nd >= 0 and _marked(t, nd, 1) {
             return Err(_err(t, pos, "no se puede redefinir un espacio de nombres"))
         }
         i = i + 1
     }
     let m = nh + nk - 1
     if m > 0 {
-        _resolver(t, d, 0, abs, m)
-        if _congelado(t) {
+        _resolve(t, d, 0, abs, m)
+        if _frozen(t) {
             return Err(_err(t, pos, "no se puede modificar un espacio de nombres inmutable"))
         }
     }
-    let nido = _nido(t, d, 0, abs, m, true)?
-    if json.child(d, nido, _kp(k, nk - 1)) >= 0 {
+    let nest = _nest(t, d, 0, abs, m, true)?
+    if json.child(d, nest, _kp(k, nk - 1)) >= 0 {
         return Err(_err(t, pos, "no se puede sobrescribir un valor"))
     }
     let tv = json.doc_kind(d, v)
     if tv == 4 or tv == 5 {
-        _marcar(t, v, 2)
+        _mark(t, v, 2)
     }
-    json.doc_attach(d, nido, v)
+    json.doc_attach(d, nest, v)
     i = 1
     while i < nk {
-        t.pend.push(_resolver(t, d, 0, abs, nh + i))
+        t.pend.push(_resolve(t, d, 0, abs, nh + i))
         i = i + 1
     }
     return Ok(pos)
 }
 
-fn _regla_tabla(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
+fn _table_rule(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
     let p0 = _ws(t, pos0 + 1)
-    let pos = _clave(t, k, p0)?
+    let pos = _key(t, k, p0)?
     let nk = k.p.len()
-    let nodo = _resolver(t, d, 0, k, nk)
-    if _congelado(t) or (nodo >= 0 and _marcado(t, nodo, 1)) {
+    let node = _resolve(t, d, 0, k, nk)
+    if _frozen(t) or (node >= 0 and _marked(t, node, 1)) {
         return Err(_err(t, pos, "la tabla ya se declaró"))
     }
-    _nido(t, d, 0, k, nk, true)?
-    let sello = _resolver(t, d, 0, k, nk)
-    _marcar(t, sello, 1)
+    _nest(t, d, 0, k, nk, true)?
+    let stamp = _resolve(t, d, 0, k, nk)
+    _mark(t, stamp, 1)
     if _cp(t, pos) != 93 {
         return Err(_err(t, pos, "se esperaba ']' al final de la declaración de la tabla"))
     }
     return Ok(pos + 1)
 }
 
-fn _regla_lista(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
+fn _list_rule(t: T, d: json.Doc, k: Key, pos0: i32) -> Result<i32> {
     let p0 = _ws(t, pos0 + 2)
-    let pos = _clave(t, k, p0)?
+    let pos = _key(t, k, p0)?
     let nk = k.p.len()
-    _resolver(t, d, 0, k, nk)
-    if _congelado(t) {
+    _resolve(t, d, 0, k, nk)
+    if _frozen(t) {
         return Err(_err(t, pos, "no se puede modificar un espacio de nombres inmutable"))
     }
-    let padre = _nido(t, d, 0, k, nk - 1, true)?
+    let parent = _nest(t, d, 0, k, nk - 1, true)?
     let nom = _kp(k, nk - 1)
-    let mut arr = json.child(d, padre, nom)
+    let mut arr = json.child(d, parent, nom)
     if arr >= 0 {
         if json.doc_kind(d, arr) != 4 {
             return Err(_err(t, pos, "no se puede sobrescribir un valor"))
         }
     } else {
-        arr = _nuevo(t, d, 4, nom, "")
-        json.doc_attach(d, padre, arr)
+        arr = _new(t, d, 4, nom, "")
+        json.doc_attach(d, parent, arr)
     }
-    let el = _nuevo(t, d, 5, "", "")
+    let el = _new(t, d, 5, "", "")
     json.doc_attach(d, arr, el)
-    _marcar(t, arr, 1)
+    _mark(t, arr, 1)
     if _cp(t, pos) != 93 or _cp(t, pos + 1) != 93 {
         return Err(_err(t, pos, "se esperaba ']]' al final de la declaración del arreglo"))
     }
     return Ok(pos + 2)
 }
 
-fn _finalizar(t: T) {
+fn _finish(t: T) {
     while let Some(k) = t.pend.pop() {
-        _marcar(t, k, 1)
+        _mark(t, k, 1)
     }
 }
 
-fn _programa(t: T, d: json.Doc) -> Result<i32> {
-    let mut header = _clave_nueva()
+fn _program(t: T, d: json.Doc) -> Result<i32> {
+    let mut header = _new_key()
     let mut pos = 0
     while true {
         pos = _ws(t, pos)
@@ -1436,24 +1436,24 @@ fn _programa(t: T, d: json.Doc) -> Result<i32> {
             pos = pos + 1
         } else {
             if _bare(c) or c == 34 or c == 39 {
-                let p = _regla_kv(t, d, header, pos)?
+                let p = _rule_kv(t, d, header, pos)?
                 pos = _ws(t, p)
             } else if c == 91 {
-                _finalizar(t)
-                let nueva = _clave_nueva()
+                _finish(t)
+                let new = _new_key()
                 if _cp(t, pos + 1) == 91 {
-                    let p = _regla_lista(t, d, nueva, pos)?
+                    let p = _list_rule(t, d, new, pos)?
                     pos = p
                 } else {
-                    let p = _regla_tabla(t, d, nueva, pos)?
+                    let p = _table_rule(t, d, new, pos)?
                     pos = p
                 }
-                header = nueva
+                header = new
                 pos = _ws(t, pos)
             } else if c != 35 {
                 return Err(_err(t, pos, "instrucción inválida"))
             }
-            let p = _comentario(t, pos)?
+            let p = _comment(t, pos)?
             pos = p
             let c2 = _cp(t, pos)
             if c2 < 0 {
@@ -1469,8 +1469,8 @@ fn _programa(t: T, d: json.Doc) -> Result<i32> {
 }
 
 # Lee un TOML como tomllib.loads (sin fechas ni horas). Árbol: la raíz es un objeto.
-fn parse_toml(contenido: str) -> Result<json.Doc> {
-    let src = if text.contains(contenido, "\r\n") { text.replace(contenido, "\r\n", "\n") } else { contenido }
+fn parse_toml(content: str) -> Result<json.Doc> {
+    let src = if text.contains(content, "\r\n") { text.replace(content, "\r\n", "\n") } else { content }
     let n = len(src)
     let c: Vec<i32> = vec_new()
     let mut i = 0
@@ -1489,13 +1489,13 @@ fn parse_toml(contenido: str) -> Result<json.Doc> {
     s.push("")
     let t = T { src: src, c: c, n: n, fl: fl, pend: pend, r: r, s: s }
     let d = json.doc_empty()
-    _nuevo(t, d, 5, "", "")
-    _programa(t, d)?
+    _new(t, d, 5, "", "")
+    _program(t, d)?
     return Ok(d)
 }
 
-fn read_toml_file(ruta: str) -> Result<json.Doc> {
-    return parse_toml(_leer_texto(ruta)?)
+fn read_toml_file(path: str) -> Result<json.Doc> {
+    return parse_toml(_read_text(path)?)
 }
 
 # ---------------------------------------------------------------------------
@@ -1503,11 +1503,11 @@ fn read_toml_file(ruta: str) -> Result<json.Doc> {
 # ---------------------------------------------------------------------------
 
 fn _hex2(n: i32) -> str {
-    let digitos = "0123456789ABCDEF"
-    return "00" + digitos[(n >> 4) & 15] + digitos[n & 15]
+    let digits = "0123456789ABCDEF"
+    return "00" + digits[(n >> 4) & 15] + digits[n & 15]
 }
 
-fn _cadena_toml(s: str) -> str {
+fn _chain_toml(s: str) -> str {
     let mut r = "\""
     let n = len(s)
     let mut i = 0
@@ -1538,7 +1538,7 @@ fn _cadena_toml(s: str) -> str {
     return r + "\""
 }
 
-fn _clave_toml(s: str) -> str {
+fn _key_toml(s: str) -> str {
     let n = len(s)
     if n == 0 {
         return "\"\""
@@ -1546,14 +1546,14 @@ fn _clave_toml(s: str) -> str {
     let mut i = 0
     while i < n {
         if _bare(ord(s[i])) == false {
-            return _cadena_toml(s)
+            return _chain_toml(s)
         }
         i = i + 1
     }
     return s
 }
 
-fn _es_lista_de_tablas(d: json.Doc, h: i32) -> bool {
+fn _is_tables_list(d: json.Doc, h: i32) -> bool {
     if json.doc_kind(d, h) != 4 or json.doc_field(d, 3, h) == 0 {
         return false
     }
@@ -1567,21 +1567,21 @@ fn _es_lista_de_tablas(d: json.Doc, h: i32) -> bool {
     return true
 }
 
-fn _numero_valido(s: str) -> bool {
+fn _valid_number(s: str) -> bool {
     let r = parse_toml("v = " + s)
     return r.is_ok()
 }
 
 # Un valor en una sola línea (dentro de un arreglo o una tabla en línea).
-fn _valor_toml(d: json.Doc, h: i32, o: Out) -> Result<i32> {
+fn _value_toml(d: json.Doc, h: i32, o: Out) -> Result<i32> {
     let t = json.doc_kind(d, h)
     if t == 3 {
-        o.parts.push(_cadena_toml(json.doc_value(d, h)))
+        o.parts.push(_chain_toml(json.doc_value(d, h)))
         return Ok(0)
     }
     if t == 2 {
         let v = json.doc_value(d, h)
-        if _numero_valido(v) == false {
+        if _valid_number(v) == false {
             return Err("config: '" + v + "' no es un número válido en TOML")
         }
         o.parts.push(v)
@@ -1594,13 +1594,13 @@ fn _valor_toml(d: json.Doc, h: i32, o: Out) -> Result<i32> {
     if t == 4 {
         o.parts.push("[")
         let mut e = json.doc_field(d, 0, h)
-        let mut primero = true
+        let mut first = true
         while e >= 0 {
-            if primero == false {
+            if first == false {
                 o.parts.push(", ")
             }
-            primero = false
-            _valor_toml(d, e, o)?
+            first = false
+            _value_toml(d, e, o)?
             e = json.doc_field(d, 2, e)
         }
         o.parts.push("]")
@@ -1613,14 +1613,14 @@ fn _valor_toml(d: json.Doc, h: i32, o: Out) -> Result<i32> {
         }
         o.parts.push("{ ")
         let mut e = json.doc_field(d, 0, h)
-        let mut primero = true
+        let mut first = true
         while e >= 0 {
-            if primero == false {
+            if first == false {
                 o.parts.push(", ")
             }
-            primero = false
-            o.parts.push(_clave_toml(json.doc_name(d, e)) + " = ")
-            _valor_toml(d, e, o)?
+            first = false
+            o.parts.push(_key_toml(json.doc_name(d, e)) + " = ")
+            _value_toml(d, e, o)?
             e = json.doc_field(d, 2, e)
         }
         o.parts.push(" }")
@@ -1629,39 +1629,39 @@ fn _valor_toml(d: json.Doc, h: i32, o: Out) -> Result<i32> {
     return Err("config: TOML no tiene valor nulo ('" + json.doc_name(d, h) + "')")
 }
 
-fn _encabezado(o: Out, texto_h: str) {
+fn _heading(o: Out, text_h: str) {
     if o.written {
         o.parts.push("\n")
     }
-    o.parts.push(texto_h + "\n")
+    o.parts.push(text_h + "\n")
     o.written = true
 }
 
-fn _cuerpo_toml(d: json.Doc, nodo: i32, ruta: str, o: Out) -> Result<i32> {
-    let mut h = json.doc_field(d, 0, nodo)
+fn _body_toml(d: json.Doc, node: i32, path: str, o: Out) -> Result<i32> {
+    let mut h = json.doc_field(d, 0, node)
     while h >= 0 {
         let t = json.doc_kind(d, h)
-        if t != 5 and _es_lista_de_tablas(d, h) == false {
-            o.parts.push(_clave_toml(json.doc_name(d, h)) + " = ")
-            _valor_toml(d, h, o)?
+        if t != 5 and _is_tables_list(d, h) == false {
+            o.parts.push(_key_toml(json.doc_name(d, h)) + " = ")
+            _value_toml(d, h, o)?
             o.parts.push("\n")
             o.written = true
         }
         h = json.doc_field(d, 2, h)
     }
-    h = json.doc_field(d, 0, nodo)
+    h = json.doc_field(d, 0, node)
     while h >= 0 {
         let t = json.doc_kind(d, h)
-        let nombre = _clave_toml(json.doc_name(d, h))
-        let sub = if len(ruta) == 0 { nombre } else { ruta + "." + nombre }
+        let name = _key_toml(json.doc_name(d, h))
+        let sub = if len(path) == 0 { name } else { path + "." + name }
         if t == 5 {
-            _encabezado(o, "[" + sub + "]")
-            _cuerpo_toml(d, h, sub, o)?
-        } else if _es_lista_de_tablas(d, h) {
+            _heading(o, "[" + sub + "]")
+            _body_toml(d, h, sub, o)?
+        } else if _is_tables_list(d, h) {
             let mut e = json.doc_field(d, 0, h)
             while e >= 0 {
-                _encabezado(o, "[[" + sub + "]]")
-                _cuerpo_toml(d, e, sub, o)?
+                _heading(o, "[[" + sub + "]]")
+                _body_toml(d, e, sub, o)?
                 e = json.doc_field(d, 2, e)
             }
         }
@@ -1677,7 +1677,7 @@ fn write_toml(d: json.Doc) -> Result<str> {
     if json.doc_kind(d, 0) != 5 {
         return Err("config: el TOML tiene que ser un objeto")
     }
-    let o = _sal()
-    _cuerpo_toml(d, 0, "", o)?
-    return Ok(_juntar_partes(o.parts))
+    let o = _output()
+    _body_toml(d, 0, "", o)?
+    return Ok(_join_parts(o.parts))
 }

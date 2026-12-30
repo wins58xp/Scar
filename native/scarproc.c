@@ -9,8 +9,8 @@
 //   scar_proc_state(pid) -> i32             -1 still running; if it ended, its exit code
 //                                            (128 + signal if it was killed). Reaps the process: asking
 //                                            again after it ended gives -2.
-//   scar_proc_matar(pid) -> i32              sends SIGTERM to its whole group (and SIGKILL if it does not give in).
-//   scar_proc_esperar(pid, ms) -> i32        waits up to `ms` milliseconds for it to end.
+//   scar_proc_kill(pid) -> i32              sends SIGTERM to its whole group (and SIGKILL if it does not give in).
+//   scar_proc_wait(pid, ms) -> i32        waits up to `ms` milliseconds for it to end.
 //   scar_proc_newest(a, b) -> i32         1 if file `a` exists and is newer than `b`.
 //
 // No shell in between (no `sh -c command` built as text, where a badly quoted file name
@@ -57,46 +57,46 @@ static int scarlib_lang_es(void) {
 #define SCAR_PROC_MAX_ARGS 256
 
 // Writes a message to fd without going through stdio (we are in the child, after fork).
-static void escribir(int fd, const char *a, const char *b, const char *c) {
-    const char *partes[3] = {a, b, c};
+static void write_out(int fd, const char *a, const char *b, const char *c) {
+    const char *parts[3] = {a, b, c};
     for (int i = 0; i < 3; i++) {
-        if (!partes[i]) continue;
-        size_t n = strlen(partes[i]);
+        if (!parts[i]) continue;
+        size_t n = strlen(parts[i]);
         while (n > 0) {
-            ssize_t w = write(fd, partes[i], n);
+            ssize_t w = write(fd, parts[i], n);
             if (w <= 0) return;
-            partes[i] += w;
+            parts[i] += w;
             n -= (size_t)w;
         }
     }
 }
 
-int scar_proc_spawn(const char *args, const char *salida, const char *carpeta, int anexar) {
-    if (!args || !salida || !args[0]) return -1;
+int scar_proc_spawn(const char *args, const char *output, const char *folder, int append) {
+    if (!args || !output || !args[0]) return -1;
     // the arguments are split BEFORE the fork (in the parent malloc can be used safely)
-    char *copia = strdup(args);
-    if (!copia) return -1;
+    char *copy = strdup(args);
+    if (!copy) return -1;
     char *argv[SCAR_PROC_MAX_ARGS + 1];
     int n = 0;
-    char *p = copia;
+    char *p = copy;
     argv[n++] = p;
     for (; *p; p++) {
         if (*p == SCAR_PROC_SEP) {
             *p = '\0';
-            if (n >= SCAR_PROC_MAX_ARGS) { free(copia); return -1; }
+            if (n >= SCAR_PROC_MAX_ARGS) { free(copy); return -1; }
             argv[n++] = p + 1;
         }
     }
     argv[n] = NULL;
-    if (argv[0][0] == '\0') { free(copia); return -1; }
+    if (argv[0][0] == '\0') { free(copy); return -1; }
 
     (void)scarlib_lang_es();  // before the fork: the child does not call getenv
     pid_t pid = fork();
-    if (pid < 0) { free(copia); return -1; }
+    if (pid < 0) { free(copy); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
-        int flags = O_WRONLY | O_CREAT | (anexar ? O_APPEND : O_TRUNC);
-        int fd = open(salida, flags, 0644);
+        int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
+        int fd = open(output, flags, 0644);
         int nul = open("/dev/null", O_RDONLY);
         if (fd < 0 || nul < 0) _exit(127);
         dup2(nul, 0);
@@ -104,16 +104,16 @@ int scar_proc_spawn(const char *args, const char *salida, const char *carpeta, i
         dup2(fd, 2);
         close(fd);
         close(nul);
-        if (carpeta && carpeta[0] && chdir(carpeta) != 0) {
-            escribir(2, SCAR_TR("could not enter the folder ", "no se pudo entrar a la carpeta "), carpeta, "\n");
+        if (folder && folder[0] && chdir(folder) != 0) {
+            write_out(2, SCAR_TR("could not enter the folder ", "no se pudo entrar a la carpeta "), folder, "\n");
             _exit(127);
         }
         execvp(argv[0], argv);
-        escribir(2, SCAR_TR("could not run ", "no se pudo ejecutar "), argv[0], ": ");
-        escribir(2, strerror(errno), "\n", NULL);
+        write_out(2, SCAR_TR("could not run ", "no se pudo ejecutar "), argv[0], ": ");
+        write_out(2, strerror(errno), "\n", NULL);
         _exit(127);
     }
-    free(copia);
+    free(copy);
     setpgid(pid, pid);  // in case the child has not done it yet
     return (int)pid;
 }
@@ -128,29 +128,29 @@ int scar_proc_state(int pid) {
     return -1;
 }
 
-static int sigue_vivo(int pid) {  // not reaped: the state is asked for later with scar_proc_state
+static int continues_alive(int pid) {  // not reaped: the state is asked for later with scar_proc_state
     return kill(-(pid_t)pid, 0) == 0;
 }
 
-int scar_proc_matar(int pid) {
+int scar_proc_kill(int pid) {
     if (pid <= 1) return 1;
     kill(-(pid_t)pid, SIGTERM);
     for (int i = 0; i < 20; i++) {  // up to 100 ms for it to close by itself
-        if (!sigue_vivo(pid)) return 0;
+        if (!continues_alive(pid)) return 0;
         usleep(5000);
     }
     kill(-(pid_t)pid, SIGKILL);
     return 0;
 }
 
-// scar_proc_esperar(pid, ms) -> i32: waits up to `ms` milliseconds for it to end; returns the same as
+// scar_proc_wait(pid, ms) -> i32: waits up to `ms` milliseconds for it to end; returns the same as
 // scar_proc_state (-1 if it is still running after waiting). Useful for short commands (an `ls`).
-int scar_proc_esperar(int pid, int ms) {
+int scar_proc_wait(int pid, int ms) {
     int r = scar_proc_state(pid);
-    int esperado = 0;
-    while (r == -1 && esperado < ms) {
+    int expected = 0;
+    while (r == -1 && expected < ms) {
         usleep(2000);
-        esperado += 2;
+        expected += 2;
         r = scar_proc_state(pid);
     }
     return r;

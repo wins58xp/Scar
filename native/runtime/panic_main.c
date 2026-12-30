@@ -11,9 +11,10 @@ static void scar_panic_main_own(char *msg)
 static char *(*scar_panic_where)(char *msg);
 static void scar_panic_main_own(char *msg) {
     if (scar_panic_where) msg = scar_panic_where(msg);
+    msg = scar_panic_trail(msg);
     fflush(stdout);
     fputs(SCAR_TR("[PANIC] main died: ", "[PANIC] main murió: "), stderr);
-    fputs(msg, stderr);
+    if (msg) fputs(msg, stderr);
     fputc('\n', stderr);
     fflush(stderr);
     free(msg);
@@ -21,28 +22,17 @@ static void scar_panic_main_own(char *msg) {
     scar_live_free_registry();
     exit(1);
 }
+// The message is built on the heap, so the launch of a gpu fn and the chain of
+// calls can be added to it (scar_panic_main_own).
 static void scar_panic_main(const char *fmt, ...) {
-    va_list ap;
-    if (scar_panic_where) {   // the message is built, so the launch can add to it
-        va_list ap2;
-        va_start(ap, fmt);
-        va_copy(ap2, ap);
-        int n = vsnprintf(NULL, 0, fmt, ap);
-        va_end(ap);
-        char *msg = malloc(n > 0 ? (size_t)n + 1 : 1);
-        if (msg) vsnprintf(msg, n > 0 ? (size_t)n + 1 : 1, fmt, ap2);
-        va_end(ap2);
-        if (msg) scar_panic_main_own(msg);
-    }
-    fflush(stdout);
-    fputs(SCAR_TR("[PANIC] main died: ", "[PANIC] main murió: "), stderr);
+    va_list ap, ap2;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
-    fflush(stderr);
-    scar_live_release();
-    scar_live_free_registry();
-    exit(1);
+    if (n < 0) n = 0;
+    char *msg = malloc((size_t)n + 1);
+    if (msg) vsnprintf(msg, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    scar_panic_main_own(msg);
 }
-

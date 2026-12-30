@@ -11,10 +11,10 @@ del primero:
 
 ```scar
 fn main() {
-    let numeros = [10, 20, 30]
-    let nombres = ["ana", "luis"]
-    print(numeros, numeros.len())
-    print(nombres)
+    let numbers = [10, 20, 30]
+    let names = ["ana", "luis"]
+    print(numbers, numbers.len())
+    print(names)
 }
 ```
 
@@ -67,10 +67,10 @@ devuelve un `Option`, y lo de adentro se saca con `match` (o con
 
 ```scar
 fn main() {
-    let precios = [1200, 990, 4500]
-    print(precios.get(1))
-    print(precios.get(7))
-    print(precios.get(7).unwrap_or(0))
+    let prices = [1200, 990, 4500]
+    print(prices.get(1))
+    print(prices.get(7))
+    print(prices.get(7).unwrap_or(0))
 }
 ```
 
@@ -84,17 +84,17 @@ Para recorrer una lista se va por los índices:
 
 ```scar
 fn main() {
-    let notas = [6.5, 5.0, 7.0, 4.2]
-    let mut suma = 0.0
-    for i in 0..notas.len() {
-        match notas.get(i) {
+    let notes = [6.5, 5.0, 7.0, 4.2]
+    let mut total_sum = 0.0
+    for i in 0..notes.len() {
+        match notes.get(i) {
             Some(n) => {
-                suma = suma + n
+                total_sum = total_sum + n
             }
             None => {}
         }
     }
-    print("promedio:", suma / to_f64(notas.len()))
+    print("promedio:", total_sum / to_f64(notes.len()))
 }
 ```
 
@@ -114,8 +114,8 @@ con `remove`); el capítulo 8 explica por qué. Para cambiar un elemento se usa
 fn main() {
     let v = [1, 2, 3]
     v.set(0, 100)
-    let viejo = v.replace(2, 300)
-    print(v, "antes estaba", viejo)
+    let old = v.replace(2, 300)
+    print(v, "antes estaba", old)
 }
 ```
 
@@ -135,14 +135,14 @@ no un caso que haya que manejar.
 
 ```scar
 fn main() {
-    let mut notas = [6.5, 5.0, 7.0, 4.2]
-    let mut suma = 0.0
-    for i in 0..notas.len() {
-        suma = suma + notas[i]
+    let mut notes = [6.5, 5.0, 7.0, 4.2]
+    let mut total_sum = 0.0
+    for i in 0..notes.len() {
+        total_sum = total_sum + notes[i]
     }
-    print("promedio:", suma / to_f64(notas.len()))
-    notas[3] = notas[3] + 1.0
-    print(notas)
+    print("promedio:", total_sum / to_f64(notes.len()))
+    notes[3] = notes[3] + 1.0
+    print(notes)
 }
 ```
 
@@ -155,8 +155,12 @@ En el binario, `v[i]` es tan rápido como en C: sin el `Option` de por medio, es
 acceso directo a la memoria. Es lo que conviene en los cálculos con muchos
 números, como los del capítulo 17.
 
-La lista tiene que estar en una variable o en un campo (`capa.pesos[i]`): para
-indexar lo que devuelve una función, guárdalo primero con `let`.
+También se lee el elemento de una lista recién hecha, `[10, 20, 30][i]` o
+`two()[1]`: la lista vive hasta el final del bloque y ahí se suelta.
+
+En una lista de textos, `v[i]` se lee igual: se imprime, se compara, se pasa a una
+función o se suma a otro texto. Guardarlo en una variable (`let s = names[0]`) es
+una copia, como el campo `str` de un struct: cambiar la lista después no la toca.
 
 ### `v[i]` en una lista de structs o de listas: un lugar
 
@@ -166,18 +170,18 @@ campos de números o `bool`, se indexan sus listas, y se llaman los métodos de
 lista sobre él:
 
 ```scar
-struct Neurona {
-    pesos: Vec<f32>
-    sesgo: f32
+struct Neuron {
+    weights: Vec<f32>
+    bias: f32
 }
 
 fn main() {
-    let mut red: Vec<Neurona> = vec_new()
-    red.push(Neurona { pesos: [0.5, -0.25], sesgo: 0.1 })
-    red[0].sesgo = red[0].sesgo * 2.0
-    red[0].pesos[1] = 0.75
-    red[0].pesos.push(1.0)
-    print(red[0].sesgo, red[0].pesos)
+    let mut network: Vec<Neuron> = vec_new()
+    network.push(Neuron { weights: [0.5, -0.25], bias: 0.1 })
+    network[0].bias = network[0].bias * 2.0
+    network[0].weights[1] = 0.75
+    network[0].weights.push(1.0)
+    print(network[0].bias, network[0].weights)
 
     let mut m: Vec<Vec<f32>> = vec_new()
     m.push([1.0, 2.0])
@@ -192,13 +196,14 @@ fn main() {
 [[1.0, 2.0], [20.0, 4.0]] 2 28.0
 ```
 
-Lo que no se puede es sacar el elemento sin decirlo: `let n = red[0]`, guardarlo
+Lo que no se puede es sacar el elemento sin decirlo: `let n = network[0]`, guardarlo
 en otra lista, pasarlo a una función que se queda con él, o sacar un campo con
-dueño (`let s = red[0].nombre`) son errores. Para eso está `get`, que da una
+dueño (`let s = network[0].name`) son errores. Para eso está `get`, que da una
 copia, y `replace`, que lo saca de verdad. Es la misma regla del capítulo 8: nada
 cambia de dueño ni se copia sin que se escriba. A una función que solo lo
 **presta** (lo lee o le cambia campos, sin guardarlo ni devolverlo) sí se le pasa:
-`activar(red[0], x)`.
+`activate(network[0], x)`. También un campo struct del elemento:
+`draw(network[0].pose)`, si `draw` solo lo lee.
 
 ### Recorrer una lista: `for x in v`
 
@@ -208,31 +213,31 @@ tomada al empezar la vuelta; en una lista de structs o de listas es el elemento
 mismo, un lugar, y lo que se le cambia queda en la lista.
 
 ```scar
-struct Neurona {
-    pesos: Vec<f32>
-    sesgo: f32
+struct Neuron {
+    weights: Vec<f32>
+    bias: f32
 }
 
-fn activar(n: Neurona, x: Vec<f32>) -> f32 {
-    return n.pesos.dot(x) + n.sesgo
+fn activate(n: Neuron, x: Vec<f32>) -> f32 {
+    return n.weights.dot(x) + n.bias
 }
 
 fn main() {
-    let notas = [6.5, 5.0, 7.0, 4.2]
-    let mut suma = 0.0
-    for nota in notas {
-        suma = suma + nota
+    let notes = [6.5, 5.0, 7.0, 4.2]
+    let mut total_sum = 0.0
+    for note in notes {
+        total_sum = total_sum + note
     }
-    print("promedio:", suma / to_f64(notas.len()))
+    print("promedio:", total_sum / to_f64(notes.len()))
 
-    let red: Vec<Neurona> = [Neurona { pesos: [0.5, -0.25], sesgo: 0.1 },
-                             Neurona { pesos: [1.0, 1.0], sesgo: 0.0 }]
+    let network: Vec<Neuron> = [Neuron { weights: [0.5, -0.25], bias: 0.1 },
+                             Neuron { weights: [1.0, 1.0], bias: 0.0 }]
     let x: Vec<f32> = [2.0, 4.0]
-    for n in red {
-        n.sesgo = n.sesgo + 0.5
-        print(activar(n, x))
+    for n in network {
+        n.bias = n.bias + 0.5
+        print(activate(n, x))
     }
-    print(red[0].sesgo, red[1].sesgo)
+    print(network[0].bias, network[1].bias)
 }
 ```
 
@@ -244,7 +249,7 @@ promedio: 5.675
 ```
 
 Se recorre lo mismo que se puede indexar: una variable, un campo
-(`for w in capa.pesos`), una fila (`for x in m[i]`), un pedazo
+(`for w in layer.weights`), una fila (`for x in m[i]`), un pedazo
 (`for x in v[2..5]`) o lo que devuelve una función (`for x in leer()`). `break` y
 `continue` funcionan como en cualquier bucle.
 
@@ -268,7 +273,7 @@ fn main() {
 ERROR DE TIPO: 'v' no puede cambiar de largo mientras se recorre con 'for x in v' (línea 3): acá se le hace .push(). Hazlo después del for, o recorre los índices ('for i in 0..v.len()') (línea 5)
 ```
 
-Sus elementos sí se pueden cambiar (`v[0] = 9`, `n.sesgo = ...`), y después del
+Sus elementos sí se pueden cambiar (`v[0] = 9`, `n.bias = ...`), y después del
 bucle la lista vuelve a ser libre. `x` no se reasigna (`x = 3` es un error): para
 escribir los números de una lista, se recorren los índices,
 `for i in 0..v.len() { v[i] = ... }`. Por ahora `for x in v` no recorre una lista
@@ -283,18 +288,18 @@ brazos son vistas de adentro del elemento, sin copiar. Se pueden leer, imprimir
 o prestar a una función.
 
 ```scar
-enum Tarea {
-    Hecha(str)
-    Pendiente(str, i32)
-    Grupo(Vec<Tarea>)
+enum Job {
+    Done(str)
+    Pending(str, i32)
+    Group(Vec<Job>)
 }
 
-fn contar(t: Tarea) -> i32 {
+fn tally(t: Job) -> i32 {
     match t {
-        Grupo(ts) => {
+        Group(ts) => {
             let mut k = 0
             for x in ts {
-                k = k + contar(x)
+                k = k + tally(x)
             }
             return k
         }
@@ -303,17 +308,17 @@ fn contar(t: Tarea) -> i32 {
 }
 
 fn main() {
-    let mut casa: Vec<Tarea> = vec_new()
-    casa.push(Hecha("barrer"))
-    casa.push(Pendiente("pintar", 3))
-    let mut lista: Vec<Tarea> = vec_new()
-    lista.push(Pendiente("comprar pan", 1))
-    lista.push(Grupo(casa))
-    for t in lista {
+    let mut casa: Vec<Job> = vec_new()
+    casa.push(Done("barrer"))
+    casa.push(Pending("pintar", 3))
+    let mut list: Vec<Job> = vec_new()
+    list.push(Pending("comprar pan", 1))
+    list.push(Group(casa))
+    for t in list {
         match t {
-            Pendiente(que, prioridad) => { print(que, "prioridad", prioridad) }
-            Grupo(ts) => { print("grupo de", contar(t), "tareas") }
-            Hecha(_) => { }
+            Pending(that, priority) => { print(that, "prioridad", priority) }
+            Group(ts) => { print("grupo de", tally(t), "tareas") }
+            Done(_) => { }
         }
     }
 }
@@ -336,10 +341,10 @@ Para eso se saca el elemento entero con `v.replace(i, otro)`, o se usa
 
 ```scar
 fn main() {
-    let precios = [1200, 990, 4500]
-    let pesos: Vec<f32> = [0.5, -0.25, 0.125]
+    let prices = [1200, 990, 4500]
+    let weights: Vec<f32> = [0.5, -0.25, 0.125]
     let x: Vec<f32> = [1.0, 2.0, 4.0]
-    print(precios.sum(), pesos.dot(x))
+    print(prices.sum(), weights.dot(x))
 }
 ```
 
@@ -363,11 +368,11 @@ fn main() {
     for i in 0..37 {
         d.push(0.1)
     }
-    let mut en_orden = 0.0
+    let mut in_order = 0.0
     for i in 0..d.len() {
-        en_orden = en_orden + d[i]
+        in_order = in_order + d[i]
     }
-    print(d.sum(), en_orden)
+    print(d.sum(), in_order)
 }
 ```
 
@@ -408,12 +413,12 @@ un pedazo lo que cambia es la lista original:
 
 ```scar
 fn main() {
-    let pesos: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
-    let gradiente: Vec<f32> = [0.5, -0.5, 1.0, 2.0]
-    pesos.accumulate(gradiente, -0.1)
-    print(pesos)
-    pesos[0..2].accumulate(gradiente[2..4], 1.0)
-    print(pesos)
+    let weights: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
+    let gradient: Vec<f32> = [0.5, -0.5, 1.0, 2.0]
+    weights.accumulate(gradient, -0.1)
+    print(weights)
+    weights[0..2].accumulate(gradient[2..4], 1.0)
+    print(weights)
 }
 ```
 
@@ -434,12 +439,12 @@ tipo es un panic que dice en qué posición:
 ```scar
 fn main() {
     let total: Vec<i32> = [0, 0, 0]
-    let mañana: Vec<i32> = [3, 0, 1]
-    let tarde: Vec<i32> = [1, 2, 0]
-    total.accumulate(mañana, 1)
-    total.accumulate(tarde, 1)
+    let tomorrow: Vec<i32> = [3, 0, 1]
+    let late: Vec<i32> = [1, 2, 0]
+    total.accumulate(tomorrow, 1)
+    total.accumulate(late, 1)
     print(total)
-    total.accumulate(tarde, -1)
+    total.accumulate(late, -1)
     print(total)
 }
 ```
@@ -455,11 +460,11 @@ cambia, y el binario lo hace de una vez, sin revisar cada elemento:
 
 ```scar
 fn main() {
-    let gradiente: Vec<f32> = [0.5, -1.0, 2.0, 0.25]
-    gradiente.fill(0.0)
-    print(gradiente)
-    gradiente[1..3].fill(9.5)
-    print(gradiente)
+    let gradient: Vec<f32> = [0.5, -1.0, 2.0, 0.25]
+    gradient.fill(0.0)
+    print(gradient)
+    gradient[1..3].fill(9.5)
+    print(gradient)
 }
 ```
 
@@ -487,18 +492,18 @@ al tomar el pedazo, y no en cada elemento:
 
 ```scar
 fn main() {
-    let sesgo: Vec<i16> = [10, -20, 30, 0]
+    let bias: Vec<i16> = [10, -20, 30, 0]
     # una columna de 4 pesos por cada entrada
     let w: Vec<i16> = [5, 5, 5, 5, 100, -100, 200, 7, -3, 2, 1, 0]
-    let salida: Vec<i16> = [2, -1, 1, 3]
+    let output: Vec<i16> = [2, -1, 1, 3]
     let acc: Vec<i16> = [0, 0, 0, 0]
-    acc.copy_from(sesgo)
+    acc.copy_from(bias)
     acc.accumulate(w[4..8], 1)
-    print(acc, acc.dot_crelu(salida, 127))
+    print(acc, acc.dot_crelu(output, 127))
     # la jugada: sale la entrada 1, entra la 2
     acc.accumulate(w[4..8], -1)
     acc.accumulate(w[8..12], 1)
-    print(acc, acc.dot_crelu(salida, 127))
+    print(acc, acc.dot_crelu(output, 127))
 }
 ```
 
@@ -532,12 +537,12 @@ Hay tres más para cuando importa cada nanosegundo:
 
 ```scar
 fn main() {
-    let antes: Vec<i16> = [10, 20, 30, 40]
+    let before: Vec<i16> = [10, 20, 30, 40]
     let w: Vec<i16> = [1, 1, 1, 1, 5, 5, 5, 5, 100, 0, 0, 100]
     let d: Vec<i16> = [0, 0, 0, 0]
     w[4..8].prefetch()
-    d.accumulate_from(antes, w[0..4], -1, w[4..8], 1, w[8..12], -1)
-    print(d, d.dot_crelu2(w[4..8], antes, w[0..4], 30))
+    d.accumulate_from(before, w[0..4], -1, w[4..8], 1, w[8..12], -1)
+    print(d, d.dot_crelu2(w[4..8], before, w[0..4], 30))
 }
 ```
 
@@ -592,11 +597,11 @@ ventana: lo que le escribes queda en la lista original.
 fn main() {
     let w: Vec<f32> = [1.0, -2.0, 3.0, -4.0, 5.0, -6.0]
     for f in 0..2 {
-        let fila = w[f * 3..f * 3 + 3]
-        if fila[1] < 0.0 {
-            fila[1] = 0.0
+        let row = w[f * 3..f * 3 + 3]
+        if row[1] < 0.0 {
+            row[1] = 0.0
         }
-        print("fila", f, ":", fila, "suma", fila.sum())
+        print("fila", f, ":", row, "suma", row.sum())
     }
     w.push(7.0)
     print(w)
@@ -610,8 +615,8 @@ fila 1 : [-4.0, 5.0, -6.0] suma -5.0
 ```
 
 Con un pedazo guardado puedes hacer lo mismo que con una lista que no cambia de
-largo: `fila[i]`, `fila[i] = x`, `len`, `get`, `sum`, `dot`, `accumulate`,
-imprimirlo, tomarle otro pedazo (`fila[0..2]`) y pasarlo a una función que no le
+largo: `row[i]`, `row[i] = x`, `len`, `get`, `sum`, `dot`, `accumulate`,
+imprimirlo, tomarle otro pedazo (`row[0..2]`) y pasarlo a una función que no le
 cambia el largo. Hay dos reglas, y el compilador las revisa:
 
 - **El pedazo no es una lista propia.** No crece ni se achica (nada de `push` ni
@@ -620,7 +625,7 @@ cambia el largo. Hay dos reglas, y el compilador las revisa:
   hasta la última línea que nombra al pedazo, a la lista original no le puedes
   hacer `push` ni `pop`, ni moverla, ni pasarla a una función que lo haga.
   Después de esa última línea, sí: en el ejemplo, `w.push(7.0)` vale porque
-  `fila` ya no se usa.
+  `row` ya no se usa.
 
 ```scar-error
 fn main() {
@@ -640,7 +645,7 @@ misma lista, de otra, o de sí mismo. Es lo que hace una búsqueda binaria, que
 achica su pedazo a la mitad en cada vuelta sin copiar nada:
 
 ```scar
-fn esta(v: Vec<i32>, x: i32) -> bool {
+fn contains(v: Vec<i32>, x: i32) -> bool {
     let mut p = v[0..v.len()]
     while p.len() > 1 {
         let m = p.len() / 2
@@ -654,8 +659,8 @@ fn esta(v: Vec<i32>, x: i32) -> bool {
 }
 
 fn main() {
-    let orden = [1, 3, 5, 7, 9, 11, 13]
-    print(esta(orden, 7), esta(orden, 8))
+    let order = [1, 3, 5, 7, 9, 11, 13]
+    print(contains(order, 7), contains(order, 8))
 }
 ```
 
@@ -675,17 +680,17 @@ en quien la llama el resultado es un pedazo de la lista que se le pasó, con las
 mismas reglas.
 
 ```scar
-fn sin_bordes(v: Vec<f64>) -> Vec<f64> {
+fn no_edges(v: Vec<f64>) -> Vec<f64> {
     return v[1..v.len() - 1]
 }
 
 fn main() {
-    let datos = [9.0, 1.0, 2.0, 3.0, 9.0]
-    let centro = sin_bordes(datos)
-    centro[0] = 5.0
-    print(centro, centro.sum())
-    print(datos)
-    datos.push(4.0)
+    let data = [9.0, 1.0, 2.0, 3.0, 9.0]
+    let center = no_edges(data)
+    center[0] = 5.0
+    print(center, center.sum())
+    print(data)
+    data.push(4.0)
 }
 ```
 
@@ -694,8 +699,8 @@ fn main() {
 [9.0, 5.0, 2.0, 3.0, 9.0]
 ```
 
-`centro` mira adentro de `datos`: lo que se le escribe queda en `datos`, y
-`datos.push(4.0)` vale recién después de la última línea que usa `centro`. Tres
+`center` mira adentro de `data`: lo que se le escribe queda en `data`, y
+`data.push(4.0)` vale recién después de la última línea que usa `center`. Tres
 cosas que el compilador pide:
 
 - Una función devuelve **siempre pedazos o siempre una lista propia**, no a veces
@@ -714,32 +719,32 @@ la forma de tener una red entera con sus capas mirando un solo `Vec` de pesos,
 sin copiar ninguno: lo que una capa escribe queda en ese `Vec`.
 
 ```scar
-struct Capa {
+struct Layer {
     w: Vec<f64>
-    sesgo: f64
+    bias: f64
 }
 
-fn activar(c: Capa, x: Vec<f64>) -> f64 {
-    return c.w.dot(x) + c.sesgo
+fn activate(c: Layer, x: Vec<f64>) -> f64 {
+    return c.w.dot(x) + c.bias
 }
 
-fn bajar(c: Capa, paso: f64) {
+fn lower(c: Layer, step: f64) {
     for i in 0..c.w.len() {
-        c.w[i] = c.w[i] - paso
+        c.w[i] = c.w[i] - step
     }
 }
 
 fn main() {
-    let pesos = [0.5, 1.0, 2.0, 4.0, 3.0, 3.0]
-    let red: Vec<Capa> = vec_new()
+    let weights = [0.5, 1.0, 2.0, 4.0, 3.0, 3.0]
+    let network: Vec<Layer> = vec_new()
     for k in 0..3 {
-        red.push(Capa { w: pesos[k * 2..k * 2 + 2], sesgo: 0.0 })
+        network.push(Layer { w: weights[k * 2..k * 2 + 2], bias: 0.0 })
     }
-    for capa in red {
-        bajar(capa, 0.5)
-        print(activar(capa, [1.0, 1.0]))
+    for layer in network {
+        lower(layer, 0.5)
+        print(activate(layer, [1.0, 1.0]))
     }
-    print(pesos)
+    print(weights)
 }
 ```
 
@@ -750,36 +755,36 @@ fn main() {
 [0.0, 0.5, 1.5, 3.5, 2.5, 2.5]
 ```
 
-La variable que guarda un pedazo (`red`, y cada capa adentro) sigue las reglas
+La variable que guarda un pedazo (`network`, y cada capa adentro) sigue las reglas
 del pedazo. Mientras se usa, la lista mirada no cambia de largo:
 
 ```scar-error
-struct Capa {
+struct Layer {
     w: Vec<f64>
-    sesgo: f64
+    bias: f64
 }
 
 fn main() {
-    let pesos = [0.5, 1.0, 2.0, 4.0]
-    let capa = Capa { w: pesos[0..2], sesgo: 0.0 }
-    pesos.push(9.0)
-    print(capa.w)
+    let weights = [0.5, 1.0, 2.0, 4.0]
+    let layer = Layer { w: weights[0..2], bias: 0.0 }
+    weights.push(9.0)
+    print(layer.w)
 }
 ```
 
 ```
-ERROR DE TIPO: 'pesos' no puede cambiar de largo mientras se usa 'capa', que guarda un pedazo de él (línea 8): acá se le hace .push(). Usa 'capa' solo antes de esta línea (línea 9)
+ERROR DE TIPO: 'weights' no puede cambiar de largo mientras se usa 'layer', que guarda un pedazo de él (línea 8): acá se le hace .push(). Usa 'layer' solo antes de esta línea (línea 9)
 ```
 
 Y lo que guarda un pedazo **vive en la función que lo arma**:
 
-- Se presta a funciones que leen o que escriben sus números (`activar`,
-  `bajar`), también a las que lo recorren con `for`. No a una que podría
+- Se presta a funciones que leen o que escriben sus números (`activate`,
+  `lower`), también a las que lo recorren con `for`. No a una que podría
   agrandar algo de adentro o quedarse con él.
 - No se manda a una tarea ni por un canal, y no se guarda en algo que llegó por
   un parámetro: el pedazo podría seguir ahí cuando la lista que mira ya no
   exista.
-- Se guarda con un literal (`Capa { w: v[a..b] }`), con `lista.push(...)` o
+- Se guarda con un literal (`Layer { w: v[a..b] }`), con `list.push(...)` o
   asignando el campo (`c.w = v[a..b]`), y la lista mirada tiene que estar
   declarada antes que quien guarda el pedazo.
 - Una copia con `get` es propia: ya no mira la lista original.
@@ -790,33 +795,33 @@ la lista de pesos de quien la llama; el compilador deduce qué guarda lo devuelt
 y quien lo recibe sigue las mismas reglas que si lo hubiera armado ahí:
 
 ```scar
-struct Capa {
+struct Layer {
     w: Vec<f64>
-    sesgo: f64
+    bias: f64
 }
 
-fn capa(pesos: Vec<f64>, desde: i32, n: i32) -> Capa {
-    return Capa { w: pesos[desde..desde + n], sesgo: 0.0 }
+fn layer(weights: Vec<f64>, start_at: i32, n: i32) -> Layer {
+    return Layer { w: weights[start_at..start_at + n], bias: 0.0 }
 }
 
-fn armar(pesos: Vec<f64>, por_capa: i32) -> Vec<Capa> {
-    let red: Vec<Capa> = vec_new()
-    let mut desde = 0
-    while desde + por_capa <= pesos.len() {
-        red.push(capa(pesos, desde, por_capa))
-        desde = desde + por_capa
+fn build(weights: Vec<f64>, by_layer: i32) -> Vec<Layer> {
+    let network: Vec<Layer> = vec_new()
+    let mut start_at = 0
+    while start_at + by_layer <= weights.len() {
+        network.push(layer(weights, start_at, by_layer))
+        start_at = start_at + by_layer
     }
-    return red
+    return network
 }
 
 fn main() {
-    let pesos = [0.5, 1.0, 2.0, 4.0, 3.0, 3.0]
-    let red = armar(pesos, 2)
-    for c in red {
+    let weights = [0.5, 1.0, 2.0, 4.0, 3.0, 3.0]
+    let network = build(weights, 2)
+    for c in network {
         c.w[0] = 0.0
     }
-    print(red.len(), pesos)
-    print(capa(pesos, 4, 2).w.sum())
+    print(network.len(), weights)
+    print(layer(weights, 4, 2).w.sum())
 }
 ```
 
@@ -825,7 +830,7 @@ fn main() {
 3.0
 ```
 
-Se devuelve entero (`return c`, `return Capa { ... }`), no una parte (`return
+Se devuelve entero (`return c`, `return Layer { ... }`), no una parte (`return
 c.w` sacaría el pedazo como si fuera una lista propia), y no un pedazo de una
 lista creada adentro de la función.
 
@@ -833,28 +838,28 @@ Un pedazo también puede ser de una lista de structs, de textos o de listas. Es
 la misma ventana: `capas[1..3]` son esas capas de la lista original, no copias.
 
 ```scar
-struct Capa {
-    pesos: Vec<f64>
-    usos: i32
+struct Layer {
+    weights: Vec<f64>
+    usages: i32
 }
 
-fn marcar(cs: Vec<Capa>) {
+fn mark(cs: Vec<Layer>) {
     for i in 0..cs.len() {
-        cs[i].usos = cs[i].usos + 1
+        cs[i].usages = cs[i].usages + 1
     }
 }
 
 fn main() {
-    let red: Vec<Capa> = []
+    let network: Vec<Layer> = []
     for i in 0..4 {
-        red.push(Capa { pesos: [1.0, 2.0], usos: 0 })
+        network.push(Layer { weights: [1.0, 2.0], usages: 0 })
     }
-    marcar(red[1..3])
-    let ultimas = red[2..4]
-    ultimas[0].pesos.push(3.0)
-    ultimas.set(1, Capa { pesos: [], usos: 9 })
-    for i in 0..red.len() {
-        print(red[i].usos, red[i].pesos)
+    mark(network[1..3])
+    let last_ones = network[2..4]
+    last_ones[0].weights.push(3.0)
+    last_ones.set(1, Layer { weights: [], usages: 9 })
+    for i in 0..network.len() {
+        print(network[i].usages, network[i].weights)
     }
 }
 ```
@@ -867,19 +872,19 @@ fn main() {
 ```
 
 Con una lista de listas, `m[1..3]` son dos filas de la matriz, y a cada fila le
-puedes tomar a su vez un pedazo (`filas[0][0..2]`). Acá hay una regla más, que
+puedes tomar a su vez un pedazo (`rows[0][0..2]`). Acá hay una regla más, que
 sale de las dos de arriba: un pedazo guardado es **otro nombre** de un trozo de
-la lista. Si `filas` es `m[1..3]`, entonces `filas[0]` es la fila `m[1]`, y el
+la lista. Si `rows` es `m[1..3]`, entonces `rows[0]` es la fila `m[1]`, y el
 compilador lo sabe. Mientras usas un pedazo de esa fila, la fila no cambia de
 largo ni se cambia por otra, la nombres como la nombres:
 
 ```scar-error
 fn main() {
     let m: Vec<Vec<f64>> = [[1.0, 2.0], [3.0]]
-    let filas = m[0..2]
-    let trozo = m[0][0..1]
-    filas[0].push(9.0)
-    print(trozo)
+    let rows = m[0..2]
+    let chunk = m[0][0..1]
+    rows[0].push(9.0)
+    print(chunk)
 }
 ```
 
@@ -936,11 +941,11 @@ queda vacía, da `None`. Con `while let` eso es un loop que termina solo:
 
 ```scar
 fn main() {
-    let mut pila = ["primero", "segundo", "tercero"]
-    while let Some(x) = pila.pop() {
+    let mut stack = ["primero", "segundo", "tercero"]
+    while let Some(x) = stack.pop() {
         print("saco", x)
     }
-    print("quedan", pila.len())
+    print("quedan", stack.len())
 }
 ```
 
@@ -956,18 +961,18 @@ quedan 0
 Un `Vec` puede guardar cualquier tipo, también structs:
 
 ```scar
-struct Tarea {
-    titulo: str
-    hecha: bool
+struct Job {
+    title: str
+    done: bool
 }
 
 fn main() {
-    let lista: Vec<Tarea> = vec_new()
-    lista.push(Tarea { titulo: "comprar pan", hecha: true })
-    lista.push(Tarea { titulo: "llamar al banco", hecha: false })
-    for t in lista {
-        let marca = if t.hecha { "[x]" } else { "[ ]" }
-        print(marca, t.titulo)
+    let list: Vec<Job> = vec_new()
+    list.push(Job { title: "comprar pan", done: true })
+    list.push(Job { title: "llamar al banco", done: false })
+    for t in list {
+        let marks = if t.done { "[x]" } else { "[ ]" }
+        print(marks, t.title)
     }
 }
 ```
@@ -1014,18 +1019,18 @@ orden en que se agregaron las claves, y `print` lo muestra en ese orden.
 
 ```scar
 fn main() {
-    let mut votos: Map<str, i32> = map_new()
-    let papeletas = ["sí", "no", "sí", "sí", "no"]
-    for i in 0..papeletas.len() {
-        match papeletas.get(i) {
+    let mut votes: Map<str, i32> = map_new()
+    let ballots = ["sí", "no", "sí", "sí", "no"]
+    for i in 0..ballots.len() {
+        match ballots.get(i) {
             Some(p) => {
-                votos.set(p, votos.get(p).unwrap_or(0) + 1)
+                votes.set(p, votes.get(p).unwrap_or(0) + 1)
             }
             None => {}
         }
     }
-    print(votos)
-    print("quitado:", votos.remove("no"), "quedan", votos.len())
+    print(votes)
+    print("quitado:", votes.remove("no"), "quedan", votes.len())
 }
 ```
 
@@ -1044,36 +1049,36 @@ Una caja tiene seis lados, un color cuatro partes, un tablero 64 casillas. Cuand
 escribir el programa, un `Array` lo dice en su tipo:
 
 ```scar
-const CASILLAS = 9
+const SQUARES = 9
 
-struct Punto {
+struct Point {
     x: f32
     y: f32
 }
 
-struct Caja {
-    lados: Array<f32, 6>
-    nombre: str
+struct Box {
+    sides: Array<f32, 6>
+    name: str
 }
 
-fn suma(v: Array<i32, CASILLAS>) -> i32 {
+fn total_sum(v: Array<i32, SQUARES>) -> i32 {
     let mut total = 0
     for x in v { total = total + x }
     return total
 }
 
 fn main() {
-    let c = Caja { lados: [0.0, 0.0, 0.0, 1.0, 1.0, 2.5], nombre: "mesa" }
-    print(c.lados[5], c.lados.len())
+    let c = Box { sides: [0.0, 0.0, 0.0, 1.0, 1.0, 2.5], name: "mesa" }
+    print(c.sides[5], c.sides.len())
 
-    let tablero: Array<i32, CASILLAS> = array_new()    # todo en cero
-    tablero[4] = 7
-    tablero[8] = tablero[4] * 2
-    print(tablero, suma(tablero))
+    let board: Array<i32, SQUARES> = array_new()    # todo en cero
+    board[4] = 7
+    board[8] = board[4] * 2
+    print(board, total_sum(board))
 
-    let puntas: Array<Punto, 2> = [Punto { x: 0.0, y: 1.0 }, Punto { x: 2.0, y: 3.0 }]
-    puntas[1].x = 9.0
-    for p in puntas { print(p.x + p.y) }
+    let tips: Array<Point, 2> = [Point { x: 0.0, y: 1.0 }, Point { x: 2.0, y: 3.0 }]
+    tips[1].x = 9.0
+    for p in tips { print(p.x + p.y) }
 }
 ```
 
@@ -1099,13 +1104,13 @@ fn main() {
 Una tabla que no cambia nunca va afuera de las funciones, como cualquier constante (§2.9):
 
 ```scar
-const SALTOS: Array<i32, 4> = [-1, 1, -8, 8]
+const JUMPS: Array<i32, 4> = [-1, 1, -8, 8]
 
 fn main() {
-    for s in SALTOS { print(20 + s) }
-    let mut mios = SALTOS      # una copia
-    mios[0] = 0
-    print(mios, SALTOS)
+    for s in JUMPS { print(20 + s) }
+    let mut copy_ = JUMPS      # una copia
+    copy_[0] = 0
+    print(copy_, JUMPS)
 }
 ```
 
@@ -1117,7 +1122,7 @@ fn main() {
 [0, 1, -8, 8] [-1, 1, -8, 8]
 ```
 
-Leerla (`SALTOS[i]`, `SALTOS.len()`, `for`) no arma nada. Guardarla en una variable o pasarla a una
+Leerla (`JUMPS[i]`, `JUMPS.len()`, `for`) no arma nada. Guardarla en una variable o pasarla a una
 función da una copia, así que la tabla vale siempre lo mismo. Sus elementos son números o `bool`.
 
 Un índice que se conoce al escribirlo se revisa antes de correr:
@@ -1133,12 +1138,12 @@ Uno que se calcula al correr y cae afuera es un `panic`, como en un `Vec`.
 
 ## 6.7 Ejercicios
 
-1. Escribe `fn maximo(v: Vec<i32>) -> Option<i32>` que dé `None` para una
+1. Escribe `fn largest(v: Vec<i32>) -> Option<i32>` que dé `None` para una
    lista vacía.
 2. Invierte una lista usando `pop` y `push` sobre otra.
 3. Cuenta cuántas veces aparece cada letra en `["a", "b", "a", "c", "a"]`
    con un `Map<str, i32>`.
-4. Haz una lista de compras con structs `Item { nombre: str  precio: i64 }` e
+4. Haz una lista de compras con structs `Item { name: str  precio: i64 }` e
    imprime el total.
 
 El programa de este capítulo está en `tutorial/06_vec_and_map.scar`.

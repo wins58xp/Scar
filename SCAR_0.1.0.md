@@ -87,5 +87,5 @@ estándar y los ejemplos están en español.
 - **numpy, scipy y matplotlib:** solo para algunas pruebas de la librería
   estándar, que se saltan con un aviso si faltan.
 
-`./instalar.sh` dice qué tienes y qué falta, y compila lo que se pueda con lo
+`./install.sh` dice qué tienes y qué falta, y compila lo que se pueda con lo
 que hay.

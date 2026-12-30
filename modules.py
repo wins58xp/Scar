@@ -127,9 +127,10 @@ def load_program(path, text=None):
     if text is None:
         text = read_source(path)
     main = parse(text)
-    if not main.uses:
-        return main
-    return _Loader(path).load_program(main)
+    if main.uses:
+        main = _Loader(path).load_program(main)
+    main.main_file = path    # el archivo de un panic, si la sentencia no es de un módulo
+    return main
 
 
 class _Loader:
@@ -150,10 +151,10 @@ class _Loader:
         prog.line, prog.col = main.line, main.col
         return prog
 
-    def _resolver(self, on_use, start_from, file_use):
+    def _resolve(self, on_use, start_from, file_use):
         base = os.path.dirname(start_from)
-        candidatos = [os.path.join(base, on_use.route + ".scar"), os.path.join(LIB_DIR, on_use.route + ".scar")]
-        for c in candidatos:
+        candidates = [os.path.join(base, on_use.route + ".scar"), os.path.join(LIB_DIR, on_use.route + ".scar")]
+        for c in candidates:
             if os.path.isfile(c):
                 return os.path.abspath(c)
         where = tr(f"{base} and in {LIB_DIR}", f"{base} y en {LIB_DIR}")
@@ -166,7 +167,7 @@ class _Loader:
 
     def _fetch_uses(self, uses, start_from, file_use):
         for on_use in uses:
-            path = self._resolver(on_use, start_from, file_use)
+            path = self._resolve(on_use, start_from, file_use)
             other = self.name_of.get(on_use.name_str)
             if other is not None and other != path:
                 raise ModuleError(
@@ -272,10 +273,10 @@ def _dedupe(items):
             continue
         if key in seen:
             if seen[key] != signature:
-                que = {"lib": "extern lib", "type": "extern type", "fn": "extern fn"}[key[0]]
+                what = {"lib": "extern lib", "type": "extern type", "fn": "extern fn"}[key[0]]
                 raise ModuleError(
-                    tr(f"'{que} {key[1]}' is declared differently in two files of the program",
-                        f"'{que} {key[1]}' está declarada distinta en dos archivos del programa"),
+                    tr(f"'{what} {key[1]}' is declared differently in two files of the program",
+                        f"'{what} {key[1]}' está declarada distinta en dos archivos del programa"),
                     getattr(it, "source_file", None), it.line, it.col)
             continue
         seen[key] = signature

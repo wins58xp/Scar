@@ -125,24 +125,24 @@ fn decode(d: Bytes) -> Result<str> {
         let b = d.v.get(i).unwrap_or(0)
         let mut cp = 0
         let mut extra = 0
-        let mut minimo = 0
+        let mut min_value = 0
         if b < 128 {
             cp = b
         } else {
             if b >= 194 and b < 224 {
                 cp = b & 31
                 extra = 1
-                minimo = 128
+                min_value = 128
             } else {
                 if b >= 224 and b < 240 {
                     cp = b & 15
                     extra = 2
-                    minimo = 2048
+                    min_value = 2048
                 } else {
                     if b >= 240 and b < 245 {
                         cp = b & 7
                         extra = 3
-                        minimo = 65536
+                        min_value = 65536
                     } else {
                         return Err("codigos: bytes que no son UTF-8 en la posición " + to_str(i))
                     }
@@ -159,7 +159,7 @@ fn decode(d: Bytes) -> Result<str> {
             }
             cp = (cp << 6) | (c & 63)
         }
-        if extra > 0 and cp < minimo {
+        if extra > 0 and cp < min_value {
             return Err("codigos: UTF-8 con una forma larga de más en la posición " + to_str(i))
         }
         if cp > 1114111 or (cp >= 55296 and cp < 57344) {
@@ -172,27 +172,27 @@ fn decode(d: Bytes) -> Result<str> {
 }
 
 # Los bytes de un archivo.
-fn read_file(ruta: str) -> Result<Bytes> {
-    let f = file_open(ruta, "r")?
-    let todo = empty()
-    let mut seguir = true
-    while seguir {
-        let trozo = f.read_bytes(65536)?
-        if trozo.len() == 0 {
-            seguir = false
+fn read_file(path: str) -> Result<Bytes> {
+    let f = file_open(path, "r")?
+    let all = empty()
+    let mut follow = true
+    while follow {
+        let chunk = f.read_bytes(65536)?
+        if chunk.len() == 0 {
+            follow = false
         }
         let mut i = 0
-        while i < trozo.len() {
-            let mut o = trozo.get(i)
+        while i < chunk.len() {
+            let mut o = chunk.get(i)
             while let Some(x) = o {
-                todo.v.push(x)
+                all.v.push(x)
                 o = None
             }
             i = i + 1
         }
     }
     f.close()
-    return Ok(todo)
+    return Ok(all)
 }
 
 # `n` bytes al azar del sistema operativo (/dev/urandom).
@@ -200,14 +200,14 @@ fn random(n: i32) -> Result<Bytes> {
     let f = file_open("/dev/urandom", "r")?
     let r = empty()
     while r.v.len() < n {
-        let trozo = f.read_bytes(n - r.v.len())?
-        if trozo.len() == 0 {
+        let chunk = f.read_bytes(n - r.v.len())?
+        if chunk.len() == 0 {
             f.close()
             return Err("codigos: /dev/urandom no dio bytes")
         }
         let mut i = 0
-        while i < trozo.len() {
-            let mut o = trozo.get(i)
+        while i < chunk.len() {
+            let mut o = chunk.get(i)
             while let Some(x) = o {
                 r.v.push(x)
                 o = None
@@ -236,7 +236,7 @@ fn hex(d: Bytes) -> str {
     return s
 }
 
-fn _valor_hex(c: str) -> i32 {
+fn _value_hex(c: str) -> i32 {
     let k = ord(c)
     if k >= 48 and k <= 57 {
         return k - 48
@@ -260,8 +260,8 @@ fn from_hex(s: str) -> Result<Bytes> {
     let r = empty()
     let mut i = 0
     while i < n {
-        let a = _valor_hex(s[i])
-        let b = _valor_hex(s[i + 1])
+        let a = _value_hex(s[i])
+        let b = _value_hex(s[i + 1])
         if a < 0 or b < 0 {
             return Err("codigos: carácter que no es hexadecimal en la posición " + to_str(i))
         }
@@ -273,15 +273,15 @@ fn from_hex(s: str) -> Result<Bytes> {
 
 # ---------- base64 ----------
 
-fn _alfabeto(url: bool) -> str {
+fn _alphabet(url: bool) -> str {
     if url {
         return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     }
     return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 }
 
-fn _base64(d: Bytes, url: bool, relleno: bool) -> str {
-    let a = _alfabeto(url)
+fn _base64(d: Bytes, url: bool, fill: bool) -> str {
+    let a = _alphabet(url)
     let n = d.v.len()
     let mut s = ""
     let mut i = 0
@@ -294,14 +294,14 @@ fn _base64(d: Bytes, url: bool, relleno: bool) -> str {
         if i + 1 < n {
             s = s + a[(v >> 6) & 63]
         } else {
-            if relleno {
+            if fill {
                 s = s + "="
             }
         }
         if i + 2 < n {
             s = s + a[v & 63]
         } else {
-            if relleno {
+            if fill {
                 s = s + "="
             }
         }
@@ -315,13 +315,13 @@ fn base64(d: Bytes) -> str {
     return _base64(d, false, true)
 }
 
-# Base64 seguro para URL y nombres de archivo: usa - y _ en vez de + y /. Con `relleno`
+# Base64 seguro para URL y nombres de archivo: usa - y _ en vez de + y /. Con `fill`
 # falso se omiten los = del final.
-fn base64_url(d: Bytes, relleno: bool) -> str {
-    return _base64(d, true, relleno)
+fn base64_url(d: Bytes, fill: bool) -> str {
+    return _base64(d, true, fill)
 }
 
-fn _valor_b64(c: str, url: bool) -> i32 {
+fn _value_b64(c: str, url: bool) -> i32 {
     let k = ord(c)
     if k >= 65 and k <= 90 {
         return k - 65
@@ -350,42 +350,42 @@ fn _valor_b64(c: str, url: bool) -> i32 {
     return 0 - 1
 }
 
-fn _de_base64(s: str, url: bool, relleno_opcional: bool) -> Result<Bytes> {
+fn _from_base64(s: str, url: bool, optional_fill: bool) -> Result<Bytes> {
     let mut n = s.len()
-    let mut quitados = 0
+    let mut removed = 0
     while n > 0 and s[n - 1] == "=" {
         n = n - 1
-        quitados = quitados + 1
+        removed = removed + 1
     }
-    if quitados > 2 {
+    if removed > 2 {
         return Err("codigos: base64 con demasiados =")
     }
-    if relleno_opcional == false and (n + quitados) % 4 != 0 {
+    if optional_fill == false and (n + removed) % 4 != 0 {
         return Err("codigos: base64 con un largo que no es múltiplo de 4")
     }
-    if quitados > 0 and (n + quitados) % 4 != 0 {
+    if removed > 0 and (n + removed) % 4 != 0 {
         return Err("codigos: base64 con el relleno mal puesto")
     }
     if n % 4 == 1 {
         return Err("codigos: base64 con un largo imposible")
     }
     let r = empty()
-    let mut acum = 0
+    let mut acc = 0
     let mut bits = 0
     for i in 0..n {
-        let v = _valor_b64(s[i], url)
+        let v = _value_b64(s[i], url)
         if v < 0 {
             return Err("codigos: carácter que no es base64 en la posición " + to_str(i))
         }
-        acum = ((acum << 6) | v) & 16777215
+        acc = ((acc << 6) | v) & 16777215
         bits = bits + 6
         if bits >= 8 {
             bits = bits - 8
-            r.v.push((acum >> bits) & 255)
+            r.v.push((acc >> bits) & 255)
         }
     }
     # los bits que sobran tienen que ser cero (la forma canónica, como Python)
-    if bits > 0 and (acum & ((1 << bits) - 1)) != 0 {
+    if bits > 0 and (acc & ((1 << bits) - 1)) != 0 {
         return Err("codigos: base64 con bits de sobra distintos de cero")
     }
     return Ok(r)
@@ -394,12 +394,12 @@ fn _de_base64(s: str, url: bool, relleno_opcional: bool) -> Result<Bytes> {
 # Decodifica base64 normal. Falla con caracteres de otro alfabeto, espacios, relleno
 # mal puesto o bits sobrantes (es estricto, como b64decode con validate=True).
 fn from_base64(s: str) -> Result<Bytes> {
-    return _de_base64(s, false, false)
+    return _from_base64(s, false, false)
 }
 
 # Decodifica el base64 de URL; el relleno con = es opcional.
 fn from_base64_url(s: str) -> Result<Bytes> {
-    return _de_base64(s, true, true)
+    return _from_base64(s, true, true)
 }
 
 # ---------- hashes ----------
@@ -411,7 +411,7 @@ struct State {
     s: Vec<i32>
 }
 
-fn _estado(nh: i32, nw: i32) -> State {
+fn _state(nh: i32, nw: i32) -> State {
     let h: Vec<i64> = vec_new()
     let w: Vec<i64> = vec_new()
     let k: Vec<i64> = vec_new()
@@ -435,7 +435,7 @@ fn _rotl(x: i64, n: i32) -> i64 {
 
 # El mensaje con su relleno: un 1, ceros, y el largo en bits en 8 bytes (grande: SHA,
 # pequeño: MD5), hasta un múltiplo de 64 bytes.
-fn _relleno(d: Bytes, grande: bool) -> Bytes {
+fn _fill(d: Bytes, large: bool) -> Bytes {
     let r = empty()
     let n = d.v.len()
     for i in 0..n {
@@ -447,29 +447,29 @@ fn _relleno(d: Bytes, grande: bool) -> Bytes {
     }
     let bits: i64 = to_i64(n) * 8
     for i in 0..8 {
-        let desp = if grande { 8 * (7 - i) } else { 8 * i }
+        let desp = if large { 8 * (7 - i) } else { 8 * i }
         r.v.push(to_i32((bits >> desp) & 255))
     }
     return r
 }
 
-fn _palabra(m: Bytes, i: i32, grande: bool) -> i64 {
+fn _word(m: Bytes, i: i32, large: bool) -> i64 {
     let a = to_i64(m.v.get(i).unwrap_or(0))
     let b = to_i64(m.v.get(i + 1).unwrap_or(0))
     let c = to_i64(m.v.get(i + 2).unwrap_or(0))
     let d = to_i64(m.v.get(i + 3).unwrap_or(0))
-    if grande {
+    if large {
         return (a << 24) | (b << 16) | (c << 8) | d
     }
     return (d << 24) | (c << 16) | (b << 8) | a
 }
 
-fn _sacar(h: Vec<i64>, nh: i32, grande: bool) -> Bytes {
+fn _take(h: Vec<i64>, nh: i32, large: bool) -> Bytes {
     let r = empty()
     for i in 0..nh {
         let x = h.get(i).unwrap_or(0)
         for j in 0..4 {
-            let desp = if grande { 8 * (3 - j) } else { 8 * j }
+            let desp = if large { 8 * (3 - j) } else { 8 * j }
             r.v.push(to_i32((x >> desp) & 255))
         }
     }
@@ -483,9 +483,9 @@ fn _k256() -> Vec<i64> {
     return k
 }
 
-fn _bloque256(e: State, m: Bytes, base: i32) {
+fn _block256(e: State, m: Bytes, base: i32) {
     for t in 0..16 {
-        e.w.set(t, _palabra(m, base + 4 * t, true))
+        e.w.set(t, _word(m, base + 4 * t, true))
     }
     for t in 16..64 {
         let x = e.w.get(t - 15).unwrap_or(0)
@@ -530,7 +530,7 @@ fn _bloque256(e: State, m: Bytes, base: i32) {
 
 # El SHA-256 de los bytes: 32 bytes.
 fn sha256(d: Bytes) -> Bytes {
-    let e = _estado(8, 64)
+    let e = _state(8, 64)
     let h0: Vec<i64> = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     for i in 0..8 {
         e.h.set(i, h0.get(i).unwrap_or(0))
@@ -539,20 +539,20 @@ fn sha256(d: Bytes) -> Bytes {
     for i in 0..64 {
         e.k.push(k.get(i).unwrap_or(0))
     }
-    let m = _relleno(d, true)
+    let m = _fill(d, true)
     let mut base = 0
     while base < m.v.len() {
-        _bloque256(e, m, base)
+        _block256(e, m, base)
         base = base + 64
     }
-    return _sacar(e.h, 8, true)
+    return _take(e.h, 8, true)
 }
 
 # ----- SHA-1 -----
 
-fn _bloque1(e: State, m: Bytes, base: i32) {
+fn _block1(e: State, m: Bytes, base: i32) {
     for t in 0..16 {
-        e.w.set(t, _palabra(m, base + 4 * t, true))
+        e.w.set(t, _word(m, base + 4 * t, true))
     }
     for t in 16..80 {
         let x = e.w.get(t - 3).unwrap_or(0) ^ e.w.get(t - 8).unwrap_or(0) ^ e.w.get(t - 14).unwrap_or(0) ^ e.w.get(t - 16).unwrap_or(0)
@@ -600,25 +600,25 @@ fn _bloque1(e: State, m: Bytes, base: i32) {
 # El SHA-1 de los bytes: 20 bytes. Ya no es seguro contra ataques: solo para comprobar
 # archivos o firmas que lo piden.
 fn sha1(d: Bytes) -> Bytes {
-    let e = _estado(5, 80)
+    let e = _state(5, 80)
     let h0: Vec<i64> = [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
     for i in 0..5 {
         e.h.set(i, h0.get(i).unwrap_or(0))
     }
-    let m = _relleno(d, true)
+    let m = _fill(d, true)
     let mut base = 0
     while base < m.v.len() {
-        _bloque1(e, m, base)
+        _block1(e, m, base)
         base = base + 64
     }
-    return _sacar(e.h, 5, true)
+    return _take(e.h, 5, true)
 }
 
 # ----- MD5 -----
 
-fn _bloque5(e: State, m: Bytes, base: i32) {
+fn _block5(e: State, m: Bytes, base: i32) {
     for t in 0..16 {
-        e.w.set(t, _palabra(m, base + 4 * t, false))
+        e.w.set(t, _word(m, base + 4 * t, false))
     }
     let mut a = e.h.get(0).unwrap_or(0)
     let mut b = e.h.get(1).unwrap_or(0)
@@ -644,11 +644,11 @@ fn _bloque5(e: State, m: Bytes, base: i32) {
                 }
             }
         }
-        let suma = (a + f + e.k.get(t).unwrap_or(0) + e.w.get(g).unwrap_or(0)) & 4294967295
+        let total_sum = (a + f + e.k.get(t).unwrap_or(0) + e.w.get(g).unwrap_or(0)) & 4294967295
         a = d
         d = c
         c = b
-        b = (b + _rotl(suma, e.s.get(t).unwrap_or(7))) & 4294967295
+        b = (b + _rotl(total_sum, e.s.get(t).unwrap_or(7))) & 4294967295
     }
     e.h.set(0, (e.h.get(0).unwrap_or(0) + a) & 4294967295)
     e.h.set(1, (e.h.get(1).unwrap_or(0) + b) & 4294967295)
@@ -659,7 +659,7 @@ fn _bloque5(e: State, m: Bytes, base: i32) {
 # El MD5 de los bytes: 16 bytes. Roto desde hace años: solo para comprobar archivos
 # que lo publican, nunca para firmar.
 fn md5(d: Bytes) -> Bytes {
-    let e = _estado(4, 16)
+    let e = _state(4, 16)
     let h0: Vec<i64> = [1732584193, 4023233417, 2562383102, 271733878]
     for i in 0..4 {
         e.h.set(i, h0.get(i).unwrap_or(0))
@@ -672,13 +672,13 @@ fn md5(d: Bytes) -> Bytes {
     for i in 0..64 {
         e.s.push(s.get(i).unwrap_or(7))
     }
-    let m = _relleno(d, false)
+    let m = _fill(d, false)
     let mut base = 0
     while base < m.v.len() {
-        _bloque5(e, m, base)
+        _block5(e, m, base)
         base = base + 64
     }
-    return _sacar(e.h, 4, false)
+    return _take(e.h, 4, false)
 }
 
 fn sha256_hex(d: Bytes) -> str {
@@ -694,42 +694,42 @@ fn md5_hex(d: Bytes) -> str {
 }
 
 # El resumen con el algoritmo por nombre: "sha256", "sha1" o "md5".
-fn digest(algoritmo: str, d: Bytes) -> Result<Bytes> {
-    if algoritmo == "sha256" {
+fn digest(algorithm: str, d: Bytes) -> Result<Bytes> {
+    if algorithm == "sha256" {
         return Ok(sha256(d))
     }
-    if algoritmo == "sha1" {
+    if algorithm == "sha1" {
         return Ok(sha1(d))
     }
-    if algoritmo == "md5" {
+    if algorithm == "md5" {
         return Ok(md5(d))
     }
-    return Err("codigos: algoritmo desconocido '" + algoritmo + "' (sha256, sha1 o md5)")
+    return Err("codigos: algoritmo desconocido '" + algorithm + "' (sha256, sha1 o md5)")
 }
 
 # ---------- HMAC ----------
 
-# HMAC (RFC 2104) con "sha256", "sha1" o "md5": la firma de `mensaje` con `clave`.
-fn hmac(algoritmo: str, clave: Bytes, mensaje: Bytes) -> Result<Bytes> {
-    let mut k = copy(clave)
+# HMAC (RFC 2104) con "sha256", "sha1" o "md5": la firma de `message` con `key`.
+fn hmac(algorithm: str, key: Bytes, message: Bytes) -> Result<Bytes> {
+    let mut k = copy(key)
     if k.v.len() > 64 {
-        k = digest(algoritmo, clave)?
+        k = digest(algorithm, key)?
     }
     while k.v.len() < 64 {
         k.v.push(0)
     }
     let interior = empty()
-    let exterior = empty()
+    let outer = empty()
     for i in 0..64 {
         interior.v.push(k.v.get(i).unwrap_or(0) ^ 54)
-        exterior.v.push(k.v.get(i).unwrap_or(0) ^ 92)
+        outer.v.push(k.v.get(i).unwrap_or(0) ^ 92)
     }
-    let primero = digest(algoritmo, concat(interior, mensaje))?
-    return digest(algoritmo, concat(exterior, primero))
+    let first = digest(algorithm, concat(interior, message))?
+    return digest(algorithm, concat(outer, first))
 }
 
-fn hmac_sha256(clave: Bytes, mensaje: Bytes) -> Bytes {
-    match hmac("sha256", clave, mensaje) {
+fn hmac_sha256(key: Bytes, message: Bytes) -> Bytes {
+    match hmac("sha256", key, message) {
         Ok(r) => {
             return r
         }
@@ -741,8 +741,8 @@ fn hmac_sha256(clave: Bytes, mensaje: Bytes) -> Bytes {
 }
 
 # La firma en hexadecimal (la forma en que la piden la mayoría de las APIs).
-fn hmac_hex(algoritmo: str, clave: Bytes, mensaje: Bytes) -> Result<str> {
-    let r = hmac(algoritmo, clave, mensaje)?
+fn hmac_hex(algorithm: str, key: Bytes, message: Bytes) -> Result<str> {
+    let r = hmac(algorithm, key, message)?
     return Ok(hex(r))
 }
 
@@ -781,23 +781,23 @@ fn uuid4() -> Result<str> {
 
 # ---------- escape de URL ----------
 
-fn _sin_reservar(k: i32) -> bool {
+fn _no_reserve(k: i32) -> bool {
     return (k >= 65 and k <= 90) or (k >= 97 and k <= 122) or (k >= 48 and k <= 57) or k == 45 or k == 46 or k == 95 or k == 126
 }
 
 # Codifica un texto para ir dentro de una URL (RFC 3986): se quedan sin tocar las letras,
 # cifras, - . _ ~ y todo lo demás pasa a %XX con los bytes UTF-8, en mayúsculas.
-# Con `espacio_mas`, el espacio se escribe + (el formato de formularios).
-fn url_encode(s: str, espacio_mas: bool) -> str {
+# Con `more_space`, el espacio se escribe + (el formato de formularios).
+fn url_encode(s: str, more_space: bool) -> str {
     let d = encode(s)
     let h = "0123456789ABCDEF"
     let mut r = ""
     for i in 0..d.v.len() {
         let b = d.v.get(i).unwrap_or(0)
-        if _sin_reservar(b) {
+        if _no_reserve(b) {
             r = r + chr(b)
         } else {
-            if b == 32 and espacio_mas {
+            if b == 32 and more_space {
                 r = r + "+"
             } else {
                 r = r + "%" + h[b >> 4] + h[b & 15]
@@ -808,8 +808,8 @@ fn url_encode(s: str, espacio_mas: bool) -> str {
 }
 
 # Lo contrario. Err con un % sin dos cifras hexadecimales o si el resultado no es UTF-8.
-# Con `espacio_mas`, un + vale espacio.
-fn url_decode(s: str, espacio_mas: bool) -> Result<str> {
+# Con `more_space`, un + vale espacio.
+fn url_decode(s: str, more_space: bool) -> Result<str> {
     let r = empty()
     let n = s.len()
     let mut i = 0
@@ -819,15 +819,15 @@ fn url_decode(s: str, espacio_mas: bool) -> Result<str> {
             if i + 2 >= n {
                 return Err("codigos: un % sin sus dos cifras en la posición " + to_str(i))
             }
-            let a = _valor_hex(s[i + 1])
-            let b = _valor_hex(s[i + 2])
+            let a = _value_hex(s[i + 1])
+            let b = _value_hex(s[i + 2])
             if a < 0 or b < 0 {
                 return Err("codigos: un % sin sus dos cifras en la posición " + to_str(i))
             }
             r.v.push(a * 16 + b)
             i = i + 3
         } else {
-            if c == "+" and espacio_mas {
+            if c == "+" and more_space {
                 r.v.push(32)
             } else {
                 let k = encode(c)

@@ -42,3 +42,20 @@ def compile_label():
 def is_rejection(output: str) -> bool:
     """La salida de `cli.py check` dice que el checker rechazó el programa."""
     return any(x in output for x in (SYNTAX_EN, SYNTAX_ES, TYPE_EN, TYPE_ES))
+
+
+def warning_label():
+    return tr("WARNING", "AVISO")
+
+
+def print_warnings(path, program):
+    """Los avisos del checker (type_checker.unused_variables) por stderr, en `scar check` y
+    `scar build`: no cambian si compila. `scar run` no los dice: lo que imprime es del programa."""
+    import sys
+    from source_context import source_context
+    for w in getattr(program, "warnings", None) or ():
+        print(f"{path}: {warning_label()}: {w}", file=sys.stderr)
+        ctx = source_context(getattr(w, "source_file", None) or path,
+                             getattr(w, "line", None), getattr(w, "col", None))
+        if ctx:
+            print(ctx, file=sys.stderr)

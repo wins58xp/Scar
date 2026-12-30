@@ -4,7 +4,7 @@ Ese es el resultado que SCAR define, así que los tres lados dan los mismos bits
 por su camino. Acá: la libm en f64 (que se equivoca en mucho menos que lo que separa a dos f32) y, si el
 valor cae tan cerca de la mitad entre dos f32 que ese error importa, la cuenta exacta con enteros
 (`exact`). El C (native/runtime/math_f32.c) y la tarjeta (spirv/f32_math.py) usan polinomios en f64 y una
-tabla con las excepciones. scripts/test_math_f32.py los compara; con --todos, en cada f32 que hay.
+tabla con las excepciones. scripts/test_math_f32.py los compara; con --all, en cada f32 que hay.
 """
 import math
 from fractions import Fraction

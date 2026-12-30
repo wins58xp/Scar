@@ -308,4 +308,4 @@ static inline void *scar_vbuf_grow(void *p, size_t used, size_t n, size_t *usabl
     }
     return q;
 }
-@@TEXTO_SIN_TOPE_C@@
+@@TEXT_UNCAPPED_C@@

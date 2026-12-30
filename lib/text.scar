@@ -18,7 +18,7 @@
 #   (U+0000-U+017F: el español, el portugués, el francés, el alemán, el polaco,
 #   el checo...), con los casos especiales de Python (ß -> SS, İ -> i̇). El
 #   griego, el cirílico y el resto de Unicode quedan como están.
-# - es_letra/es_digito: ASCII y Latin-1/extendido A; es_espacio: los mismos
+# - es_letra/is_digit: ASCII y Latin-1/extendido A; es_espacio: los mismos
 #   espacios que str.isspace() de Python.
 # - El lenguaje no trae subtextos: subtexto arma el pedazo carácter a carácter
 #   (en mitades, para no copiar de más). Para textos de varios MB conviene
@@ -26,36 +26,36 @@
 
 # ---- pedazos ---------------------------------------------------------------
 
-fn _pedazo(s: str, desde: i32, hasta: i32) -> str {
-    if hasta - desde <= 24 {
+fn _slice(s: str, start_at: i32, until: i32) -> str {
+    if until - start_at <= 24 {
         let mut r = ""
-        let mut i = desde
-        while i < hasta {
+        let mut i = start_at
+        while i < until {
             r = r + s[i]
             i = i + 1
         }
         return r
     }
-    let medio = desde + (hasta - desde) / 2
-    return _pedazo(s, desde, medio) + _pedazo(s, medio, hasta)
+    let middle = start_at + (until - start_at) / 2
+    return _slice(s, start_at, middle) + _slice(s, middle, until)
 }
 
 # Los caracteres de desde a hasta (sin incluir hasta). Los índices se ajustan
 # al texto, como s[desde:hasta] en Python con índices no negativos.
-fn substr(s: str, desde: i32, hasta: i32) -> str {
+fn substr(s: str, start_at: i32, until: i32) -> str {
     let n = len(s)
-    let a = max(0, min(desde, n))
-    let b = max(a, min(hasta, n))
-    return _pedazo(s, a, b)
+    let a = max(0, min(start_at, n))
+    let b = max(a, min(until, n))
+    return _slice(s, a, b)
 }
 
 # Junta una lista de textos de a pares, para no copiar todo en cada paso
 # (con `+` uno por uno, un texto de n caracteres cuesta n² copias). La lista
-# se consume con pop(), que va del final al principio: `invertido` dice si
+# se consume con pop(), que va del final al principio: `inverted` dice si
 # está al revés, y cada nivel la deja al revés del anterior.
-fn _juntar(partes: Vec<str>, invertido: bool) -> str {
-    let mut v = partes
-    let mut inv = invertido
+fn _join(parts: Vec<str>, inverted: bool) -> str {
+    let mut v = parts
+    let mut inv = inverted
     while v.len() > 1 {
         let mut w: Vec<str> = vec_new()
         while v.len() > 0 {
@@ -93,18 +93,18 @@ fn _juntar(partes: Vec<str>, invertido: bool) -> str {
 
 # Los textos de la lista con sep entre cada uno (sep.join(partes) de Python).
 # Como toda fn que recibe un Vec, se queda con la lista.
-fn join(partes: Vec<str>, sep: str) -> str {
-    let mut p = partes
+fn join(parts: Vec<str>, sep: str) -> str {
+    let mut p = parts
     let mut v: Vec<str> = vec_new()
-    let mut primero = true
+    let mut first = true
     while let Some(x) = p.pop() {
-        if not primero and len(sep) > 0 {
+        if not first and len(sep) > 0 {
             v.push(sep)
         }
         v.push(x)
-        primero = false
+        first = false
     }
-    return _juntar(v, true)
+    return _join(v, true)
 }
 
 # Cada carácter como un texto aparte.
@@ -124,7 +124,7 @@ fn reverse(s: str) -> str {
         v.push(s[i])
         i = i - 1
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # s repetido n veces ("" si n <= 0).
@@ -136,7 +136,7 @@ fn repeat(s: str, n: i32) -> str {
     for i in 0..n {
         v.push(s)
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # ---- buscar ----------------------------------------------------------------
@@ -155,10 +155,10 @@ fn _coincide(s: str, i: i32, sub: str) -> bool {
 
 # La posición de la primera aparición de sub desde la posición desde, o -1
 # (s.find(sub, desde) de Python, con desde >= 0).
-fn find_from(s: str, sub: str, desde: i32) -> i32 {
+fn find_from(s: str, sub: str, start_at: i32) -> i32 {
     let n = len(s)
     let m = len(sub)
-    let a = max(desde, 0)
+    let a = max(start_at, 0)
     if a > n {
         return 0 - 1
     }
@@ -207,12 +207,12 @@ fn contains(s: str, sub: str) -> bool {
     return s.contains(sub)
 }
 
-fn starts_with(s: str, prefijo: str) -> bool {
-    return s.starts_with(prefijo)
+fn starts_with(s: str, prefix: str) -> bool {
+    return s.starts_with(prefix)
 }
 
-fn ends_with(s: str, sufijo: str) -> bool {
-    return s.ends_with(sufijo)
+fn ends_with(s: str, suffix: str) -> bool {
+    return s.ends_with(suffix)
 }
 
 # Cuántas veces aparece sub sin pisarse (s.count(sub); con sub vacío, len + 1).
@@ -232,22 +232,22 @@ fn count(s: str, sub: str) -> i32 {
 
 # Cada aparición de viejo cambiada por nuevo (s.replace(viejo, nuevo); con
 # viejo vacío, s queda igual).
-fn replace(s: str, viejo: str, nuevo: str) -> str {
-    let m = len(viejo)
-    if m == 0 or not s.contains(viejo) {
+fn replace(s: str, old: str, fresh: str) -> str {
+    let m = len(old)
+    if m == 0 or not s.contains(old) {
         return s
     }
     let mut v: Vec<str> = vec_new()
-    let mut desde = 0
-    let mut i = find(s, viejo)
+    let mut start_at = 0
+    let mut i = find(s, old)
     while i >= 0 {
-        v.push(substr(s, desde, i))
-        v.push(nuevo)
-        desde = i + m
-        i = find_from(s, viejo, desde)
+        v.push(substr(s, start_at, i))
+        v.push(fresh)
+        start_at = i + m
+        i = find_from(s, old, start_at)
     }
-    v.push(substr(s, desde, len(s)))
-    return _juntar(v, false)
+    v.push(substr(s, start_at, len(s)))
+    return _join(v, false)
 }
 
 # ---- dividir ---------------------------------------------------------------
@@ -260,14 +260,14 @@ fn split(s: str, sep: str) -> Vec<str> {
         panic("text.split: el separador no puede ser vacío")
     }
     let mut v: Vec<str> = vec_new()
-    let mut desde = 0
+    let mut start_at = 0
     let mut i = find(s, sep)
     while i >= 0 {
-        v.push(substr(s, desde, i))
-        desde = i + m
-        i = find_from(s, sep, desde)
+        v.push(substr(s, start_at, i))
+        start_at = i + m
+        i = find_from(s, sep, start_at)
     }
-    v.push(substr(s, desde, len(s)))
+    v.push(substr(s, start_at, len(s)))
     return v
 }
 
@@ -281,12 +281,12 @@ fn split_whitespace(s: str) -> Vec<str> {
         while i < n and is_space(s[i]) {
             i = i + 1
         }
-        let inicio = i
+        let start = i
         while i < n and not is_space(s[i]) {
             i = i + 1
         }
-        if i > inicio {
-            v.push(_pedazo(s, inicio, i))
+        if i > start {
+            v.push(_slice(s, start, i))
         }
     }
     return v
@@ -297,19 +297,19 @@ fn split_whitespace(s: str) -> Vec<str> {
 fn lines(s: str) -> Vec<str> {
     let mut v: Vec<str> = vec_new()
     let n = len(s)
-    let mut inicio = 0
+    let mut start = 0
     let mut i = 0
     while i < n {
         if s[i] == "\n" {
-            let fin = if i > inicio and s[i - 1] == "\r" { i - 1 } else { i }
-            v.push(_pedazo(s, inicio, fin))
-            inicio = i + 1
+            let end = if i > start and s[i - 1] == "\r" { i - 1 } else { i }
+            v.push(_slice(s, start, end))
+            start = i + 1
         }
         i = i + 1
     }
-    if inicio < n {
-        let fin = if s[n - 1] == "\r" { n - 1 } else { n }
-        v.push(_pedazo(s, inicio, fin))
+    if start < n {
+        let end = if s[n - 1] == "\r" { n - 1 } else { n }
+        v.push(_slice(s, start, end))
     }
     return v
 }
@@ -346,7 +346,7 @@ fn trim(s: str) -> str {
     if a == 0 and b == n {
         return s
     }
-    return _pedazo(s, a, b)
+    return _slice(s, a, b)
 }
 
 # Sin los espacios del principio (s.lstrip()).
@@ -356,7 +356,7 @@ fn trim_start(s: str) -> str {
     while a < n and is_space(s[a]) {
         a = a + 1
     }
-    return if a == 0 { s } else { _pedazo(s, a, n) }
+    return if a == 0 { s } else { _slice(s, a, n) }
 }
 
 # Sin los espacios del final (s.rstrip()).
@@ -366,42 +366,42 @@ fn trim_end(s: str) -> str {
     while b > 0 and is_space(s[b - 1]) {
         b = b - 1
     }
-    return if b == n { s } else { _pedazo(s, 0, b) }
+    return if b == n { s } else { _slice(s, 0, b) }
 }
 
-fn _un_caracter(c: str, quien: str) {
+fn _one_char(c: str, who: str) {
     if len(c) != 1 {
-        panic("texto." + quien + ": el relleno tiene que ser un solo carácter, se dio '" + c + "'")
+        panic("texto." + who + ": el relleno tiene que ser un solo carácter, se dio '" + c + "'")
     }
 }
 
 # s con relleno a la izquierda hasta tener ancho caracteres (s.rjust(ancho, c)).
-fn pad_left(s: str, ancho: i32, c: str) -> str {
-    _un_caracter(c, "rellenar_izq")
-    return repeat(c, ancho - len(s)) + s
+fn pad_left(s: str, width: i32, c: str) -> str {
+    _one_char(c, "rellenar_izq")
+    return repeat(c, width - len(s)) + s
 }
 
 # s con relleno a la derecha hasta tener ancho caracteres (s.ljust(ancho, c)).
-fn pad_right(s: str, ancho: i32, c: str) -> str {
-    _un_caracter(c, "rellenar_der")
-    return s + repeat(c, ancho - len(s))
+fn pad_right(s: str, width: i32, c: str) -> str {
+    _one_char(c, "rellenar_der")
+    return s + repeat(c, width - len(s))
 }
 
 # s centrado en ancho caracteres (s.center(ancho, c): si sobra uno, va a la
 # izquierda cuando ancho es impar, como en Python).
-fn center(s: str, ancho: i32, c: str) -> str {
-    _un_caracter(c, "centrar")
-    let sobra = ancho - len(s)
-    if sobra <= 0 {
+fn center(s: str, width: i32, c: str) -> str {
+    _one_char(c, "centrar")
+    let is_left = width - len(s)
+    if is_left <= 0 {
         return s
     }
-    let izq = sobra / 2 + (sobra % 2) * (ancho % 2)
-    return repeat(c, izq) + s + repeat(c, sobra - izq)
+    let left_side = is_left / 2 + (is_left % 2) * (width % 2)
+    return repeat(c, left_side) + s + repeat(c, is_left - left_side)
 }
 
 # ---- mayúsculas y minúsculas -------------------------------------------------
 
-fn _mayuscula(c: str) -> str {
+fn _uppercase(c: str) -> str {
     let k = ord(c)
     if k < 97 {
         return c
@@ -445,7 +445,7 @@ fn _mayuscula(c: str) -> str {
     return c
 }
 
-fn _minuscula(c: str) -> str {
+fn _lowercase(c: str) -> str {
     let k = ord(c)
     if k < 65 {
         return c
@@ -481,18 +481,18 @@ fn _minuscula(c: str) -> str {
 fn upper(s: str) -> str {
     let mut v: Vec<str> = vec_new()
     for i in 0..len(s) {
-        v.push(_mayuscula(s[i]))
+        v.push(_uppercase(s[i]))
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # En minúsculas, también con tildes y ñ (s.lower(), ver los límites arriba).
 fn lower(s: str) -> str {
     let mut v: Vec<str> = vec_new()
     for i in 0..len(s) {
-        v.push(_minuscula(s[i]))
+        v.push(_lowercase(s[i]))
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # Una letra: ASCII, Latin-1 (á, ñ, ü, ç...) o Latin extendido A (ł, ő, š...).
@@ -532,7 +532,7 @@ struct Digits {
     d: Vec<i32>
 }
 
-fn _cifras(m: i64) -> Digits {
+fn _digits(m: i64) -> Digits {
     let c = Digits { d: vec_new() }
     let mut r = m
     if r == 0 {
@@ -546,51 +546,51 @@ fn _cifras(m: i64) -> Digits {
 }
 
 # c = c * k, con 0 < k <= 10000.
-fn _por(c: Digits, k: i32) {
-    let mut acarreo = 0
+fn _by(c: Digits, k: i32) {
+    let mut carry = 0
     let n = c.d.len()
     for i in 0..n {
-        let v = c.d.get(i).unwrap_or(0) * k + acarreo
+        let v = c.d.get(i).unwrap_or(0) * k + carry
         c.d.set(i, v % 10000)
-        acarreo = v / 10000
+        carry = v / 10000
     }
-    while acarreo > 0 {
-        c.d.push(acarreo % 10000)
-        acarreo = acarreo / 10000
+    while carry > 0 {
+        c.d.push(carry % 10000)
+        carry = carry / 10000
     }
 }
 
 # c = c / 2^bits (bits <= 13); devuelve el resto.
-fn _dividir_pot2(c: Digits, bits: i32) -> i32 {
+fn _divide_pot2(c: Digits, bits: i32) -> i32 {
     let mut divisor = 1
     for i in 0..bits {
         divisor = divisor * 2
     }
-    let mut resto = 0
+    let mut rest = 0
     let mut i = c.d.len() - 1
     while i >= 0 {
-        let v = resto * 10000 + c.d.get(i).unwrap_or(0)
+        let v = rest * 10000 + c.d.get(i).unwrap_or(0)
         c.d.set(i, v / divisor)
-        resto = v % divisor
+        rest = v % divisor
         i = i - 1
     }
     while c.d.len() > 1 and c.d.get(c.d.len() - 1).unwrap_or(0) == 0 {
         c.d.pop()
     }
-    return resto
+    return rest
 }
 
-fn _es_cero(c: Digits) -> bool {
+fn _is_zero(c: Digits) -> bool {
     return c.d.len() == 1 and c.d.get(0).unwrap_or(0) == 0
 }
 
-fn _mas_uno(c: Digits) {
+fn _one_more(c: Digits) {
     let mut i = 0
-    let mut sigue = true
-    while sigue {
+    let mut continues = true
+    while continues {
         if i == c.d.len() {
             c.d.push(1)
-            sigue = false
+            continues = false
         } else {
             let v = c.d.get(i).unwrap_or(0) + 1
             if v == 10000 {
@@ -598,13 +598,13 @@ fn _mas_uno(c: Digits) {
                 i = i + 1
             } else {
                 c.d.set(i, v)
-                sigue = false
+                continues = false
             }
         }
     }
 }
 
-fn _cifras_texto(c: Digits) -> str {
+fn _text_digits(c: Digits) -> str {
     let n = c.d.len()
     let mut v: Vec<str> = vec_new()
     v.push(to_str(c.d.get(n - 1).unwrap_or(0)))
@@ -613,7 +613,7 @@ fn _cifras_texto(c: Digits) -> str {
         v.push(pad_left(to_str(c.d.get(i).unwrap_or(0)), 4, "0"))
         i = i - 1
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # x con n decimales, redondeado como f"{x:.{n}f}" de Python: to_fixed(2.675, 2)
@@ -624,14 +624,14 @@ fn to_fixed(x: f64, n: i32) -> str {
     if x != x {
         return "nan"
     }
-    let negativo = x < 0.0 or (x == 0.0 and 1.0 / x < 0.0)
-    let signo = if negativo { "-" } else { "" }
+    let negative = x < 0.0 or (x == 0.0 and 1.0 / x < 0.0)
+    let sign = if negative { "-" } else { "" }
     let mut v = abs(x)
     if v > 1.7976931348623157e308 {
-        return signo + "inf"
+        return sign + "inf"
     }
     let nd = max(n, 0)
-    let mut cifras = "0"
+    let mut digits = "0"
     if v > 0.0 {
         # v = m * 2^e, con m entero en [2^52, 2^53)
         let mut e = 0
@@ -643,82 +643,82 @@ fn to_fixed(x: f64, n: i32) -> str {
             v = v * 2.0
             e = e - 1
         }
-        let c = _cifras(to_i64(v))
+        let c = _digits(to_i64(v))
         let mut k = nd
         while k >= 4 {
-            _por(c, 10000)
+            _by(c, 10000)
             k = k - 4
         }
         while k > 0 {
-            _por(c, 10)
+            _by(c, 10)
             k = k - 1
         }
         if e >= 0 {
             let mut b = e
             while b >= 13 {
-                _por(c, 8192)
+                _by(c, 8192)
                 b = b - 13
             }
             while b > 0 {
-                _por(c, 2)
+                _by(c, 2)
                 b = b - 1
             }
         } else {
             # c / 2^-e, redondeado al más cercano y en empate al par: el último
             # bit que sale decide, y los de antes dicen si era empate exacto.
             let mut b = 0 - e
-            let mut redondeo = 0
-            let mut resto = false
+            let mut rounding = 0
+            let mut rest = false
             while b > 0 {
-                let paso = min(b, 13)
-                if _es_cero(c) {
-                    resto = resto or redondeo == 1
-                    redondeo = 0
+                let step = min(b, 13)
+                if _is_zero(c) {
+                    rest = rest or rounding == 1
+                    rounding = 0
                     b = 0
                 } else {
-                    let r = _dividir_pot2(c, paso)
-                    let mut mitad = 1
-                    for i in 0..paso - 1 {
-                        mitad = mitad * 2
+                    let r = _divide_pot2(c, step)
+                    let mut half = 1
+                    for i in 0..step - 1 {
+                        half = half * 2
                     }
-                    resto = resto or redondeo == 1 or r % mitad != 0
-                    redondeo = r / mitad
-                    b = b - paso
+                    rest = rest or rounding == 1 or r % half != 0
+                    rounding = r / half
+                    b = b - step
                 }
             }
-            if redondeo == 1 and (resto or c.d.get(0).unwrap_or(0) % 2 == 1) {
-                _mas_uno(c)
+            if rounding == 1 and (rest or c.d.get(0).unwrap_or(0) % 2 == 1) {
+                _one_more(c)
             }
         }
-        cifras = _cifras_texto(c)
+        digits = _text_digits(c)
     }
     if nd == 0 {
-        return signo + cifras
+        return sign + digits
     }
-    let todo = pad_left(cifras, nd + 1, "0")
-    let largo = len(todo)
-    return signo + _pedazo(todo, 0, largo - nd) + "." + _pedazo(todo, largo - nd, largo)
+    let all = pad_left(digits, nd + 1, "0")
+    let length = len(all)
+    return sign + _slice(all, 0, length - nd) + "." + _slice(all, length - nd, length)
 }
 
-fn _agrupar(cifras: str, sep: str) -> str {
-    let n = len(cifras)
+fn _group(digits: str, sep: str) -> str {
+    let n = len(digits)
     if n <= 3 {
-        return cifras
+        return digits
     }
     let mut v: Vec<str> = vec_new()
-    let primero = n % 3
-    if primero > 0 {
-        v.push(_pedazo(cifras, 0, primero))
+    let first = n % 3
+    if first > 0 {
+        v.push(_slice(digits, 0, first))
     }
-    let mut i = primero
+    let mut i = first
     while i < n {
         if i > 0 {
             v.push(sep)
         }
-        v.push(_pedazo(cifras, i, i + 3))
+        v.push(_slice(digits, i, i + 3))
         i = i + 3
     }
-    return _juntar(v, false)
+    return _join(v, false)
 }
 
 # Un entero con separador de miles: with_thousands(1234567, ".") es "1.234.567"
@@ -726,9 +726,9 @@ fn _agrupar(cifras: str, sep: str) -> str {
 fn with_thousands(n: i64, sep: str) -> str {
     let t = to_str(n)
     if t.starts_with("-") {
-        return "-" + _agrupar(_pedazo(t, 1, len(t)), sep)
+        return "-" + _group(_slice(t, 1, len(t)), sep)
     }
-    return _agrupar(t, sep)
+    return _group(t, sep)
 }
 
 # x con n decimales y separador de miles: to_fixed_grouped(1234567.891, 2, ".", ",")
@@ -738,15 +738,15 @@ fn to_fixed_grouped(x: f64, n: i32, sep_miles: str, sep_decimal: str) -> str {
     if t == "nan" or t == "inf" or t == "-inf" {
         return t
     }
-    let negativo = t.starts_with("-")
-    let signo = if negativo { "-" } else { "" }
-    let resto = if negativo { _pedazo(t, 1, len(t)) } else { t }
-    let punto = find(resto, ".")
-    if punto < 0 {
-        return signo + _agrupar(resto, sep_miles)
+    let negative = t.starts_with("-")
+    let sign = if negative { "-" } else { "" }
+    let rest = if negative { _slice(t, 1, len(t)) } else { t }
+    let point = find(rest, ".")
+    if point < 0 {
+        return sign + _group(rest, sep_miles)
     }
-    return signo + _agrupar(_pedazo(resto, 0, punto), sep_miles) + sep_decimal
-        + _pedazo(resto, punto + 1, len(resto))
+    return sign + _group(_slice(rest, 0, point), sep_miles) + sep_decimal
+        + _slice(rest, point + 1, len(rest))
 }
 
 # ---- texto como número ------------------------------------------------------
@@ -773,35 +773,35 @@ fn parse_f64(s: str) -> Result<f64> {
         return Err("no se pudo convertir '" + s + "' a f64")
     }
     let mut i = 0
-    let mut negativo = false
+    let mut negative = false
     if t[0] == "+" or t[0] == "-" {
-        negativo = t[0] == "-"
+        negative = t[0] == "-"
         i = 1
     }
-    let resto = _pedazo(t, i, n)
-    if resto == "inf" or resto == "infinity" {
-        return Ok(if negativo { 0.0 - 1.0 / 0.0 } else { 1.0 / 0.0 })
+    let rest = _slice(t, i, n)
+    if rest == "inf" or rest == "infinity" {
+        return Ok(if negative { 0.0 - 1.0 / 0.0 } else { 1.0 / 0.0 })
     }
-    if resto == "nan" {
+    if rest == "nan" {
         return Ok(sqrt(0.0 - 1.0))
     }
     # cifras: hasta 18 en un i64; las que sobran solo corren el exponente
     let mut m: i64 = 0
-    let mut cifras = 0
+    let mut digits = 0
     let mut exp10 = 0
-    let mut vio_cifra = false
-    let mut perdio = false
+    let mut saw_digit = false
+    let mut lost = false
     while i < n and is_digit(t[i]) {
-        vio_cifra = true
-        if cifras < 18 {
+        saw_digit = true
+        if digits < 18 {
             if m > 0 or t[i] != "0" {
                 m = m * 10 + to_i64(ord(t[i]) - 48)
-                cifras = cifras + 1
+                digits = digits + 1
             }
         } else {
             exp10 = exp10 + 1
             if t[i] != "0" {
-                perdio = true
+                lost = true
             }
         }
         i = i + 1
@@ -809,20 +809,20 @@ fn parse_f64(s: str) -> Result<f64> {
     if i < n and t[i] == "." {
         i = i + 1
         while i < n and is_digit(t[i]) {
-            vio_cifra = true
-            if cifras < 18 {
+            saw_digit = true
+            if digits < 18 {
                 if m > 0 or t[i] != "0" {
                     m = m * 10 + to_i64(ord(t[i]) - 48)
-                    cifras = cifras + 1
+                    digits = digits + 1
                 }
                 exp10 = exp10 - 1
             } else if t[i] != "0" {
-                perdio = true
+                lost = true
             }
             i = i + 1
         }
     }
-    if not vio_cifra {
+    if not saw_digit {
         return Err("no se pudo convertir '" + s + "' a f64")
     }
     if i < n and t[i] == "e" {
@@ -833,15 +833,15 @@ fn parse_f64(s: str) -> Result<f64> {
             i = i + 1
         }
         let mut e = 0
-        let mut cifras_e = 0
+        let mut digits_e = 0
         while i < n and is_digit(t[i]) {
             if e < 100000 {
                 e = e * 10 + ord(t[i]) - 48
             }
-            cifras_e = cifras_e + 1
+            digits_e = digits_e + 1
             i = i + 1
         }
-        if cifras_e == 0 {
+        if digits_e == 0 {
             return Err("no se pudo convertir '" + s + "' a f64")
         }
         exp10 = exp10 + (if neg_e { 0 - e } else { e })
@@ -857,7 +857,7 @@ fn parse_f64(s: str) -> Result<f64> {
     let mut v = to_f64(m)
     if m == 0 {
         v = 0.0
-    } else if not perdio and m < 9007199254740992 and exp10 >= 0 - 22 and exp10 <= 22 {
+    } else if not lost and m < 9007199254740992 and exp10 >= 0 - 22 and exp10 <= 22 {
         # el camino rápido de Clinger: m y 10^k son exactos en un f64, así que
         # una sola multiplicación o división redondea bien
         v = if exp10 >= 0 { to_f64(m) * _pot10(exp10) } else { to_f64(m) / _pot10(0 - exp10) }
@@ -878,5 +878,5 @@ fn parse_f64(s: str) -> Result<f64> {
         }
         v = if e >= 0 { v * _pot10(e) } else { v / _pot10(0 - e) }
     }
-    return Ok(if negativo { (0.0 - 1.0) * v } else { v })
+    return Ok(if negative { (0.0 - 1.0) * v } else { v })
 }

@@ -1,10 +1,10 @@
 """lib/buffer (el texto de un editor) contra un modelo de referencia escrito en Python.
 
-    python3 tests/test_buffer_python.py            (SCAR_SEMILLA=n para otra)
+    python3 tests/test_buffer_python.py            (SCAR_TEST_SEED=n para otra)
 
 Python inventa un texto y una larga lista de pasos al azar (escribir, pegar, Enter con sangría,
 Tab, Retroceso, Supr, movimientos con y sin Mayús, por palabras, por páginas, seleccionar, deshacer,
-rehacer, buscar, reemplazar) y los escribe en casos.json; tests/buffer_python.scar los aplica con
+rehacer, buscar, reemplazar) y los escribe en cases.json; tests/buffer_python.scar los aplica con
 lib/buffer y escribe el estado después de cada uno (texto, cursor, ancla, cuántos pasos hay para
 deshacer y rehacer, si está modificado). El modelo de Python hace lo mismo con otra estructura (un
 solo texto con posiciones corridas, en vez de una lista de líneas) y los estados tienen que ser
@@ -119,7 +119,7 @@ class Model:
                     c -= 1
             self.ir(self.f, c, ext)
 
-    def der(self, ext, pal):
+    def right_side(self, ext, pal):
         if self.has_sel() and not ext:
             _, (f2, c2) = self.sel()
             self.ir(f2, c2, False)
@@ -326,7 +326,7 @@ class Model:
             if self.c < n:
                 if pal:
                     f, c = self.f, self.c
-                    self.der(True, True)
+                    self.right_side(True, True)
                     self.edit(self.off(f, c), self.off(f, self.c), "", 0)
                 else:
                     self.edit(self.off(self.f, self.c), self.off(self.f, self.c + 1), "", 3)
@@ -540,27 +540,27 @@ def model_step(m, op):
     extra = ""
     if n == "ins": m.insert(op[1])
     elif n == "esc": m.write_(op[1])
-    elif n == "pegar": m.paste(op[1])
+    elif n == "paste": m.paste(op[1])
     elif n == "enter": m.enter()
     elif n == "tab": m.tab(bool(op[1]))
     elif n == "bs": m.bs(bool(op[1]))
     elif n == "del": m.dele(bool(op[1]))
-    elif n == "izq": m.left(bool(op[1]), bool(op[2]))
-    elif n == "der": m.der(bool(op[1]), bool(op[2]))
+    elif n == "left": m.left(bool(op[1]), bool(op[2]))
+    elif n == "right": m.right_side(bool(op[1]), bool(op[2]))
     elif n == "arr": m.arr(bool(op[1]))
     elif n == "abj": m.abj(bool(op[1]))
     elif n == "ini": m.start(bool(op[1]), bool(op[2]))
-    elif n == "fin": m.end(bool(op[1]), bool(op[2]))
+    elif n == "end": m.end(bool(op[1]), bool(op[2]))
     elif n == "pag": m.page(op[1], bool(op[2]))
     elif n == "ir": m.ir(op[1], op[2], bool(op[3]))
-    elif n == "todo": m.everything()
+    elif n == "all": m.everything()
     elif n == "pal": m.word()
     elif n == "aj": m.adjust(op[1])
     elif n == "undo": extra = " U1" if m.undo() else " U0"
     elif n == "redo": extra = " U1" if m.redo() else " U0"
-    elif n == "buscar": extra = " B1" if m.search(op[1], bool(op[2]), bool(op[3])) else " B0"
-    elif n == "reemplazar": extra = " R%d" % m.replace_(op[1], op[2])
-    elif n == "pares": m.pairs = bool(op[1])
+    elif n == "find": extra = " B1" if m.search(op[1], bool(op[2]), bool(op[3])) else " B0"
+    elif n == "replace": extra = " R%d" % m.replace_(op[1], op[2])
+    elif n == "pairs": m.pairs = bool(op[1])
     elif n == "com":
         m.ir(op[1], op[2], False)
         m.comment()
@@ -692,7 +692,7 @@ def random_step(rng, m):
         # lo nuevo: pares, comentar, duplicar, la llave pareja, el historial por pestaña
         q = rng.random()
         if q < 0.08:
-            return ["pares", b(0.7)]
+            return ["pairs", b(0.7)]
         if q < 0.45:
             return ["esc", rng.choice(list('([{)]}"') + ["x", " "])]
         if q < 0.52:
@@ -724,7 +724,7 @@ def random_step(rng, m):
             return ["esc", rng.choice(["}", "}", "}", "a", "{"])]
         return ["ins", "".join(rng.choice(CARES) for _ in range(rng.randint(1, 4)))]
     if r < 0.24:
-        return ["pegar", "\n".join(" " * rng.choice([0, 1, 4]) + rng.choice(KEYWORD_NAMES) + rng.choice(["", "\t", "\r"])
+        return ["paste", "\n".join(" " * rng.choice([0, 1, 4]) + rng.choice(KEYWORD_NAMES) + rng.choice(["", "\t", "\r"])
                                   for _ in range(rng.randint(1, 4)))]
     if r < 0.30:
         return ["enter"]
@@ -735,9 +735,9 @@ def random_step(rng, m):
     if r < 0.44:
         return ["del", b(0.15)]
     if r < 0.50:
-        return ["izq", b(), b()]
+        return ["left", b(), b()]
     if r < 0.56:
-        return ["der", b(), b()]
+        return ["right", b(), b()]
     if r < 0.60:
         return ["arr", b()]
     if r < 0.64:
@@ -745,13 +745,13 @@ def random_step(rng, m):
     if r < 0.67:
         return ["ini", b(), b(0.2)]
     if r < 0.70:
-        return ["fin", b(), b(0.2)]
+        return ["end", b(), b(0.2)]
     if r < 0.72:
         return ["pag", rng.choice([-5, -3, 3, 5, 40, -40]), b()]
     if r < 0.77:
         return ["ir", rng.randint(-1, len(m.L) + 1), rng.randint(-1, 20), b(0.5)]
     if r < 0.78:
-        return ["todo"]
+        return ["all"]
     if r < 0.79:
         return ["pal"]
     if r < 0.80:
@@ -769,9 +769,9 @@ def random_step(rng, m):
             frag = rng.choice(["a", "x", "É", "é", "fn", "{", "zz"])
         if not frag:
             frag = "a"
-        return ["buscar", frag, b(0.7), b(0.5)]
+        return ["find", frag, b(0.7), b(0.5)]
     if r < 0.98:
-        return ["reemplazar", rng.choice(["a", "x", "é", "fn", " "]), rng.choice(["", "AA", "ñé", "  "])]
+        return ["replace", rng.choice(["a", "x", "é", "fn", " "]), rng.choice(["", "AA", "ñé", "  "])]
     return ["sel"]
 
 
@@ -803,11 +803,11 @@ def random_cases(rng):
         o = list(op)
         if o[0] == "ctx":
             o[1], o[3] = cps(o[1]), cps(o[3])
-        if o[0] in ("ins", "pegar", "esc"):
+        if o[0] in ("ins", "paste", "esc"):
             o[1] = cps(o[1])
-        if o[0] == "buscar":
+        if o[0] == "find":
             o[1] = cps(o[1])
-        if o[0] == "reemplazar":
+        if o[0] == "replace":
             o[1], o[2] = cps(o[1]), cps(o[2])
         codif.append(o)
     # la llave pareja sobre código de verdad: un archivo del repo y cada una de sus llaves
@@ -815,8 +815,8 @@ def random_cases(rng):
     mc = Model(code)
     braces = [[f, c] for f, l in enumerate(mc.L) for c, ch in enumerate(l) if ch in "()[]{}"]
     braces = rng.sample(braces, min(600, len(braces)))
-    return {"ini": cps(ini), "ops": codif, "clases": [cps(l) for l in code_lines(rng)],
-            "codigo": cps(code), "llaves": braces}, ini, ops, code_lines
+    return {"ini": cps(ini), "ops": codif, "classes": [cps(l) for l in code_lines(rng)],
+            "code": cps(code), "brackets": braces}, ini, ops, code_lines
 
 
 def expected_(ini, ops):
@@ -846,28 +846,28 @@ def compare(esp_e, esp_c, got, esp_p=()):
     for k, v in enumerate(esp_c):
         g = got.get(("C", k))
         if g != v:
-            errors_.append(f"clases {k}: lib={g!r} python={v!r}")
+            errors_.append(f"classes {k}: lib={g!r} python={v!r}")
     return errors_
 
 
 def main():
-    rng = random.Random(int(os.environ.get("SCAR_SEMILLA", "20")))
+    rng = random.Random(int(os.environ.get("SCAR_TEST_SEED", "20")))
     cases, ini, ops, _ = random_cases(rng)
     esp_e = expected_(ini, ops)
-    mc = Model("".join(chr(int(x)) for x in cases["codigo"].split(",")))
+    mc = Model("".join(chr(int(x)) for x in cases["code"].split(",")))
     esp_p = []
-    for f, c in cases["llaves"]:
+    for f, c in cases["brackets"]:
         mc.ir(f, c, False)
         esp_p.append(mc.couple())
     if sum(1 for x in esp_p if x != "P-") < len(esp_p) * 0.75:
         print("test_buffer_python: FALLA, en el código de verdad casi ninguna llave tiene pareja (¿el modelo?)")
         return 1
     esp_c = []
-    for c in cases["clases"]:
+    for c in cases["classes"]:
         line_ = "".join(chr(int(x)) for x in c.split(",")) if c != "_" else ""
         esp_c.append(",".join(str(x) for x in py_classes(line_)))
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w") as f:
+        with open(os.path.join(tmp, "cases.json"), "w") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "b")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/buffer_python.scar", "-o", binary],

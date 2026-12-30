@@ -1,0 +1,7 @@
+# espera: todavía no recorre un Vec<str>
+fn main() {
+    let texts: Vec<str> = ["a"]
+    for t in texts {
+        print(t)
+    }
+}

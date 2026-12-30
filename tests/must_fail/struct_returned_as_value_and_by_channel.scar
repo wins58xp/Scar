@@ -1,0 +1,14 @@
+# espera: no se puede usar como valor
+struct Layer {
+    w: Vec<f64>
+    n: i32
+}
+fn layer(params: Vec<f64>, n: i32) -> Layer {
+    return Layer { w: params[0..n], n: n }
+}
+fn main() {
+    let p = [1.0, 2.0, 3.0]
+    let f = layer
+    let ch: Chan<Layer> = chan_new()
+    ch.send(layer(p, 1))
+}

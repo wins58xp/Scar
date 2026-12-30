@@ -4,12 +4,12 @@ La librería `gui` abre una ventana con botones, campos de texto, listas y
 gráficos. Tú dices **qué** hay en la ventana; ella lo acomoda, lo dibuja y te
 cuenta qué hizo la persona. No hay coordenadas ni callbacks.
 
-Necesita SDL2. Si no lo tienes, instálalo y vuelve a correr `./instalar.sh`
+Necesita SDL2. Si no lo tienes, instálalo y vuelve a correr `./install.sh`
 (capítulo 1):
 
 ```
 sudo apt install libsdl2-dev
-./instalar.sh
+./install.sh
 ```
 
 ## 15.1 Un primer programa
@@ -52,9 +52,9 @@ fn main() {
 | `gui.checkbox(ui, s, marcada) -> bool` | una casilla; devuelve si queda marcada |
 | `gui.text_field(ui, etiqueta, valor) -> str` | un campo de texto |
 | `gui.slider(ui, etiqueta, valor, min, max) -> f64` | una perilla que se arrastra |
-| `gui.radio(ui, "Rojo\|Verde\|Azul", elegida) -> i32` | una de varias |
-| `gui.tabs(ui, "Uno\|Dos", elegida) -> i32` | una barra de pestañas |
-| `gui.list_box(ui, lista, elegida, filas) -> i32` | una lista larga con rueda y barra |
+| `gui.radio(ui, "Rojo\|Verde\|Azul", chosen) -> i32` | una de varias |
+| `gui.tabs(ui, "Uno\|Dos", chosen) -> i32` | una barra de pestañas |
+| `gui.list_box(ui, lista, chosen, filas) -> i32` | una lista larga con rueda y barra |
 | `gui.table(ui, tabla) -> i32` | filas y columnas alineadas |
 | `gui.bar_chart(ui, serie, alto)`, `gui.line_chart(ui, serie, alto)` | gráficos |
 | `gui.progress_bar(ui, fraccion)` | una barra de `0.0` a `1.0` |
@@ -71,18 +71,18 @@ use "gui"
 
 fn main() {
     let ui = gui.window("Datos", 420, 320)
-    let mut nombre = ""
-    let mut avisar = false
-    let mut volumen = 0.5
+    let mut name = ""
+    let mut notify = false
+    let mut volume = 0.5
     while gui.is_open(ui) {
-        nombre = gui.text_field(ui, "Nombre", nombre)
-        avisar = gui.checkbox(ui, "Avisarme por correo", avisar)
-        volumen = gui.slider(ui, "Volumen", volumen, 0.0, 1.0)
+        name = gui.text_field(ui, "Nombre", name)
+        notify = gui.checkbox(ui, "Avisarme por correo", notify)
+        volume = gui.slider(ui, "Volumen", volume, 0.0, 1.0)
         if gui.button(ui, "Reiniciar") {
-            nombre = ""
-            volumen = 0.5
+            name = ""
+            volume = 0.5
         }
-        gui.label_dim(ui, "Hola, " + nombre)
+        gui.label_dim(ui, "Hola, " + name)
     }
 }
 ```
@@ -98,11 +98,11 @@ use "gui"
 
 fn main() {
     let ui = gui.window("Lado a lado", 640, 360)
-    let ciudades = gui.list_new()
-    gui.list_add(ciudades, "Arica")
-    gui.list_add(ciudades, "Santiago")
-    gui.list_add(ciudades, "Punta Arenas")
-    let mut elegida = -1
+    let cities = gui.list_new()
+    gui.list_add(cities, "Arica")
+    gui.list_add(cities, "Santiago")
+    gui.list_add(cities, "Punta Arenas")
+    let mut chosen = -1
     while gui.is_open(ui) {
         gui.row(ui)
         if gui.button(ui, "Guardar") {
@@ -114,10 +114,10 @@ fn main() {
         gui.end_row(ui)
 
         gui.column(ui, 220)               # 220 píxeles de ancho
-        elegida = gui.list_box(ui, ciudades, elegida, 8)
+        chosen = gui.list_box(ui, cities, chosen, 8)
         gui.column(ui, 0)                 # lo que queda a la derecha
         gui.subheading(ui, "Detalle")
-        gui.label(ui, "Fila elegida: " + to_str(elegida))
+        gui.label(ui, "Fila elegida: " + to_str(chosen))
         gui.end_columns(ui)
     }
 }
@@ -133,13 +133,13 @@ use "gui"
 
 fn main() {
     let ui = gui.window("Pestañas", 480, 300)
-    let mut pestana = 0
+    let mut tab = 0
     while gui.is_open(ui) {
-        pestana = gui.tabs(ui, "Resumen|Ajustes", pestana)
-        if pestana == 0 {
+        tab = gui.tabs(ui, "Resumen|Ajustes", tab)
+        if tab == 0 {
             gui.label(ui, "Todo en orden.")
             if gui.button(ui, "Ir a Ajustes") {
-                pestana = 1
+                tab = 1
             }
         } else {
             gui.label(ui, "Acá van los ajustes.")
@@ -165,16 +165,16 @@ use "gui"
 fn main() {
     let ui = gui.window("Ventas", 520, 360)
     gui.dark_theme(ui)
-    let ventas = gui.series()
-    gui.series_add(ventas, 120.0)
-    gui.series_add(ventas, 95.5)
-    gui.series_add(ventas, 143.0)
+    let sales = gui.series()
+    gui.series_add(sales, 120.0)
+    gui.series_add(sales, 95.5)
+    gui.series_add(sales, 143.0)
     while gui.is_open(ui) {
         gui.badge(ui, "EN ALZA", ui.c_ok)
-        gui.bar_chart(ui, ventas, 120)
-        gui.line_chart(ui, ventas, 120)
+        gui.bar_chart(ui, sales, 120)
+        gui.line_chart(ui, sales, 120)
         if gui.button(ui, "Agregar un día") {
-            gui.series_add(ventas, 100.0 + rand() * 60.0)
+            gui.series_add(sales, 100.0 + rand() * 60.0)
         }
     }
 }
@@ -193,11 +193,11 @@ fn main() {
     let ui = gui.window("Onda", 600, 260)
     while gui.is_open(ui) {
         let z = gui.area(ui, 160)
-        let medio = z.y + z.height / 2
-        gui.line(ui, z.x, medio, z.x + z.width, medio, ui.c_dim)
+        let middle = z.y + z.height / 2
+        gui.line(ui, z.x, middle, z.x + z.width, middle, ui.c_dim)
         for c in 0..z.width {
             let v = to_i32(sin(to_f64(c) / 12.0) * 50.0)
-            gui.fill(ui, z.x + c, medio - max(v, 0), 1, abs(v) + 1, ui.c_accent)
+            gui.fill(ui, z.x + c, middle - max(v, 0), 1, abs(v) + 1, ui.c_accent)
         }
         gui.draw_text(ui, z.x + 8, z.y + 6, "seno", 13, ui.c_dim)
     }
@@ -222,14 +222,14 @@ entorno:
 
 - `SDL_VIDEODRIVER=dummy`: la ventana existe, pero no se muestra.
 - `SCAR_SDL_MAX_FRAMES=N`: después de N cuadros, `gui.is_open` da `false`.
-- `SCAR_SDL_GUION=archivo`: lo que "hace" la persona, cuadro por cuadro.
+- `SCAR_SDL_SCRIPT=archivo`: lo que "hace" la persona, cuadro por cuadro.
 
 ```
 # cuadro acción
-1 clic 50 100
-5 escribe  Pérez
-6 tecla 40
-10 rueda -2
+1 click 50 100
+5 type  Pérez
+6 key 40
+10 wheel -2
 ```
 
 El programa imprime lo que pasó, y se compara con lo esperado (y entre el

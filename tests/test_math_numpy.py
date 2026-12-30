@@ -100,9 +100,9 @@ def main():
         r1 = axis_angle(axis, ang)
         m[:3, :3] = r1.as_matrix()
         compare("ROT", k, m)
-        eje2 = [g.between(-1, 1) for _ in range(3)]
+        axis2 = [g.between(-1, 1) for _ in range(3)]
         ang2 = g.between(-3, 3)
-        r2 = axis_angle(eje2, ang2)
+        r2 = axis_angle(axis2, ang2)
         m = np.eye(4)
         m[:3, :3] = (r1 * r2).as_matrix()
         compare("CPROD", k, m)
@@ -122,7 +122,7 @@ def main():
         y, x, u = g.between(-5, 5), g.between(-5, 5), g.between(-1, 1)
         compare("TRIG", k, [math.atan2(y, x), math.asin(u), math.acos(u)])
     h = Xorshift32(42)
-    distinct = [k for k in range(1000) if int(scar[("AZAR", k)][0]) != h.next_()]
+    distinct = [k for k in range(1000) if int(scar[("RANDOM", k)][0]) != h.next_()]
     if distinct:
         bad_list.append(f"  xorshift32: {len(distinct)} de 1000 números distintos (el primero, el {distinct[0]})")
 

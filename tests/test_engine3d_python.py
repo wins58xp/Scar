@@ -283,11 +283,11 @@ def main():
             return 1
 
     meshes = {0: cube(1.6), 1: sphere(1.0, 12, 8), 2: from_obj(OBJ)}
-    bad_list, scenes, pixels, distinct_total, objmal, clipped = [], 0, 0, 0, 0, 0
+    bad_list, scenes, pixels, distinct_total, bad_objs, clipped = [], 0, 0, 0, 0, 0
     for line_ in r.stdout.splitlines():
         p = line_.split(" ")
         if p[0] == "OBJMAL":
-            objmal += 1
+            bad_objs += 1
             if "se leyó" in line_:
                 bad_list.append("un .obj con errores se leyó: " + line_)
             continue
@@ -314,7 +314,7 @@ def main():
         if k >= 18 and cut_ == 0:
             bad_list.append(f"escena {k}: el plano cercano no corta ningún triángulo (no prueba el recorte)")
         clipped += 1 if cut_ else 0
-    if bad_list or scenes < 24 or objmal < 2:
+    if bad_list or scenes < 24 or bad_objs < 2:
         for m in bad_list[:15]:
             print("  ", m)
         print(f"test_engine3d_python: FALLA, {len(bad_list)} problemas en {scenes} escenas")

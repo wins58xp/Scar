@@ -1,5 +1,77 @@
 # Cambios
 
+## Sin publicar
+
+## 0.8.0
+
+Lo nuevo sobre la 0.7.1: varias tareas escriben en el mismo `Vec` sin copiar (`lend mut`), un `panic` dice dónde pasó y
+desde dónde se llamó, una `task` y una `gpu fn` se llaman como cualquier fn, y un `if` entrega cualquier cosa. Sigue
+como alfa: hay cambios que obligan a tocar programas (están marcados en negrita).
+
+### Lenguaje
+
+- **`lend mut`: varias tareas escriben a la vez en el mismo `Vec`, cada una en su pedazo, sin copiar.**
+  `lend t, mut c.px { spawn franja(t, c.px[a..b]) ... }`. SCAR revisa, al lanzar cada tarea, que los pedazos no se crucen: si se
+  cruzan es un `panic` que dice cuáles. Mientras dura el bloque nadie más lee ni cambia ese `Vec`, y el resto de `c` se sigue
+  leyendo. Para un `Vec` de números o `bool`. Libro §9.9.
+- A una tarea se le puede prestar también un pedazo para leer: `lend v { spawn suma(v[0..500]) }`.
+- **Una `task` se llama directo, sin `spawn`** (`total(v, 3)`): corre acá, como una fn, con sus reglas (lo que solo mira lo
+  recibe prestado y acepta un pedazo). Antes el intérprete la corría y el binario no compilaba. Libro §9.1.
+- **Una `gpu fn` de puros números se llama desde una fn común** (`shade(x, blend)`), con los mismos bits que en un `launch`. Las
+  que tocan un `GpuVec` siguen siendo solo de `launch`. Libro §17.6.
+- **Un `if` o un `match` entrega cualquier cosa**, también una `Gpu`, un `GpuVec`, un `File`, una `Task`, un `Chan` o un
+  `Result` de ellos: `let g = if en_cpu { gpu_open_cpu()? } else { gpu_open()? }`. Se abre una sola. Libro §17.6.
+- **`x.copy()`** da una copia de un struct que por dentro solo tiene números, `bool`, `Array` de eso o structs así, y de un
+  `Array` (`g.caja.copy()`, `v[i].copy()`). Con un `Vec` o un `str` adentro, el error dice qué campo lo impide. Un `copy`
+  propio en un `impl` vale antes. Libro §8.1.
+- **`cpu_count()`**: los núcleos que el programa puede usar, con o sin tareas. **Es un nombre nuevo del lenguaje**: una fn que
+  se llame así hay que renombrarla. Apéndice A.
+- **Ponerle nombre a un campo o a un elemento para leerlo no se lo lleva** (`let o = a.pose`, `let e = v[i]` de un `Vec` de
+  structs): si el nombre solo se lee y el lugar no cambia mientras se usa, es un préstamo. Libro §8.1.
+- Un `if` que da una variable o un campo, pasado directo a una fn que solo lo lee (`usar(if c { a } else { b })`), lo presta
+  en vez de moverlo. Un campo de un elemento de un `Vec` se presta igual: `f(v[i].p)`.
+- Se lee el elemento de un `Vec` recién hecho (`[10, 20, 30][i]`, `two()[1]`, libro §6.2) y `v[i]` de un `Vec<str>`.
+- Un `if` que da un valor va en el rango de un `for`.
+- `ver(l, todo(l.d))` compila cuando `ver` toma un pedazo de `l` y `todo` solo mira lo que recibe y da algo nuevo.
+- **Un número escrito toma `f32` por el lugar donde va también cuando es una cuenta** de números escritos
+  (`let x: f32 = 0.0416667 / 24.0`), un `if` que da uno o un elemento de un arreglo junto a un `f32` (`[0.0, x]` es un
+  `Vec<f32>`). Una cuenta entre dos enteros (`1 / 2`) no se pasa a `f32`: vale 0. `[b, 200]` con `b: u8` es un `Vec<u8>`.
+- **Mover algo de afuera en un `if` adentro de un loop es un error al compilar.** Antes era un `panic` al correr, en la
+  vuelta que lo movía otra vez. El error dice cómo se arregla: `break` después de moverlo, un `Option` para sacarlo una sola
+  vez, o darle otro valor en la misma rama. **Un programa que hacía esto hay que tocarlo** (para cambiar un elemento de un
+  `Vec`, `buf.replace(i, m)` lo hace en su lugar).
+- Algo movido que recibe un valor en todas las ramas de un `if` vuelve a tener valor después.
+
+### Errores y herramientas
+
+- **Un `panic` dice dónde pasó y desde dónde se llamó.** Debajo del mensaje, `en f (archivo.scar:12)` y una línea
+  `llamada desde g (archivo.scar:30)` por cada fn de afuera, igual en `scar run` y en el binario, también en una tarea y en
+  una `gpu fn` que corre en la tarjeta. Las llamadas iguales seguidas (una recursión) van en una línea. En un render pesado medido, el
+  binario no hace más trabajo que antes. Con `--fast` no está.
+- **`scar build --wrap`**: optimizado y sin revisar los desbordes de enteros (dan la vuelta), pero un índice fuera de rango
+  sigue siendo un `panic` que dice archivo y línea. `--fast` sigue sacando las dos revisiones.
+- **Aviso de variable que nunca se usa** en `scar check` y `scar build` (no en `scar run`). Si es a propósito, el nombre
+  empieza con `_`.
+- Usar algo movido es un solo error por movida (antes uno por cada uso), y el mensaje ya no habla de tareas cuando no las hay.
+- Una palabra del lenguaje usada como nombre (`let from = 3`) dice eso y propone otro nombre; los errores de sintaxis dicen
+  las piezas como se leen (`')'`, `el nombre 'x'`).
+- **Una división por cero en una `gpu fn` daba 0 en el binario** en vez del `panic`. Arreglado.
+
+### Nombres en inglés y la ventana
+
+- **Las funciones de C de la ventana, la red y los procesos tienen nombre en inglés** (`scar_sdl_abrir` es `scar_sdl_open`,
+  `scar_proc_esperar` es `scar_proc_wait`, `scar_sdl_sonar` es `scar_sdl_play`). Un programa que usa `lib/` no cambia. **Uno que
+  las declara con `extern` hay que tocarlo**: cada una es la misma palabra en inglés. `SCAR_SDL_GUION` es `SCAR_SDL_SCRIPT`.
+- **Tres librerías usan otras palabras**: `json.kind` da `"string"`, `"number"`, `"array"`... (antes `"texto"`, `"numero"`,
+  `"arreglo"`...); `signal.butter` recibe `"lowpass"`, `"highpass"`, `"bandpass"` o `"bandstop"`; `colors.simulate`,
+  `"achromatopsia"`. **Un programa que las compara o las pasa hay que tocarlo.**
+- **El guion de `SCAR_SDL_SCRIPT` usa verbos en inglés**: `click`, `press`, `release`, `move`, `key`, `type`, `wheel`, `size`,
+  `down`, `up`, `look` y `close`. **Un guion viejo hay que tocarlo**; una acción que no existe ahora se avisa.
+- **Nuevo en la ventana:** los tres botones del ratón (`scar_sdl_button_down`, `_clicked`, `_released`), el cursor encerrado en
+  la ventana (`scar_sdl_confine`), la resolución y los hercios del monitor (`scar_sdl_mode`, `scar_sdl_set_screen`,
+  `scar_sdl_set_vsync`) y agrandar un dibujo sin escalones desparejos (`scar_sdl_pixels_smooth`).
+- **`instalar.sh` ahora es `install.sh`**, `tests/correr.sh` es `tests/run.sh` y `tutorial/probar.sh` es `tutorial/test.sh`.
+
 ## 0.7.1
 
 Arreglos sobre la 0.7.0. El primero es de memoria: conviene actualizar.

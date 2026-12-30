@@ -1,0 +1,19 @@
+# espera: no se puede pasar 'r.layer' y, en la misma llamada, lo que lo contiene
+# f() reemplaza r.capa entero mientras 'c' es ese struct prestado: el binario leería
+# memoria ya soltada.
+struct Layer {
+    weights: Vec<f64>
+    n: i32
+}
+struct Network {
+    layer: Layer
+    extra: Vec<f64>
+}
+fn f(r: Network, c: Layer) -> f64 {
+    r.layer = Layer { weights: [9.0, 9.0, 9.0], n: 5 }
+    return c.weights[0]
+}
+fn main() {
+    let r = Network { layer: Layer { weights: [1.0, 2.0], n: 0 }, extra: [0.5] }
+    print(f(r, r.layer))
+}

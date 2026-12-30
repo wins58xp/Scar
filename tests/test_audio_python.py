@@ -166,7 +166,7 @@ def main():
             names_.append(f"bits{bits}.wav")
         with open(os.path.join(dir, "py_0.wav"), "rb") as f:
             int_ = f.read()
-        bad("cortado.wav", int_[:len(int_) - 7])
+        bad("truncated.wav", int_[:len(int_) - 7])
         bad("sin_fmt.wav", b"RIFF" + struct.pack("<I", 12) + b"WAVE" + b"data" + struct.pack("<I", 0))
         bad("texto.wav", b"esto no es un wav\n")
         with open(os.path.join(dir, "indice.txt"), "w") as f:
@@ -207,7 +207,7 @@ def main():
                     dist = [i for i, (x, y) in enumerate(zip(read_val, want16)) if x != y]
                     bad_list.append(f"scar_{k}.wav (tipo {type_}, modo {mode_}): {len(dist)} muestras distintas; "
                                  f"la primera, {dist[0]}: SCAR {read_val[dist[0]]}, Python {want16[dist[0]]}")
-            elif p[0] == "LEE":
+            elif p[0] == "READ":
                 name_, channels, rate, frames = p[1], int(p[2]), int(p[3]), int(p[4])
                 samples = [int(x) for x in p[5].split(",")] if len(p) > 5 and p[5] else []
                 seen_set.add(name_)

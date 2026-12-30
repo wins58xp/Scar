@@ -1,0 +1,11 @@
+# espera: 'network[0].weights' no puede cambiar de largo mientras se usa el pedazo 'w'
+struct Layer {
+    weights: Vec<f64>
+}
+fn main() {
+    let network: Vec<Layer> = [Layer { weights: [1.0, 2.0] }]
+    let c = network[0..1]
+    let w = c[0].weights[0..1]
+    c.set(0, Layer { weights: [] })
+    print(w[0])
+}

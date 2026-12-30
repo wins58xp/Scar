@@ -26,7 +26,7 @@ _ACCUMULATE_I16_AVX2 = (
     "        if (k == 1) {\n"
     "            for (; i + 16 <= n; i += 16) {\n"
     "                __m256i x = _mm256_loadu_si256((const __m256i *)(a + i));\n"
-    "                __m256i y = @CARGAR_B@;\n"
+    "                __m256i y = @LOAD_B@;\n"
     "                __m256i r = _mm256_add_epi16(x, y);\n"
     "                m = _mm256_or_si256(m, _mm256_and_si256(_mm256_xor_si256(x, r), _mm256_xor_si256(y, r)));\n"
     "                _mm256_storeu_si256((__m256i *)(a + i), r);\n"
@@ -34,7 +34,7 @@ _ACCUMULATE_I16_AVX2 = (
     "        } else {\n"
     "            for (; i + 16 <= n; i += 16) {\n"
     "                __m256i x = _mm256_loadu_si256((const __m256i *)(a + i));\n"
-    "                __m256i y = @CARGAR_B@;\n"
+    "                __m256i y = @LOAD_B@;\n"
     "                __m256i r = _mm256_sub_epi16(x, y);\n"
     "                m = _mm256_or_si256(m, _mm256_and_si256(_mm256_xor_si256(x, y), _mm256_xor_si256(x, r)));\n"
     "                _mm256_storeu_si256((__m256i *)(a + i), r);\n"
@@ -95,11 +95,11 @@ _CRELU_I16_AVX2 = (
 # --fast). @NP@ es el nombre del tipo.
 _FROM_I16_AVX2 = (
     "static inline __attribute__((always_inline)) __m256i scar_from_step_@NP@(__m256i r, const @TW@ *w, int16_t s) {\n"
-    "    __m256i x = @CARGAR16@;\n"
+    "    __m256i x = @LOAD16@;\n"
     "    return s == 1 ? _mm256_add_epi16(r, x) : s == -1 ? _mm256_sub_epi16(r, x) : r;\n"
     "}\n\n"
     "static inline __attribute__((always_inline)) __m256i scar_from_step32_@NP@(__m256i r, const @TW@ *w, int16_t s) {\n"
-    "    __m256i x = @CARGAR8@;\n"
+    "    __m256i x = @LOAD8@;\n"
     "    return s == 1 ? _mm256_add_epi32(r, x) : s == -1 ? _mm256_sub_epi32(r, x) : r;\n"
     "}\n\n"
     "static inline __attribute__((always_inline)) int scar_vec_accumulate_from_fits_@NP@(int32_t n, const int16_t *o,\n"
@@ -139,8 +139,8 @@ _FROM_I16_AVX2 = (
     "}\n\n"
 )
 
-# cómo cargan las filas de acumular_desde: 16 como i16 (@CARGAR16@) y 8 como
-# i32 (@CARGAR8@, para la pasada que revisa), de un Vec<i16> o de un Vec<i8>
+# cómo cargan las filas de acumular_desde: 16 como i16 (@LOAD16@) y 8 como
+# i32 (@LOAD8@, para la pasada que revisa), de un Vec<i16> o de un Vec<i8>
 _LOAD_FROM16 = {
     "i16": "_mm256_loadu_si256((const __m256i *)w)",
     "i8": "_mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)w))",
@@ -556,7 +556,7 @@ class Templates:
         c_other = c_other if c_other is not None else c_name
         tb = self.c_type(other)
         if other.name != inner.name:
-            name_part = f"{name_part}_de_{other.name}"
+            name_part = f"{name_part}_of_{other.name}"
         t = self.c_type(inner)
         pnc = panic_c(self.has_tasks)
         lo, hi = C_LIMITS[inner.name]
@@ -595,7 +595,7 @@ class Templates:
                 f"static inline __attribute__((always_inline)) int scar_vec_accumulate_no_{name_part}({t} *restrict a, "
                 f"const {tb} *restrict b, "
                 f"int32_t n, {t} k) {{\n"
-                + (_ACCUMULATE_I16_AVX2.replace("@CARGAR_B@", _LOAD_I16[other.name])
+                + (_ACCUMULATE_I16_AVX2.replace("@LOAD_B@", _LOAD_I16[other.name])
                    if inner.name == "i16" and other.name in _LOAD_I16 else "")
                 + signs +
                 f"    int bad = 0;\n"
@@ -606,7 +606,7 @@ class Templates:
                 f"    }}\n"
                 f"    return bad;\n"
                 f"}}\n\n"
-                f"static inline void scar_vec_accumulate_deshacer_{name_part}({t} *restrict a, const {tb} *restrict b, "
+                f"static inline void scar_vec_accumulate_undo_{name_part}({t} *restrict a, const {tb} *restrict b, "
                 f"int32_t n, {t} k) {{\n"
                 f"    for (int32_t i = 0; i < n; i++) a[i] = {iteration.format(op='-', kb='k * (' + u + ')b[i]')};\n"
                 f"}}\n\n"
@@ -650,7 +650,7 @@ class Templates:
         return fast + (
             f"static __attribute__((noinline, cold)) void scar_vec_accumulate_slow_{name_part}({c_name} a, "
             f"{c_other} b, {t} k, int undo) {{\n"
-            f"    if (undo) scar_vec_accumulate_deshacer_{name_part}(a.data, b.data, a.len, k);\n"
+            f"    if (undo) scar_vec_accumulate_undo_{name_part}(a.data, b.data, a.len, k);\n"
             + slow +
             f"}}\n\n"
             f"static inline __attribute__((always_inline, unused)) void scar_vec_accumulate_{name_part}({c_name} a, "
@@ -660,7 +660,7 @@ class Templates:
             f"    uintptr_t na = (uintptr_t)a.len * sizeof({t}), nb = (uintptr_t)b.len * sizeof({tb});\n"
             f"    if (__builtin_expect(xa + na <= xb || xb + nb <= xa, 1)) {{\n"
             f"        int bad = scar_vec_accumulate_no_{name_part}(a.data, b.data, a.len, k);\n"
-            f"#ifdef SCAR_FAST\n"
+            f"#ifdef SCAR_NO_INT_CHECK\n"
             f"        (void)bad;\n"
             f"        return;\n"
             f"#else\n"
@@ -696,7 +696,7 @@ class Templates:
         a un int64. Con i32, cada término en int64 y la suma en 128 bits. Con una
         guarda, para salir una sola vez aunque la usen los dos."""
         t = self.c_type(inner)
-        guard = f"SCAR_CRELU_SUMA_{name_part.upper()}"
+        guard = f"SCAR_CRELU_SUM_{name_part.upper()}"
         if inner.name == "i16":
             rt = "int64_t"
             body = (
@@ -838,7 +838,7 @@ class Templates:
         c_row = c_row if c_row is not None else c_name
         tw = self.c_type(row)
         if row.name != inner.name:
-            name_part = f"{name_part}_de_{row.name}"
+            name_part = f"{name_part}_of_{row.name}"
         t = self.c_type(inner)
         pnc = panic_c(self.has_tasks)
         lo, hi = C_LIMITS[inner.name]
@@ -858,7 +858,7 @@ class Templates:
             f"{c_row} w1, {t} s1, {c_row} w2, {t} s2, {c_row} w3, {t} s3) {{\n"
             f"    for (int32_t i = 0; i < d.len; i++) {{\n"
             + exact +
-            f"#ifndef SCAR_FAST\n"
+            f"#ifndef SCAR_NO_INT_CHECK\n"
             f"        if (__builtin_expect({bad}, 0)) {{\n"
             f'            {pnc}(SCAR_TR("accumulate_from: the result does not fit in {inner.name} (position %d)", "accumulate_from: el resultado no cabe en {inner.name} (posición %d)"), i);\n'
             f"        }}\n"
@@ -882,7 +882,7 @@ class Templates:
                 f"    return r;\n"
                 f"}}\n\n"
                 + _FROM_I16_AVX2.replace("@NP@", name_part).replace("@TW@", tw)
-                .replace("@CARGAR16@", _LOAD_FROM16[row.name]).replace("@CARGAR8@", _LOAD_FROM8[row.name]) +
+                .replace("@LOAD16@", _LOAD_FROM16[row.name]).replace("@LOAD8@", _LOAD_FROM8[row.name]) +
                 "#endif\n"
             )
         fast_body = ""
@@ -891,7 +891,7 @@ class Templates:
                 "#if defined(__AVX2__)\n"
                 f"    if ((s1 >= -1 && s1 <= 1) && (s2 >= -1 && s2 <= 1) && (s3 >= -1 && s3 <= 1)\n"
                 f"        && scar_vec_accumulate_from_free_{name_part}(d, o, w1, w2, w3)) {{\n"
-                f"#ifndef SCAR_FAST\n"
+                f"#ifndef SCAR_NO_INT_CHECK\n"
                 f"        if (scar_vec_accumulate_from_fits_{name_part}(d.len, o.data, w1.data, s1, w2.data, s2, "
                 f"w3.data, s3))\n"
                 f"#endif\n"
@@ -1025,7 +1025,7 @@ class Templates:
             # mensaje que set() y que el intérprete.
             (
                 f"static inline {self.c_type(inner)} scar_vec_in_{name_part}({c_name} v, int32_t index) {{\n"
-                f"#ifndef SCAR_FAST\n"
+                f"#ifndef SCAR_NO_INDEX_CHECK\n"
                 f"    if (__builtin_expect(index < 0 || index >= v.len, 0)) {{\n"
                 f'        {panic_c(self.has_tasks)}(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), index, v.len);\n'
                 f"    }}\n"
@@ -1041,7 +1041,7 @@ class Templates:
             + (
                 f"static inline {inner.name if inner_is_struct else self.c_type(inner)}* "
                 f"scar_vec_place_{name_part}({c_name} v, int32_t index) {{\n"
-                f"#ifndef SCAR_FAST\n"
+                f"#ifndef SCAR_NO_INDEX_CHECK\n"
                 f"    if (__builtin_expect(index < 0 || index >= v.len, 0)) {{\n"
                 f'        {panic_c(self.has_tasks)}(SCAR_TR("index out of range: %d (length %d)", "índice fuera de rango: %d (longitud %d)"), index, v.len);\n'
                 f"    }}\n"
@@ -1049,7 +1049,7 @@ class Templates:
                 f"    return &v.data[index];\n"
                 f"}}\n"
                 f"\n"
-                if inner_is_struct or inner_is_vec else ""
+                if inner_is_struct or inner_is_vec or inner.name == "str" else ""
             )
             + f"static {opt_c_name} scar_vec_get_{name_part}({c_name} v, int32_t index) {{\n"
             f"    if (index < 0 || index >= v.len) {{\n"
@@ -1344,5 +1344,5 @@ class Templates:
             f"    }}\n"
         )
         if fast:
-            return "#ifndef SCAR_FAST\n" + check + "#endif\n"
+            return "#ifndef SCAR_NO_INDEX_CHECK\n" + check + "#endif\n"
         return check

@@ -1,0 +1,6 @@
+# espera: a grows() no se le puede dar un pedazo en 'v': puede cambiarle el largo o quedárselo
+task grows(v: Vec<i32>) { v.push(1) }
+fn main() {
+    let v = [1, 2]
+    lend mut v { spawn grows(v[0..1]) }
+}

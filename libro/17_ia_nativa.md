@@ -54,7 +54,7 @@ fn main() {
     let c = autodiff.tape()
     let x = autodiff.variable(c, 0.5)
     let w = autodiff.variable(c, 2.0)
-    # f = sigmoide(w * x) + x²
+    # f = sigmoid(w * x) + x²
     let f = autodiff.add(c, autodiff.sigmoid(c, autodiff.mul(c, w, x)), autodiff.square(c, x))
     autodiff.backward(c, f)
     print("f =", autodiff.value(c, f))
@@ -87,9 +87,9 @@ use "autodiff"
 fn main() {
     let mut w = 0.0
     let mut b = 0.0
-    let tasa = 0.05
-    let mut vuelta = 0
-    while vuelta < 300 {
+    let rate = 0.05
+    let mut lap = 0
+    while lap < 300 {
         for i in 0..5 {
             let x = to_f64(i) - 2.0
             let y = 2.0 * x + 1.0
@@ -99,10 +99,10 @@ fn main() {
             let pred = autodiff.add(c, autodiff.scale(c, vw, x), vb)
             let error = autodiff.sub(c, pred, autodiff.constant(c, y))
             autodiff.backward(c, autodiff.square(c, error))
-            w = w - tasa * autodiff.grad(c, vw)
-            b = b - tasa * autodiff.grad(c, vb)
+            w = w - rate * autodiff.grad(c, vw)
+            b = b - rate * autodiff.grad(c, vb)
         }
-        vuelta = vuelta + 1
+        lap = lap + 1
     }
     print("w =", floor(w * 1000.0 + 0.5) / 1000.0, "b =", floor(b * 1000.0 + 0.5) / 1000.0)
 }
@@ -134,42 +134,42 @@ tarea:
 ```scar
 use "autodiff"
 
-struct Muestra {
+struct Sample {
     x: f64
     y: f64
 }
 
-struct Modelo {
+struct Model {
     w: f64
     b: f64
 }
 
-fn aprender(m: Modelo, x: f64, y: f64, tasa: f64) -> Modelo {
+fn learn(m: Model, x: f64, y: f64, rate: f64) -> Model {
     let c = autodiff.tape()
     let w = autodiff.variable(c, m.w)
     let b = autodiff.variable(c, m.b)
     let pred = autodiff.add(c, autodiff.scale(c, w, x), b)
     let error = autodiff.sub(c, pred, autodiff.constant(c, y))
     autodiff.backward(c, autodiff.square(c, error))
-    return Modelo { w: m.w - tasa * autodiff.grad(c, w), b: m.b - tasa * autodiff.grad(c, b) }
+    return Model { w: m.w - rate * autodiff.grad(c, w), b: m.b - rate * autodiff.grad(c, b) }
 }
 
-task region(muestras: Chan<Muestra>) -> Modelo {
-    let mut m = Modelo { w: 0.0, b: 0.0 }
-    while let Some(s) = muestras.recv() {
-        m = aprender(m, s.x, s.y, 0.05)
+task region(samples: Chan<Sample>) -> Model {
+    let mut m = Model { w: 0.0, b: 0.0 }
+    while let Some(s) = samples.recv() {
+        m = learn(m, s.x, s.y, 0.05)
     }
     return m
 }
 
 fn main() {
-    let datos: Chan<Muestra> = chan_new()
-    let h = spawn region(datos)
+    let data: Chan<Sample> = chan_new()
+    let h = spawn region(data)
     for i in 0..1000 {
         let x = to_f64(i % 9) - 4.0
-        datos.send(Muestra { x: x, y: 2.0 * x + 1.0 })
+        data.send(Sample { x: x, y: 2.0 * x + 1.0 })
     }
-    datos.close()
+    data.close()
     let m = h.join()
     print("y =", floor(m.w * 100.0 + 0.5) / 100.0, "x +", floor(m.b * 100.0 + 0.5) / 100.0)
 }
@@ -196,23 +196,23 @@ de memoria que `f64`, con unas 7 cifras. Es el formato de las GPU y de casi toda
 las librerías de IA. Una región se escribe igual:
 
 ```scar
-task promedio(entrada: Chan<f32>, tasa: f32) -> f32 {
+task average(input: Chan<f32>, rate: f32) -> f32 {
     let mut w: f32 = 0.0
-    while let Some(x) = entrada.recv() {
-        w = w + tasa * (x - w)
+    while let Some(x) = input.recv() {
+        w = w + rate * (x - w)
     }
     return w
 }
 
 fn main() {
-    let canal: Chan<f32> = chan_new(8)
-    let h = spawn promedio(canal, 0.5)
+    let channel: Chan<f32> = chan_new(8)
+    let h = spawn average(channel, 0.5)
     let mut i = 0
     while i < 20 {
-        canal.send(to_f32(i) * 0.1)
+        channel.send(to_f32(i) * 0.1)
         i = i + 1
     }
-    canal.close()
+    channel.close()
     print("w =", h.join())
 }
 ```
@@ -238,20 +238,20 @@ fn main() {
     let b = autodiff.v_param(c, 1, 1, [0.0])
     let xs: Vec<f32> = [1.0, 2.0, -1.0, 0.5, 3.0, -2.0]
     let ys: Vec<f32> = [1.0, 0.0, 1.0]
-    let mut vuelta = 0
-    while vuelta < 200 {
+    let mut lap = 0
+    while lap < 200 {
         let mut i = 0
         while i < 3 {
             autodiff.v_reset(c)
             let x = autodiff.v_constant(c, [xs[2 * i], xs[2 * i + 1]])
             let z = autodiff.v_sigmoid(c, autodiff.v_add(c, autodiff.v_matvec(c, w, x), b))
-            let objetivo = autodiff.v_constant(c, [ys[i]])
-            let perdida = autodiff.v_mse(c, z, objetivo)
-            autodiff.v_backward(c, perdida)
+            let target = autodiff.v_constant(c, [ys[i]])
+            let loss = autodiff.v_mse(c, z, target)
+            autodiff.v_backward(c, loss)
             autodiff.v_learn(c, 0.5)
             i = i + 1
         }
-        vuelta = vuelta + 1
+        lap = lap + 1
     }
     print("pesos:", autodiff.v_value_at(c, w, 0) > 0.0, autodiff.v_value_at(c, w, 1) > 0.0)
 }
@@ -303,23 +303,23 @@ existía. Para eso están `accepts`, `inject_chan` y `accept_chan`.
 La tarea declara en su firma qué canales acepta recibir en caliente:
 
 ```scar-nocheck
-task region(muestras: Chan<Muestra>) accepts Chan<f64> -> Modelo {
+task region(samples: Chan<Sample>) accepts Chan<f64> -> Model {
 ```
 
-Desde afuera, `inject_chan(handle, canal)` le entrega un canal a la tarea que
+Desde afuera, `inject_chan(handle, channel)` le entrega un canal a la tarea que
 corre detrás de ese handle. Devuelve un `Result`: falla si la tarea ya terminó o
 si ya tiene un canal de ese tipo sin recoger.
 
 Adentro, la tarea pregunta cuando le conviene con `accept_chan()`, que no
-espera: da `Some(canal)` si alguien le inyectó uno, o `None`. Va siempre en un
+espera: da `Some(channel)` si alguien le inyectó uno, o `None`. Va siempre en un
 `let` con el tipo escrito, porque de ahí sale qué canal se pide:
 
 ```scar-nocheck
-let mut nuevo: Option<Chan<f64>> = accept_chan()
-while let Some(canal) = nuevo {
-    nuevo = None
-    while let Some(t) = canal.recv() {
-        tasa = t
+let mut fresh: Option<Chan<f64>> = accept_chan()
+while let Some(channel) = fresh {
+    fresh = None
+    while let Some(t) = channel.recv() {
+        rate = t
     }
 }
 ```
@@ -402,7 +402,7 @@ Entrenar una red grande en la CPU tarda horas; casi todo el tiempo se va en prod
 matrices, que la tarjeta gráfica hace muchas veces más rápido. `gpu_open()` da la tarjeta:
 
 ```scar
-fn producto(g: Gpu) -> Result<Vec<f32>> {
+fn product(g: Gpu) -> Result<Vec<f32>> {
     let a = g.upload([1.0, 2.0, 3.0, 4.0])?    # 2x2, fila por fila
     let b = g.upload([5.0, 6.0, 7.0, 8.0])?
     let c: GpuVec<f32> = g.zeros(4)?
@@ -413,7 +413,7 @@ fn producto(g: Gpu) -> Result<Vec<f32>> {
 fn main() {
     match gpu_open() {
         Ok(g) => {
-            print(producto(g))                 # Ok([19.0, 22.0, 43.0, 50.0])
+            print(product(g))                 # Ok([19.0, 22.0, 43.0, 50.0])
             g.close()
         }
         Err(e) => { print(e) }
@@ -454,24 +454,24 @@ tarjeta. Sirve cuando a la tarjeta no le alcanza la memoria: `zeros` da un `Err`
 `gpu_open()` la volvería a dar. Se cierra esa `Gpu`, se abre la de la CPU y se sigue, con los mismos números:
 
 ```scar
-fn cuenta(g: Gpu, n: i32) -> Result<f32> {
+fn count(g: Gpu, n: i32) -> Result<f32> {
     let v: GpuVec<f32> = g.zeros(n)?
     return Ok(g.download(v)?.sum())
 }
 
-fn como_se_pueda(n: i32) -> Result<f32> {
+fn best_effort(n: i32) -> Result<f32> {
     let g = gpu_open()?
-    let r = cuenta(g, n)
+    let r = count(g, n)
     g.close()
     if r.is_ok() { return r }
     let c = gpu_open_cpu()?
-    let r2 = cuenta(c, n)
+    let r2 = count(c, n)
     c.close()
     return r2
 }
 
 fn main() -> Result<i32> {
-    print(como_se_pueda(1000)?)
+    print(best_effort(1000)?)
     return Ok(0)
 }
 ```
@@ -480,25 +480,42 @@ fn main() -> Result<i32> {
 0.0
 ```
 
+Y para elegir al abrir, un `if` que da la `Gpu` (o un `match`, también con `GpuVec`, `File`, `Task` o `Chan`): se abre
+una sola, la de la rama que corre, y si su `?` falla no queda nada abierto:
+
+```scar
+fn main() -> Result<i32> {
+    let on_cpu = true
+    let g = if on_cpu { gpu_open_cpu()? } else { gpu_open()? }
+    print(g.on_gpu())
+    g.close()
+    return Ok(0)
+}
+```
+
+```
+false
+```
+
 ### Tu propia cuenta en la tarjeta: `gpu fn`
 
 Lo que no es un producto de matrices se escribe como una `gpu fn`: una función que corre una vez
 por cada `i`, todas a la vez en la tarjeta. `g.launch(f, n, ...)` la corre para `i = 0..n-1`:
 
 ```scar
-gpu fn suavizar(i: i32, sale: GpuVec<f32>, entra: GpuVec<f32>, peso: f32) {
-    let n = entra.len()
-    let izq = if i == 0 { entra[i] } else { entra[i - 1] }
-    let der = if i == n - 1 { entra[i] } else { entra[i + 1] }
-    sale[i] = entra[i] * peso + (izq + der) * 0.5 * (1.0 - peso)
+gpu fn smooth(i: i32, outgoing: GpuVec<f32>, enters: GpuVec<f32>, weight: f32) {
+    let n = enters.len()
+    let left_side = if i == 0 { enters[i] } else { enters[i - 1] }
+    let right_side = if i == n - 1 { enters[i] } else { enters[i + 1] }
+    outgoing[i] = enters[i] * weight + (left_side + right_side) * 0.5 * (1.0 - weight)
 }
 
 fn main() -> Result<i32> {
     let g = gpu_open()?
-    let entra: GpuVec<f32> = g.upload([0.0, 4.0, 0.0, 8.0])?
-    let sale: GpuVec<f32> = g.zeros(4)?
-    g.launch(suavizar, 4, sale, entra, 0.5)
-    print(g.download(sale)?)     # [1.0, 2.0, 3.0, 6.0]
+    let enters: GpuVec<f32> = g.upload([0.0, 4.0, 0.0, 8.0])?
+    let outgoing: GpuVec<f32> = g.zeros(4)?
+    g.launch(smooth, 4, outgoing, enters, 0.5)
+    print(g.download(outgoing)?)     # [1.0, 2.0, 3.0, 6.0]
     g.close()
     return Ok(0)
 }
@@ -515,7 +532,7 @@ fn main() -> Result<i32> {
   dice cuál.
 - **Que el orden no cambie nada.** En la tarjeta las `i` van a la vez, así que en un `GpuVec` que
   la `gpu fn` escribe, lo que escribe una `i` no lo puede leer ni escribir otra. Leer lo que nadie
-  escribe (como `entra` arriba) está bien. Si pasa, es un `panic` que dice dónde y con qué `i`:
+  escribe (como `enters` arriba) está bien. Si pasa, es un `panic` que dice dónde y con qué `i`:
   `choque: i = 0 escribe la posición 0 de un GpuVec e i = 1 también la escribe: ... (gpu fn f,
   línea 2, i = 1)`. Un índice fuera de rango o un desborde dicen lo mismo al final. Para algo
   que necesita leer al vecino que cambia, se separa en turnos: un `launch` escribe las celdas
@@ -532,6 +549,10 @@ fn main() -> Result<i32> {
   `i * 0.1`.
 - `scar build --fast` no revisa los choques ni los índices, como con un `Vec`: solo para un programa ya
   probado. Con un choque, el resultado cambia de una corrida a otra, también en la CPU.
+- Una `gpu fn` que recibe y devuelve solo números, `bool` o structs de eso también se llama desde una fn
+  común, como cualquier fn: `let c = shade(x, blend)`. Corre en la CPU con el mismo código que un `launch` sin
+  tarjeta, así que da los mismos bits que en la tarjeta, y la cuenta queda escrita una sola vez. Una que toca un
+  `GpuVec` sigue siendo solo de `launch`: afuera nadie revisa los choques ni espera a la tarjeta.
 
 **Cuando la tarjeta falla.** Una tarjeta puede quedarse sin memoria o dejar de responder, y eso
 no es un error del programa: lo que mueve datos o espera da un `Result`, como un `File`.
@@ -551,7 +572,7 @@ un `GpuVec` de una `Gpu` que se cerró. Para probar qué hace un programa cuando
 
 ## 17.7 Ejercicios
 
-1. En el programa de §17.2 prueba con `tasa = 0.001` y con `tasa = 0.5`. ¿Qué
+1. En el programa de §17.2 prueba con `rate = 0.001` y con `rate = 0.5`. ¿Qué
    pasa con `w` y `b` en cada caso? ¿Por qué?
 2. Cambia el modelo de §17.2 por una parábola, `pred = a * x² + b`, y los datos
    por `y = 3x² - 2`. Solo tienes que cambiar la cuenta sobre la cinta.
@@ -564,5 +585,5 @@ un `GpuVec` de una `Gpu` que se cerró. Para probar qué hace un programa cuando
    sin que haya recogido el primero. ¿Qué devuelve `inject_chan`?
 6. Con `neuronalgames`, cambia la capa oculta de §17.5 a 2 neuronas y después a
    1. ¿Desde cuántas aprende el XOR?
-7. En la `gpu fn suavizar` de §17.6, haz que escriba en `entra` en vez de en `sale`. ¿Qué dice el
+7. En la `gpu fn smooth` de §17.6, haz que escriba en `enters` en vez de en `outgoing`. ¿Qué dice el
    programa, y por qué el resultado dependería del orden en la tarjeta?

@@ -19,20 +19,20 @@ otra variable lo **mueve**: el dueño pasa a ser la variable nueva, y la vieja
 deja de servir.
 
 ```scar-error
-struct Punto {
+struct Point {
     x: i32
     y: i32
 }
 
 fn main() {
-    let a = Punto { x: 1, y: 2 }
+    let a = Point { x: 1, y: 2 }
     let b = a
     print(a.x)
 }
 ```
 
 ```
-ERROR DE TIPO: uso de 'a' después de haber sido movida (...). Se movió en la línea 8 (línea 9)
+ERROR DE TIPO: uso de 'a' después de haber sido movida: lo que la recibió es ahora su dueño, y 'a' ya no se puede usar. Se movió en la línea 8 (línea 9)
 ```
 
 ¿Por qué no copiarlo y listo? Porque si `a` y `b` fueran el mismo objeto, al
@@ -43,6 +43,38 @@ pasar, y el compilador sabe exactamente cuándo liberar cada cosa.
 Los textos escritos en el programa (`"hola"`) son una excepción cómoda: viven
 mientras corre el programa, así que se pueden usar las veces que quieras.
 
+Cuando sí quieres dos, lo dices: `a.copy()` da un struct nuevo, igual a `a`, y
+los dos siguen sirviendo. Vale para un struct que por dentro solo tiene números,
+`bool`, `Array` de eso u otros structs así (también para un campo, `g.caja.copy()`,
+o un elemento, `v[i].copy()`):
+
+```scar
+struct Point {
+    x: i32
+    y: i32
+}
+
+fn main() {
+    let a = Point { x: 1, y: 2 }
+    let mut b = a.copy()
+    b.x = 10
+    print(a.x, b.x)
+}
+```
+
+```
+1 10
+```
+
+Con un `Vec` o un texto adentro no hay copia automática (eso tiene dueño): el
+error dice qué campo lo impide, y la copia se escribe a mano o con un método
+`copy` propio en un `impl`, que vale antes que este.
+
+Ponerle nombre a un campo o a un elemento para leerlo no se lo lleva: después de
+`let pose = player.pose` (o `let e = list[i]`), si `pose` solo se lee y el lugar
+no cambia mientras se usa, es un préstamo, como un parámetro que la función solo
+lee. Si el lugar cambia mientras tanto, `let` mueve como siempre.
+
 ## 8.2 Los structs se prestan
 
 Pasar un struct a una función **no** lo mueve: la función lo recibe prestado
@@ -50,19 +82,19 @@ mientras dura la llamada, y después sigue siendo tuyo. Lo que la función
 cambie adentro, se ve afuera (lo viste en el capítulo 4):
 
 ```scar
-struct Cuenta {
-    saldo: i64
+struct Count {
+    balance: i64
 }
 
-fn cobrar_comision(c: Cuenta) {
-    c.saldo = c.saldo - 500
+fn charge_comision(c: Count) {
+    c.balance = c.balance - 500
 }
 
 fn main() {
-    let c = Cuenta { saldo: 10000 }
-    cobrar_comision(c)
-    cobrar_comision(c)
-    print(c.saldo)
+    let c = Count { balance: 10000 }
+    charge_comision(c)
+    charge_comision(c)
+    print(c.balance)
 }
 ```
 
@@ -76,19 +108,19 @@ Entonces ya no es un préstamo, y el compilador lo trata como un movimiento en
 quien la llama. El error dice por qué:
 
 ```scar-error
-struct Pedido {
-    numero: i32
+struct Request {
+    number: i32
 }
 
-fn encolar(cola: Vec<Pedido>, p: Pedido) {
-    cola.push(p)
+fn enqueue(queue: Vec<Request>, p: Request) {
+    queue.push(p)
 }
 
 fn main() {
-    let cola: Vec<Pedido> = vec_new()
-    let p = Pedido { numero: 1 }
-    encolar(cola, p)
-    print(p.numero)
+    let queue: Vec<Request> = vec_new()
+    let p = Request { number: 1 }
+    enqueue(queue, p)
+    print(p.number)
 }
 ```
 
@@ -103,26 +135,26 @@ presta. La función puede leerlo, agrandarlo o cambiar sus elementos, y lo que
 haga se ve afuera:
 
 ```scar
-fn agregar(v: Vec<i32>, x: i32) {
+fn add(v: Vec<i32>, x: i32) {
     v.push(x)
 }
 
-fn contar(m: Map<str, i32>, palabra: str) {
-    match m.get(palabra) {
-        Some(n) => m.set(palabra, n + 1),
-        None => m.set(palabra, 1),
+fn tally(m: Map<str, i32>, word: str) {
+    match m.get(word) {
+        Some(n) => m.set(word, n + 1),
+        None => m.set(word, 1),
     }
 }
 
 fn main() {
-    let numeros: Vec<i32> = vec_new()
-    agregar(numeros, 1)
-    agregar(numeros, 2)
-    print(numeros)
-    let veces: Map<str, i32> = map_new()
-    contar(veces, "hola")
-    contar(veces, "hola")
-    print(veces.get("hola"))
+    let numbers: Vec<i32> = vec_new()
+    add(numbers, 1)
+    add(numbers, 2)
+    print(numbers)
+    let times: Map<str, i32> = map_new()
+    tally(times, "hola")
+    tally(times, "hola")
+    print(times.get("hola"))
 }
 ```
 
@@ -131,42 +163,42 @@ fn main() {
 Some(2)
 ```
 
-También se presta un campo (`agregar(inv.items, 3)`), un elemento de una lista
-de listas (`agregar(filas[0], 3)`) o una lista recién armada
-(`agregar([1, 2], 3)`, que se libera al terminar la línea).
+También se presta un campo (`add(inv.items, 3)`), un elemento de una lista
+de listas (`add(filas[0], 3)`) o una lista recién armada
+(`add([1, 2], 3)`, que se libera al terminar la línea).
 
 Lo que no se puede es pasar, en una misma llamada, una parte prestada y lo que la
 contiene, si la función podría cambiarle el lugar a esa parte por el otro lado:
 
 - una fila y su tabla (`f(filas[0], filas)`), si la función puede agrandar o
   cambiar la tabla: la fila vive dentro de ella, y al crecer la tabla se muda;
-- un campo y su struct (`f(c.pesos, c)`), si la función puede **reasignar** ese
-  campo (`c.pesos = ...`), directo o a través de otra función: lo que recibió como
+- un campo y su struct (`f(c.weights, c)`), si la función puede **reasignar** ese
+  campo (`c.weights = ...`), directo o a través de otra función: lo que recibió como
   campo sería el valor de antes, que ya no está.
 
 ```scar-error
-struct Capa {
-    pesos: Vec<f64>
+struct Layer {
+    weights: Vec<f64>
 }
 
-fn rehacer(c: Capa, p: Vec<f64>) -> f64 {
-    c.pesos = [0.0, 0.0]
+fn redo(c: Layer, p: Vec<f64>) -> f64 {
+    c.weights = [0.0, 0.0]
     return p.sum()
 }
 
 fn main() {
-    let c = Capa { pesos: [1.0, 2.0] }
-    print(rehacer(c, c.pesos))
+    let c = Layer { weights: [1.0, 2.0] }
+    print(redo(c, c.weights))
 }
 ```
 
 ```
-... no se puede pasar 'c.pesos' y, en la misma llamada, lo que lo contiene a rehacer(): rehacer() puede reasignar 'c.pesos' por el otro argumento, y lo que recibió como 'c.pesos' quedaría mirando el objeto de antes. Hazlo en dos pasos (línea 12)
+... no se puede pasar 'c.weights' y, en la misma llamada, lo que lo contiene a rehacer(): rehacer() puede reasignar 'c.weights' por el otro argumento, y lo que recibió como 'c.weights' quedaría mirando el objeto de antes. Hazlo en dos pasos (línea 12)
 ```
 
 Todo lo demás sí se puede: que la función solo lea, que cambie números, que
-agrande el campo (`c.pesos.push(x)` cambia lo de adentro, y eso se ve igual por
-los dos lados), o pasar dos partes distintas del mismo dato (`f(c.pesos, c.sesgos)`,
+agrande el campo (`c.weights.push(x)` cambia lo de adentro, y eso se ve igual por
+los dos lados), o pasar dos partes distintas del mismo dato (`f(c.weights, c.sesgos)`,
 `f(filas[0], filas[1])`).
 
 Y la excepción es la misma que con los structs: si la función **se queda** con
@@ -174,14 +206,14 @@ la colección (la devuelve, la guarda en otra lista o en un struct, la manda a
 otra tarea), la recibe movida, y quien la llama ya no la tiene:
 
 ```scar-error
-fn guardar(todas: Vec<Vec<i32>>, v: Vec<i32>) {
-    todas.push(v)
+fn save(all: Vec<Vec<i32>>, v: Vec<i32>) {
+    all.push(v)
 }
 
 fn main() {
-    let todas: Vec<Vec<i32>> = vec_new()
+    let all: Vec<Vec<i32>> = vec_new()
     let w = [1, 2, 3]
-    guardar(todas, w)
+    save(all, w)
     print(w)
 }
 ```
@@ -202,7 +234,7 @@ Una función que crea un valor y lo devuelve le entrega la propiedad a quien
 la llamó:
 
 ```scar
-fn lista_de(n: i32) -> Vec<i32> {
+fn list_of(n: i32) -> Vec<i32> {
     let v: Vec<i32> = vec_new()
     for i in 0..n {
         v.push(i * i)
@@ -211,8 +243,8 @@ fn lista_de(n: i32) -> Vec<i32> {
 }
 
 fn main() {
-    let cuadrados = lista_de(5)
-    print(cuadrados)
+    let squared = list_of(5)
+    print(squared)
 }
 ```
 
@@ -220,8 +252,8 @@ fn main() {
 [0, 1, 4, 9, 16]
 ```
 
-`v` nació adentro de `lista_de`, pero no se libera al terminar la función: se
-entregó con `return`, y su dueño ahora es `cuadrados`.
+`v` nació adentro de `list_of`, pero no se libera al terminar la función: se
+entregó con `return`, y su dueño ahora es `squared`.
 
 Lo mismo pasa si lo que devuelve es uno de sus parámetros: devolverlo es
 quedárselo y entregarlo. Una función que a veces devuelve su parámetro y a
@@ -230,24 +262,24 @@ suelta el que recibió. Quien la llama le entrega su valor y recibe siempre uno
 propio:
 
 ```scar
-struct Modelo {
+struct Model {
     w: f64
-    pasos: i32
+    steps: i32
 }
 
-fn entrenar(m: Modelo, x: f64) -> Modelo {
+fn train(m: Model, x: f64) -> Model {
     if x == 0.0 {
         return m
     }
-    return Modelo { w: m.w + x, pasos: m.pasos + 1 }
+    return Model { w: m.w + x, steps: m.steps + 1 }
 }
 
 fn main() {
-    let mut m = Modelo { w: 0.0, pasos: 0 }
+    let mut m = Model { w: 0.0, steps: 0 }
     for i in 0..3 {
-        m = entrenar(m, 0.5 * i)
+        m = train(m, 0.5 * i)
     }
-    print(m.w, m.pasos)
+    print(m.w, m.steps)
 }
 ```
 
@@ -255,7 +287,7 @@ fn main() {
 1.5 2
 ```
 
-Después de `entrenar(m, ...)`, el `m` de antes ya no es tuyo: si lo vuelves a
+Después de `train(m, ...)`, el `m` de antes ya no es tuyo: si lo vuelves a
 usar sin reasignarlo, el error dice que `entrenar() se queda con su parámetro
 'm' porque devuelve 'm'`. Así nunca hay dos nombres para el mismo valor, y el
 compilador sabe sin correr el programa quién suelta cada cosa.
@@ -269,21 +301,21 @@ quedarte con un elemento, sácalo: `pop` toma el último, `replace` lo cambia po
 otro y te lo devuelve (en un `Map`, `remove`). Desde ahí es tuyo:
 
 ```scar
-struct Estacion {
-    nombre: str
-    lecturas: i32
+struct Station {
+    name: str
+    readings: i32
 }
 
 fn main() {
-    let estaciones: Vec<Estacion> = vec_new()
-    estaciones.push(Estacion { nombre: "norte", lecturas: 0 })
+    let stations: Vec<Station> = vec_new()
+    stations.push(Station { name: "norte", readings: 0 })
 
-    let e = estaciones.replace(0, Estacion { nombre: "", lecturas: 0 })
-    e.lecturas = e.lecturas + 10
-    estaciones.set(0, e)
+    let e = stations.replace(0, Station { name: "", readings: 0 })
+    e.readings = e.readings + 10
+    stations.set(0, e)
 
-    match estaciones.get(0) {
-        Some(x) => print(x.nombre, x.lecturas)
+    match stations.get(0) {
+        Some(x) => print(x.name, x.readings)
         None => {}
     }
 }
@@ -299,15 +331,15 @@ Un loop corre su cuerpo muchas veces. Si adentro mueves algo que se declaró
 afuera, la segunda vuelta lo usaría ya movido. El compilador lo ve:
 
 ```scar-error
-struct Dato {
+struct Datum {
     n: i32
 }
 
 fn main() {
-    let lista: Vec<Dato> = vec_new()
-    let d = Dato { n: 1 }
+    let list: Vec<Datum> = vec_new()
+    let d = Datum { n: 1 }
     for i in 0..3 {
-        lista.push(d)
+        list.push(d)
     }
 }
 ```
@@ -319,17 +351,17 @@ ERROR DE TIPO: 'd' se mueve acá, adentro del loop de la línea 8, pero es de af
 Lo normal es crear el valor adentro, uno nuevo en cada vuelta:
 
 ```scar
-struct Dato {
+struct Datum {
     n: i32
 }
 
 fn main() {
-    let lista: Vec<Dato> = vec_new()
+    let list: Vec<Datum> = vec_new()
     for i in 0..3 {
-        let d = Dato { n: i * 10 }
-        lista.push(d)
+        let d = Datum { n: i * 10 }
+        list.push(d)
     }
-    print(lista.len())
+    print(list.len())
 }
 ```
 
@@ -338,7 +370,59 @@ fn main() {
 ```
 
 También vale darle otro valor antes de volver a usarlo, o moverlo y salir del
-loop en el mismo camino (`lista.push(d)` y `break`).
+loop en el mismo camino (`list.push(d)` y `break`).
+
+Adentro de un `if` es igual, aunque el `if` no se cumpla en todas las vueltas:
+en cuántas se cumple depende de los datos, y dos de esas vueltas lo moverían dos
+veces. El compilador lo dice al compilar:
+
+```scar-error
+struct Datum {
+    n: i32
+}
+
+fn main() {
+    let list: Vec<Datum> = vec_new()
+    let d = Datum { n: 1 }
+    for i in 0..3 {
+        if i > 0 {
+            list.push(d)
+        }
+    }
+}
+```
+
+Si tiene que moverse una sola vez, la forma natural es guardarlo en un `Option` y
+sacarlo con un `match` la primera vez:
+
+```scar
+struct Datum {
+    n: i32
+}
+
+fn main() {
+    let list: Vec<Datum> = vec_new()
+    let mut held: Option<Datum> = Some(Datum { n: 1 })
+    for i in 0..3 {
+        if i > 0 {
+            match held {
+                Some(d) => { list.push(d) }
+                None => {}
+            }
+            held = None
+        }
+    }
+    print(list.len())
+}
+```
+
+```
+1
+```
+
+Un `if` que da una variable y va directo a una función que solo lo lee no mueve
+nada: `total = total + weight(if i > 1 { gold } else { plain })` presta `gold` o
+`plain` en cada vuelta, como `weight(gold)`.
 
 ## 8.7 Cuándo se libera
 
@@ -368,7 +452,7 @@ compila con ellas y tiene que dar cero pérdidas.
    Después arréglalo usando solo la variable nueva.
 2. Escribe una función que reciba un `Vec<i32>`, le agregue un elemento y lo
    devuelva. Después haz lo mismo con el `Vec` dentro de un struct prestado.
-3. Escribe `fn copia(p: Punto) -> Punto` que arme un struct nuevo con los
+3. Escribe `fn copy_of(p: Point) -> Point` que arme un struct nuevo con los
    mismos campos. ¿Cuándo te sirve?
 4. En el ejemplo de 8.6, agrega `break` después del `push` en el loop con `d`
    de afuera. ¿Lo acepta el compilador? ¿Por qué?

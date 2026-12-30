@@ -25,13 +25,13 @@
 #
 # Cómo se decide cada cosa, para que sea predecible y se pueda comprobar:
 # - Las marcas de los ejes son "números bonitos": el paso es 1, 2 o 5 por una
-#   potencia de 10, con unas 6 marcas (`ticks(minimo, maximo, objetivo)`); los
+#   potencia de 10, con unas 6 marcas (`ticks(min_value, max_value, target)`); los
 #   ejes de líneas y de puntos se extienden hasta la marca de afuera.
-# - Un dato (x, y) cae en el píxel (x0 + redondear((x-xmin)/(xmax-xmin)·(x1-x0)),
-#   y1 - redondear((y-ymin)/(ymax-ymin)·(y1-y0))), con (x0, y0)-(x1, y1) el
+# - Un dato (x, y) cae en el píxel (x0 + round_to((x-xmin)/(xmax-xmin)·(x1-x0)),
+#   y1 - round_to((y-ymin)/(ymax-ymin)·(y1-y0))), con (x0, y0)-(x1, y1) el
 #   rectángulo del gráfico (`layout(g)` lo da).
 # - El histograma cuenta como numpy.histogram: cajas iguales entre el mínimo y el
-#   máximo, y la última incluye el máximo (`bin_counts(datos, cajas)`).
+#   máximo, y la última incluye el máximo (`bin_counts(data, boxes)`).
 # - Un NaN corta la línea. Las barras de varias series van una al lado de otra
 #   en cada categoría, y el eje de las barras siempre incluye el 0.
 
@@ -75,23 +75,23 @@ struct Layout {
     categorical: bool
 }
 
-fn new(ancho: i32, alto: i32, titulo: str) -> Plot {
-    let tipo: Vec<i32> = vec_new()
-    let nombre: Vec<str> = vec_new()
+fn new(width: i32, height: i32, title: str) -> Plot {
+    let kind: Vec<i32> = vec_new()
+    let name: Vec<str> = vec_new()
     let color: Vec<i32> = vec_new()
     let ini: Vec<i32> = vec_new()
-    let cuenta: Vec<i32> = vec_new()
-    let cajas: Vec<i32> = vec_new()
+    let count: Vec<i32> = vec_new()
+    let boxes: Vec<i32> = vec_new()
     let xs: Vec<f64> = vec_new()
     let ys: Vec<f64> = vec_new()
     let cats: Vec<str> = vec_new()
     let lim: Vec<f64> = vec_new()
-    let fijo: Vec<i32> = vec_new()
+    let fixed: Vec<i32> = vec_new()
     for i in 0..4 {
         lim.push(0.0)
-        fijo.push(0)
+        fixed.push(0)
     }
-    return Plot { width: max(ancho, 80), height: max(alto, 60), title: titulo, label_x: "", label_y: "", kinds: tipo, names: nombre, colors: color, starts: ini, counts: cuenta, bins: cajas, xs: xs, ys: ys, cats: cats, lims: lim, fixed: fijo }
+    return Plot { width: max(width, 80), height: max(height, 60), title: title, label_x: "", label_y: "", kinds: kind, names: name, colors: color, starts: ini, counts: count, bins: boxes, xs: xs, ys: ys, cats: cats, lims: lim, fixed: fixed }
 }
 
 # Diez colores bien distintos (los de siempre en gráficos), por número.
@@ -141,15 +141,15 @@ fn color_hex(s: str) -> Result<i32> {
 }
 
 # Un color a partir de su nombre de CSS ("tomato", "navy"...). Err si no existe.
-fn color_named(nombre: str) -> Result<i32> {
-    return colors.named(nombre)
+fn color_named(name: str) -> Result<i32> {
+    return colors.named(name)
 }
 
 # Los n primeros colores de una paleta de lib/colors ("tab10", "tab20", "set1", "set2",
 # "dark2", "paired", "okabe_ito"...), dando la vuelta si n pasa de su largo. "tab10" es la
 # misma de `palette(i)`. Err si la paleta no existe.
-fn palette_colors(nombre: str, n: i32) -> Result<Vec<i32>> {
-    let p = colors.palette(nombre)?
+fn palette_colors(name: str, n: i32) -> Result<Vec<i32>> {
+    let p = colors.palette(name)?
     let v: Vec<i32> = vec_new()
     for i in 0..n {
         v.push(colors.palette_color(p, i))
@@ -160,8 +160,8 @@ fn palette_colors(nombre: str, n: i32) -> Result<Vec<i32>> {
 # n colores repartidos parejo a lo largo de un mapa continuo de lib/colors ("viridis",
 # "magma", "turbo", "coolwarm"...), de punta a punta (con n = 1, el del medio): sirven
 # para teñir n líneas o barras que siguen un orden. Err si el mapa no existe.
-fn colormap_colors(nombre: str, n: i32) -> Result<Vec<i32>> {
-    let m = colors.colormap(nombre)?
+fn colormap_colors(name: str, n: i32) -> Result<Vec<i32>> {
+    let m = colors.colormap(name)?
     let v: Vec<i32> = vec_new()
     for i in 0..n {
         let t = if n > 1 { to_f64(i) / to_f64(n - 1) } else { 0.5 }
@@ -170,9 +170,9 @@ fn colormap_colors(nombre: str, n: i32) -> Result<Vec<i32>> {
     return Ok(v)
 }
 
-fn axes(g: Plot, etiqueta_x: str, etiqueta_y: str) {
-    g.label_x = etiqueta_x
-    g.label_y = etiqueta_y
+fn axes(g: Plot, label_x: str, label_y: str) {
+    g.label_x = label_x
+    g.label_y = label_y
 }
 
 # Fija los límites de los ejes en vez de calcularlos (mínimo y máximo de cada uno).
@@ -192,17 +192,17 @@ fn series(g: Plot) -> i32 {
 
 # ---------- cargar series ----------
 
-fn _agregar(g: Plot, tipo: i32, nombre: str, color: i32, cajas: i32) {
-    g.kinds.push(tipo)
-    g.names.push(nombre)
+fn _add(g: Plot, kind: i32, name: str, color: i32, boxes: i32) {
+    g.kinds.push(kind)
+    g.names.push(name)
     g.colors.push(color)
     g.starts.push(g.ys.len())
-    g.bins.push(cajas)
+    g.bins.push(boxes)
 }
 
 # Una línea que une los puntos (xs[i], ys[i]). Un NaN en ys corta la línea.
-fn line(g: Plot, nombre: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
-    _agregar(g, 0, nombre, color, 0)
+fn line(g: Plot, name: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
+    _add(g, 0, name, color, 0)
     let n = min(xs.len(), ys.len())
     for i in 0..n {
         g.xs.push(xs.get(i).unwrap_or(0.0))
@@ -212,8 +212,8 @@ fn line(g: Plot, nombre: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
 }
 
 # Puntos sueltos (dispersión).
-fn scatter(g: Plot, nombre: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
-    _agregar(g, 1, nombre, color, 0)
+fn scatter(g: Plot, name: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
+    _add(g, 1, name, color, 0)
     let n = min(xs.len(), ys.len())
     for i in 0..n {
         g.xs.push(xs.get(i).unwrap_or(0.0))
@@ -223,9 +223,9 @@ fn scatter(g: Plot, nombre: str, xs: Vec<f64>, ys: Vec<f64>, color: i32) {
 }
 
 # Los nombres de las categorías del eje x de las barras.
-fn categories(g: Plot, nombres: Vec<str>) {
-    for i in 0..nombres.len() {
-        match nombres.get(i) {
+fn categories(g: Plot, names: Vec<str>) {
+    for i in 0..names.len() {
+        match names.get(i) {
             Some(s) => { g.cats.push(s + "") }
             None => {}
         }
@@ -233,23 +233,23 @@ fn categories(g: Plot, nombres: Vec<str>) {
 }
 
 # Una serie de barras: valores[i] es la altura en la categoría i.
-fn bars(g: Plot, nombre: str, valores: Vec<f64>, color: i32) {
-    _agregar(g, 2, nombre, color, 0)
-    let n = valores.len()
+fn bars(g: Plot, name: str, values: Vec<f64>, color: i32) {
+    _add(g, 2, name, color, 0)
+    let n = values.len()
     for i in 0..n {
         g.xs.push(to_f64(i))
-        g.ys.push(valores.get(i).unwrap_or(0.0))
+        g.ys.push(values.get(i).unwrap_or(0.0))
     }
     g.counts.push(n)
 }
 
-# Un histograma de los datos en `cajas` cajas.
-fn histogram(g: Plot, nombre: str, datos: Vec<f64>, cajas: i32, color: i32) {
-    _agregar(g, 3, nombre, color, max(cajas, 1))
-    let n = datos.len()
+# Un histograma de los datos en `boxes` cajas.
+fn histogram(g: Plot, name: str, data: Vec<f64>, boxes: i32, color: i32) {
+    _add(g, 3, name, color, max(boxes, 1))
+    let n = data.len()
     for i in 0..n {
         g.xs.push(0.0)
-        g.ys.push(datos.get(i).unwrap_or(0.0))
+        g.ys.push(data.get(i).unwrap_or(0.0))
     }
     g.counts.push(n)
 }
@@ -271,16 +271,16 @@ fn _pot10(e: i32) -> f64 {
     return 1.0 / r
 }
 
-fn _techo(x: f64) -> f64 {
+fn _ceiling(x: f64) -> f64 {
     return 0.0 - floor(0.0 - x)
 }
 
-# Las marcas de un eje que cubre de `minimo` a `maximo`: pasos de 1, 2 o 5 por
+# Las marcas de un eje que cubre de `min_value` a `max_value`: pasos de 1, 2 o 5 por
 # una potencia de 10, desde la marca de abajo hasta la de arriba, con unas
-# `objetivo` marcas. Si el rango es un solo valor, se abre a su alrededor.
-fn ticks(minimo: f64, maximo: f64, objetivo: i32) -> Vec<f64> {
-    let mut lo = minimo
-    let mut hi = maximo
+# `target` marcas. Si el rango es un solo valor, se abre a su alrededor.
+fn ticks(min_value: f64, max_value: f64, target: i32) -> Vec<f64> {
+    let mut lo = min_value
+    let mut hi = max_value
     if hi - lo <= 0.0 {
         let mut d = abs(lo) * 0.5
         if d == 0.0 {
@@ -289,64 +289,64 @@ fn ticks(minimo: f64, maximo: f64, objetivo: i32) -> Vec<f64> {
         lo = lo - d
         hi = hi + d
     }
-    let paso0 = (hi - lo) / to_f64(max(objetivo, 1))
+    let step0 = (hi - lo) / to_f64(max(target, 1))
     let mut e = 0
-    while _pot10(e + 1) <= paso0 {
+    while _pot10(e + 1) <= step0 {
         e = e + 1
     }
-    while _pot10(e) > paso0 {
+    while _pot10(e) > step0 {
         e = e - 1
     }
-    let frac = paso0 / _pot10(e)
-    let mut bonito = 10.0
+    let frac = step0 / _pot10(e)
+    let mut pretty = 10.0
     if frac <= 1.0 {
-        bonito = 1.0
+        pretty = 1.0
     } else {
         if frac <= 2.0 {
-            bonito = 2.0
+            pretty = 2.0
         } else {
             if frac <= 5.0 {
-                bonito = 5.0
+                pretty = 5.0
             }
         }
     }
-    let paso = _paso_en(bonito, e)
-    let k0 = floor(lo / paso)
-    let k1 = _techo(hi / paso)
+    let step = _step_in(pretty, e)
+    let k0 = floor(lo / step)
+    let k1 = _ceiling(hi / step)
     let r: Vec<f64> = vec_new()
     let mut k = k0
     while k <= k1 {
-        r.push(_valor_marca(k, bonito, e))
+        r.push(_value_marks(k, pretty, e))
         k = k + 1.0
     }
     return r
 }
 
-fn _paso_en(bonito: f64, e: i32) -> f64 {
+fn _step_in(pretty: f64, e: i32) -> f64 {
     if e >= 0 {
-        return bonito * _pot10(e)
+        return pretty * _pot10(e)
     }
-    return bonito / _pot10(0 - e)
+    return pretty / _pot10(0 - e)
 }
 
-# k pasos de `bonito` por 10^e, sin acumular error.
-fn _valor_marca(k: f64, bonito: f64, e: i32) -> f64 {
+# k pasos de `pretty` por 10^e, sin acumular error.
+fn _value_marks(k: f64, pretty: f64, e: i32) -> f64 {
     if e >= 0 {
-        return (k * bonito) * _pot10(e)
+        return (k * pretty) * _pot10(e)
     }
-    return (k * bonito) / _pot10(0 - e)
+    return (k * pretty) / _pot10(0 - e)
 }
 
 # Cuántos decimales hacen falta para escribir las marcas de ese paso.
-fn _decimales_de(paso: f64) -> i32 {
+fn _decimals_of(step: f64) -> i32 {
     let mut d = 0
-    while d < 12 and _pot10(0 - d) > paso * 0.999999 {
+    while d < 12 and _pot10(0 - d) > step * 0.999999 {
         d = d + 1
     }
     return d
 }
 
-fn _etiqueta(x: f64, d: i32) -> str {
+fn _label(x: f64, d: i32) -> str {
     let mut v = x
     if abs(v) < _pot10(0 - d - 3) {
         v = 0.0
@@ -356,14 +356,14 @@ fn _etiqueta(x: f64, d: i32) -> str {
 
 # Las marcas escritas, todas con los mismos decimales ("0.5", "1.0", "1.5").
 fn tick_labels(m: Vec<f64>) -> Vec<str> {
-    let mut paso = 1.0
+    let mut step = 1.0
     if m.len() >= 2 {
-        paso = m.get(1).unwrap_or(1.0) - m.get(0).unwrap_or(0.0)
+        step = m.get(1).unwrap_or(1.0) - m.get(0).unwrap_or(0.0)
     }
-    let d = _decimales_de(paso)
+    let d = _decimals_of(step)
     let r: Vec<str> = vec_new()
     for i in 0..m.len() {
-        r.push(_etiqueta(m.get(i).unwrap_or(0.0), d))
+        r.push(_label(m.get(i).unwrap_or(0.0), d))
     }
     return r
 }
@@ -376,17 +376,17 @@ struct Data {
 
 # El mínimo y el máximo de los datos que no son NaN (si todos son iguales, un
 # rango de 1 alrededor).
-fn _rango(d: Data) -> Vec<f64> {
+fn _range(d: Data) -> Vec<f64> {
     let mut lo = 0.0
     let mut hi = 0.0
-    let mut primero = true
+    let mut first = true
     for i in 0..d.v.len() {
         let x = d.v.get(i).unwrap_or(0.0)
         if x == x {
-            if primero {
+            if first {
                 lo = x
                 hi = x
-                primero = false
+                first = false
             } else {
                 lo = min(lo, x)
                 hi = max(hi, x)
@@ -403,47 +403,47 @@ fn _rango(d: Data) -> Vec<f64> {
     return r
 }
 
-fn _bordes_de(lo: f64, hi: f64, cajas: i32) -> Vec<f64> {
+fn _edges_of(lo: f64, hi: f64, boxes: i32) -> Vec<f64> {
     let r: Vec<f64> = vec_new()
-    let paso = (hi - lo) / to_f64(cajas)
-    for i in 0..cajas {
-        r.push(lo + to_f64(i) * paso)
+    let step = (hi - lo) / to_f64(boxes)
+    for i in 0..boxes {
+        r.push(lo + to_f64(i) * step)
     }
     r.push(hi)
     return r
 }
 
-# Los bordes de las cajas: `cajas` + 1 valores entre el mínimo y el máximo
+# Los bordes de las cajas: `boxes` + 1 valores entre el mínimo y el máximo
 # (como numpy.linspace).
-fn bin_edges(datos: Vec<f64>, cajas: i32) -> Vec<f64> {
-    let d = Data { v: datos }
-    let r = _rango(d)
-    return _bordes_de(r.get(0).unwrap_or(0.0), r.get(1).unwrap_or(1.0), cajas)
+fn bin_edges(data: Vec<f64>, boxes: i32) -> Vec<f64> {
+    let d = Data { v: data }
+    let r = _range(d)
+    return _edges_of(r.get(0).unwrap_or(0.0), r.get(1).unwrap_or(1.0), boxes)
 }
 
 # Cuántos datos caen en cada caja, como numpy.histogram(datos, bins=cajas).
-fn bin_counts(datos: Vec<f64>, cajas: i32) -> Vec<i32> {
-    let d = Data { v: datos }
-    let rg = _rango(d)
+fn bin_counts(data: Vec<f64>, boxes: i32) -> Vec<i32> {
+    let d = Data { v: data }
+    let rg = _range(d)
     let lo = rg.get(0).unwrap_or(0.0)
     let hi = rg.get(1).unwrap_or(1.0)
-    let b = _bordes_de(lo, hi, cajas)
-    let norma = to_f64(cajas) / (hi - lo)
+    let b = _edges_of(lo, hi, boxes)
+    let norma = to_f64(boxes) / (hi - lo)
     let r: Vec<i32> = vec_new()
-    for i in 0..cajas {
+    for i in 0..boxes {
         r.push(0)
     }
     for i in 0..d.v.len() {
         let x = d.v.get(i).unwrap_or(0.0)
         if x == x and x >= lo and x <= hi {
             let mut k = to_i32(floor((x - lo) * norma))
-            if k >= cajas {
-                k = cajas - 1
+            if k >= boxes {
+                k = boxes - 1
             }
             if x < b.get(k).unwrap_or(lo) {
                 k = k - 1
             } else {
-                if x >= b.get(k + 1).unwrap_or(hi) and k != cajas - 1 {
+                if x >= b.get(k + 1).unwrap_or(hi) and k != boxes - 1 {
                     k = k + 1
                 }
             }
@@ -453,7 +453,7 @@ fn bin_counts(datos: Vec<f64>, cajas: i32) -> Vec<i32> {
     return r
 }
 
-fn _datos_de(g: Plot, s: i32) -> Vec<f64> {
+fn _data_of(g: Plot, s: i32) -> Vec<f64> {
     let r: Vec<f64> = vec_new()
     let ini = g.starts.get(s).unwrap_or(0)
     let n = g.counts.get(s).unwrap_or(0)
@@ -465,11 +465,11 @@ fn _datos_de(g: Plot, s: i32) -> Vec<f64> {
 
 # ---------- diseño ----------
 
-fn _redondear(v: f64) -> i32 {
+fn _round_to(v: f64) -> i32 {
     return to_i32(floor(v + 0.5))
 }
 
-fn _dentro(m: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
+fn _inside(m: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
     let r: Vec<f64> = vec_new()
     let eps = (hi - lo) * 1.0e-9
     for i in 0..m.len() {
@@ -492,7 +492,7 @@ fn _ncats(g: Plot) -> i32 {
     return n
 }
 
-fn _hay_barras(g: Plot) -> bool {
+fn _has_bars(g: Plot) -> bool {
     for s in 0..g.kinds.len() {
         if g.kinds.get(s).unwrap_or(0) == 2 {
             return true
@@ -503,80 +503,80 @@ fn _hay_barras(g: Plot) -> bool {
 
 # Rectángulo del gráfico, rangos de los ejes y marcas, calculados de las series.
 fn layout(g: Plot) -> Layout {
-    let categorico = _hay_barras(g)
+    let categorical = _has_bars(g)
     # --- rango de x (numérico) y de y ---
     let mut xlo = 0.0
     let mut xhi = 1.0
-    let mut xhay = false
-    let mut hist_solo = true
+    let mut x_has = false
+    let mut hist_only = true
     let mut ylo = 0.0
     let mut yhi = 1.0
-    let mut yhay = false
-    let mut con_cero = false
+    let mut y_has = false
+    let mut with_zero = false
     for s in 0..g.kinds.len() {
         let t = g.kinds.get(s).unwrap_or(0)
         let ini = g.starts.get(s).unwrap_or(0)
         let n = g.counts.get(s).unwrap_or(0)
         if t == 3 {
-            con_cero = true
-            let datos = _datos_de(g, s)
+            with_zero = true
+            let data = _data_of(g, s)
             let c = g.bins.get(s).unwrap_or(1)
-            let cu = bin_counts(datos, c)
+            let cu = bin_counts(data, c)
             for j in 0..cu.len() {
                 let v = to_f64(cu.get(j).unwrap_or(0))
-                if yhay {
+                if y_has {
                     ylo = min(ylo, v)
                     yhi = max(yhi, v)
                 } else {
                     ylo = v
                     yhi = v
-                    yhay = true
+                    y_has = true
                 }
             }
-            let rg = _rango(Data { v: _datos_de(g, s) })
+            let rg = _range(Data { v: _data_of(g, s) })
             let a = rg.get(0).unwrap_or(0.0)
             let b = rg.get(1).unwrap_or(1.0)
-            if xhay {
+            if x_has {
                 xlo = min(xlo, a)
                 xhi = max(xhi, b)
             } else {
                 xlo = a
                 xhi = b
-                xhay = true
+                x_has = true
             }
         } else {
             if t == 2 {
-                con_cero = true
+                with_zero = true
             } else {
-                hist_solo = false
+                hist_only = false
             }
             for i in 0..n {
                 let x = g.xs.get(ini + i).unwrap_or(0.0)
                 let y = g.ys.get(ini + i).unwrap_or(0.0)
                 if y == y {
-                    if yhay {
+                    if y_has {
                         ylo = min(ylo, y)
                         yhi = max(yhi, y)
                     } else {
                         ylo = y
                         yhi = y
-                        yhay = true
+                        y_has = true
                     }
                 }
                 if t != 2 and x == x {
-                    if xhay {
+                    if x_has {
                         xlo = min(xlo, x)
                         xhi = max(xhi, x)
                     } else {
                         xlo = x
                         xhi = x
-                        xhay = true
+                        x_has = true
                     }
                 }
             }
         }
     }
-    if con_cero {
+    if with_zero {
         ylo = min(ylo, 0.0)
         yhi = max(yhi, 0.0)
     }
@@ -586,14 +586,14 @@ fn layout(g: Plot) -> Layout {
     let mut xt: Vec<f64> = vec_new()
     let mut xmin = 0.0
     let mut xmax = 1.0
-    if categorico {
+    if categorical {
         xmin = 0.0
         xmax = to_f64(max(_ncats(g), 1))
     } else {
-        if hist_solo and xhay {
+        if hist_only and x_has {
             xmin = xlo
             xmax = xhi
-            xt = _dentro(ticks(xlo, xhi, 6), xlo, xhi)
+            xt = _inside(ticks(xlo, xhi, 6), xlo, xhi)
         } else {
             xt = ticks(xlo, xhi, 6)
             xmin = xt.get(0).unwrap_or(0.0)
@@ -602,26 +602,26 @@ fn layout(g: Plot) -> Layout {
     }
     # --- límites fijados a mano ---
     if g.fixed.get(0).unwrap_or(0) == 1 {
-        if categorico == false {
+        if categorical == false {
             xmin = g.lims.get(0).unwrap_or(0.0)
             xmax = g.lims.get(1).unwrap_or(1.0)
-            xt = _dentro(ticks(xmin, xmax, 6), xmin, xmax)
+            xt = _inside(ticks(xmin, xmax, 6), xmin, xmax)
         }
         ymin = g.lims.get(2).unwrap_or(0.0)
         ymax = g.lims.get(3).unwrap_or(1.0)
-        yt = _dentro(ticks(ymin, ymax, 6), ymin, ymax)
+        yt = _inside(ticks(ymin, ymax, 6), ymin, ymax)
     }
     # --- el rectángulo, según el tamaño de los textos ---
-    let mut paso_y = 1.0
+    let mut step_y = 1.0
     if yt.len() >= 2 {
-        paso_y = yt.get(1).unwrap_or(1.0) - yt.get(0).unwrap_or(0.0)
+        step_y = yt.get(1).unwrap_or(1.0) - yt.get(0).unwrap_or(0.0)
     }
-    let dec_y = _decimales_de(paso_y)
-    let mut ancho_y = 0
+    let dec_y = _decimals_of(step_y)
+    let mut width_y = 0
     for i in 0..yt.len() {
-        ancho_y = max(ancho_y, _etiqueta(yt.get(i).unwrap_or(0.0), dec_y).len())
+        width_y = max(width_y, _label(yt.get(i).unwrap_or(0.0), dec_y).len())
     }
-    let x0 = 8 * ancho_y + 14
+    let x0 = 8 * width_y + 14
     let mut sup = 8
     if g.title.len() > 0 {
         sup = sup + 24
@@ -633,16 +633,16 @@ fn layout(g: Plot) -> Layout {
     if g.label_x.len() > 0 {
         inf = inf + 14
     }
-    return Layout { x0: x0, y0: sup, x1: g.width - 15, y1: g.height - 1 - inf, xmin: xmin, xmax: xmax, ymin: ymin, ymax: ymax, xt: xt, yt: yt, categorical: categorico }
+    return Layout { x0: x0, y0: sup, x1: g.width - 15, y1: g.height - 1 - inf, xmin: xmin, xmax: xmax, ymin: ymin, ymax: ymax, xt: xt, yt: yt, categorical: categorical }
 }
 
 # El píxel (columna) de un valor de x, y el (fila) de un valor de y.
 fn px(d: Layout, x: f64) -> i32 {
-    return d.x0 + _redondear((x - d.xmin) / (d.xmax - d.xmin) * to_f64(d.x1 - d.x0))
+    return d.x0 + _round_to((x - d.xmin) / (d.xmax - d.xmin) * to_f64(d.x1 - d.x0))
 }
 
 fn py(d: Layout, y: f64) -> i32 {
-    return d.y1 - _redondear((y - d.ymin) / (d.ymax - d.ymin) * to_f64(d.y1 - d.y0))
+    return d.y1 - _round_to((y - d.ymin) / (d.ymax - d.ymin) * to_f64(d.y1 - d.y0))
 }
 
 # ---------- dibujar ----------
@@ -666,26 +666,26 @@ fn tick_y(d: Layout, i: i32) -> f64 {
 
 # La etiqueta de la marca número i de y (o de x) del diseño.
 fn tick_label_y(d: Layout, i: i32) -> str {
-    let mut paso = 1.0
+    let mut step = 1.0
     if d.yt.len() >= 2 {
-        paso = d.yt.get(1).unwrap_or(1.0) - d.yt.get(0).unwrap_or(0.0)
+        step = d.yt.get(1).unwrap_or(1.0) - d.yt.get(0).unwrap_or(0.0)
     }
-    return _etiqueta(d.yt.get(i).unwrap_or(0.0), _decimales_de(paso))
+    return _label(d.yt.get(i).unwrap_or(0.0), _decimals_of(step))
 }
 
 fn tick_label_x(d: Layout, i: i32) -> str {
-    let mut paso = 1.0
+    let mut step = 1.0
     if d.xt.len() >= 2 {
-        paso = d.xt.get(1).unwrap_or(1.0) - d.xt.get(0).unwrap_or(0.0)
+        step = d.xt.get(1).unwrap_or(1.0) - d.xt.get(0).unwrap_or(0.0)
     }
-    return _etiqueta(d.xt.get(i).unwrap_or(0.0), _decimales_de(paso))
+    return _label(d.xt.get(i).unwrap_or(0.0), _decimals_of(step))
 }
 
-fn _texto_centrado(l: canvas.Canvas, cx: i32, y: i32, s: str, c: i32) {
+fn _centered_text(l: canvas.Canvas, cx: i32, y: i32, s: str, c: i32) {
     canvas.draw_text(l, cx - (s.len() * 8) / 2, y, s, c)
 }
 
-fn _dibujar_serie(l: canvas.Canvas, g: Plot, d: Layout, s: i32) {
+fn _draw_series(l: canvas.Canvas, g: Plot, d: Layout, s: i32) {
     let t = g.kinds.get(s).unwrap_or(0)
     let c = g.colors.get(s).unwrap_or(0)
     let ini = g.starts.get(s).unwrap_or(0)
@@ -712,49 +712,49 @@ fn _dibujar_serie(l: canvas.Canvas, g: Plot, d: Layout, s: i32) {
         }
     }
     if t == 2 {
-        let nser = _barras_series(g)
-        let k = _barras_indice(g, s)
+        let nser = _bars_series(g)
+        let k = _index_bars(g, s)
         let ncat = to_f64(max(_ncats(g), 1))
-        let ranura = to_f64(d.x1 - d.x0) / ncat
-        let ancho_b = ranura * 0.8 / to_f64(nser)
+        let slot = to_f64(d.x1 - d.x0) / ncat
+        let width_b = slot * 0.8 / to_f64(nser)
         let base = py(d, 0.0)
         for i in 0..n {
             let v = g.ys.get(ini + i).unwrap_or(0.0)
             if v == v {
-                let izq = to_f64(d.x0) + to_f64(i) * ranura + ranura * 0.1 + to_f64(k) * ancho_b
-                let xl = _redondear(izq)
-                let xr = _redondear(izq + ancho_b)
-                let alto_v = py(d, v)
-                let mut arriba = alto_v
-                let mut hh = base - alto_v
+                let left_side = to_f64(d.x0) + to_f64(i) * slot + slot * 0.1 + to_f64(k) * width_b
+                let xl = _round_to(left_side)
+                let xr = _round_to(left_side + width_b)
+                let height_v = py(d, v)
+                let mut above = height_v
+                let mut hh = base - height_v
                 if v < 0.0 {
-                    arriba = base
-                    hh = alto_v - base
+                    above = base
+                    hh = height_v - base
                 }
                 if hh > 0 {
-                    canvas.fill_rect(l, xl, arriba, max(xr - xl, 1), hh, c)
+                    canvas.fill_rect(l, xl, above, max(xr - xl, 1), hh, c)
                 }
             }
         }
     }
     if t == 3 {
-        let cu = bin_counts(_datos_de(g, s), g.bins.get(s).unwrap_or(1))
-        let b = bin_edges(_datos_de(g, s), g.bins.get(s).unwrap_or(1))
+        let cu = bin_counts(_data_of(g, s), g.bins.get(s).unwrap_or(1))
+        let b = bin_edges(_data_of(g, s), g.bins.get(s).unwrap_or(1))
         let base = py(d, 0.0)
         for j in 0..cu.len() {
             let xl = px(d, b.get(j).unwrap_or(0.0))
             let xr = px(d, b.get(j + 1).unwrap_or(0.0))
-            let arriba = py(d, to_f64(cu.get(j).unwrap_or(0)))
-            if base > arriba {
-                canvas.fill_rect(l, xl, arriba, max(xr - xl, 1), base - arriba, c)
-                canvas.rect(l, xl, arriba, max(xr - xl, 1), base - arriba, canvas.gray(40))
+            let above = py(d, to_f64(cu.get(j).unwrap_or(0)))
+            if base > above {
+                canvas.fill_rect(l, xl, above, max(xr - xl, 1), base - above, c)
+                canvas.rect(l, xl, above, max(xr - xl, 1), base - above, canvas.gray(40))
             }
         }
     }
 }
 
 # Cuántas series de barras hay, y cuál es la número `s` entre ellas.
-fn _barras_series(g: Plot) -> i32 {
+fn _bars_series(g: Plot) -> i32 {
     let mut n = 0
     for s in 0..g.kinds.len() {
         if g.kinds.get(s).unwrap_or(0) == 2 {
@@ -764,7 +764,7 @@ fn _barras_series(g: Plot) -> i32 {
     return max(n, 1)
 }
 
-fn _barras_indice(g: Plot, s: i32) -> i32 {
+fn _index_bars(g: Plot, s: i32) -> i32 {
     let mut k = 0
     for i in 0..s {
         if g.kinds.get(i).unwrap_or(0) == 2 {
@@ -774,47 +774,47 @@ fn _barras_indice(g: Plot, s: i32) -> i32 {
     return k
 }
 
-fn _leyenda(l: canvas.Canvas, g: Plot, d: Layout) {
-    let mut filas = 0
-    let mut ancho_max = 0
+fn _legend(l: canvas.Canvas, g: Plot, d: Layout) {
+    let mut rows = 0
+    let mut width_max = 0
     for s in 0..g.kinds.len() {
         let mut o = g.names.get(s)
         while let Some(e) = o {
             if e.len() > 0 {
-                filas = filas + 1
-                ancho_max = max(ancho_max, e.len())
+                rows = rows + 1
+                width_max = max(width_max, e.len())
             }
             o = None
         }
     }
-    if filas == 0 {
+    if rows == 0 {
         return
     }
-    let w = 8 * ancho_max + 28
-    let h = 14 * filas + 4
+    let w = 8 * width_max + 28
+    let h = 14 * rows + 4
     let x = d.x1 - w - 6
     let y = d.y0 + 6
     canvas.fill_rect(l, x, y, w, h, canvas.white())
     canvas.rect(l, x, y, w, h, canvas.gray(160))
-    let mut fila = 0
+    let mut row = 0
     for s in 0..g.kinds.len() {
         let mut o = g.names.get(s)
         while let Some(e) = o {
             if e.len() > 0 {
-                canvas.fill_rect(l, x + 6, y + 4 + 14 * fila, 10, 10, g.colors.get(s).unwrap_or(0))
-                canvas.draw_text(l, x + 22, y + 5 + 14 * fila, e, canvas.black())
-                fila = fila + 1
+                canvas.fill_rect(l, x + 6, y + 4 + 14 * row, 10, 10, g.colors.get(s).unwrap_or(0))
+                canvas.draw_text(l, x + 22, y + 5 + 14 * row, e, canvas.black())
+                row = row + 1
             }
             o = None
         }
     }
 }
 
-# Dibuja el gráfico entero en un lienzo nuevo del tamaño de `nuevo`.
+# Dibuja el gráfico entero en un lienzo nuevo del tamaño de `fresh`.
 fn draw(g: Plot) -> canvas.Canvas {
     let l = canvas.new(g.width, g.height, canvas.white())
     let d = layout(g)
-    let tinta = canvas.color(60, 60, 60)
+    let ink = canvas.color(60, 60, 60)
     # rejilla
     for i in 0..d.yt.len() {
         let y = py(d, d.yt.get(i).unwrap_or(0.0))
@@ -827,7 +827,7 @@ fn draw(g: Plot) -> canvas.Canvas {
         }
     }
     for s in 0..g.kinds.len() {
-        _dibujar_serie(l, g, d, s)
+        _draw_series(l, g, d, s)
     }
     # ejes y marcas
     canvas.line(l, d.x0, d.y0, d.x0, d.y1, canvas.black())
@@ -836,17 +836,17 @@ fn draw(g: Plot) -> canvas.Canvas {
         let y = py(d, d.yt.get(i).unwrap_or(0.0))
         canvas.line(l, d.x0 - 4, y, d.x0, y, canvas.black())
         let e = tick_label_y(d, i)
-        canvas.draw_text(l, d.x0 - 6 - 8 * e.len(), y - 4, e, tinta)
+        canvas.draw_text(l, d.x0 - 6 - 8 * e.len(), y - 4, e, ink)
     }
     if d.categorical {
         let ncat = max(_ncats(g), 1)
-        let ranura = to_f64(d.x1 - d.x0) / to_f64(ncat)
+        let slot = to_f64(d.x1 - d.x0) / to_f64(ncat)
         for i in 0..g.cats.len() {
-            let cx = d.x0 + _redondear((to_f64(i) + 0.5) * ranura)
+            let cx = d.x0 + _round_to((to_f64(i) + 0.5) * slot)
             canvas.line(l, cx, d.y1, cx, d.y1 + 4, canvas.black())
             let mut o = g.cats.get(i)
             while let Some(e) = o {
-                _texto_centrado(l, cx, d.y1 + 8, e, tinta)
+                _centered_text(l, cx, d.y1 + 8, e, ink)
                 o = None
             }
         }
@@ -854,7 +854,7 @@ fn draw(g: Plot) -> canvas.Canvas {
         for i in 0..d.xt.len() {
             let x = px(d, d.xt.get(i).unwrap_or(0.0))
             canvas.line(l, x, d.y1, x, d.y1 + 4, canvas.black())
-            _texto_centrado(l, x, d.y1 + 8, tick_label_x(d, i), tinta)
+            _centered_text(l, x, d.y1 + 8, tick_label_x(d, i), ink)
         }
     }
     if g.title.len() > 0 {
@@ -862,16 +862,16 @@ fn draw(g: Plot) -> canvas.Canvas {
         canvas.draw_text_scaled(l, (g.width - w) / 2, 8, g.title, canvas.black(), 2)
     }
     if g.label_y.len() > 0 {
-        canvas.draw_text(l, d.x0, d.y0 - 12, g.label_y, tinta)
+        canvas.draw_text(l, d.x0, d.y0 - 12, g.label_y, ink)
     }
     if g.label_x.len() > 0 {
-        _texto_centrado(l, (d.x0 + d.x1) / 2, d.y1 + 22, g.label_x, tinta)
+        _centered_text(l, (d.x0 + d.x1) / 2, d.y1 + 22, g.label_x, ink)
     }
-    _leyenda(l, g, d)
+    _legend(l, g, d)
     return l
 }
 
 # Dibuja y guarda como PNG. Devuelve los bytes escritos.
-fn save_png(g: Plot, ruta: str) -> Result<i32> {
-    return image.save_png(draw(g), ruta)
+fn save_png(g: Plot, path: str) -> Result<i32> {
+    return image.save_png(draw(g), path)
 }

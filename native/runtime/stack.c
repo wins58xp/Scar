@@ -19,6 +19,9 @@
 #else
 __attribute__((noinline, cold))
 static void scar_stack_overflow(void) {
+    // of an endless recursion, only where: how many calls fit depends on each stack
+    if (scar_frame) scar_frame->prev = NULL;
+    scar_leaf = NULL;
     @@PANIC@@(SCAR_TR("stack overflow: recursion too deep (is a base case missing?)", "desbordamiento de pila: recursión demasiado profunda (¿falta un caso base?)"));
     abort();
 }

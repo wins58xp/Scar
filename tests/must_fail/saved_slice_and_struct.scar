@@ -1,0 +1,16 @@
+# espera: 'c.weights' no puede cambiar de largo mientras se usa el pedazo 'row'
+# espera: acá 'c' se le pasa a grows(), que podría cambiarlo (le hace .push() a 'c.weights'
+# Mientras un pedazo mira un Vec de c, c solo va a una fn que no le cambia el
+# largo a nada de lo que tiene adentro.
+struct Layer {
+    weights: Vec<f32>
+}
+fn grows(c: Layer) {
+    c.weights.push(1.0)
+}
+fn main() {
+    let c = Layer { weights: [1.0, 2.0] }
+    let row = c.weights[0..1]
+    grows(c)
+    print(row)
+}

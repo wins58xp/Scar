@@ -21,7 +21,7 @@ fn ok_hex(r: Result<i32>) -> str {
     return "ERR"
 }
 
-fn correr(p: testing.Test) -> Result<i32> {
+fn run(p: testing.Test) -> Result<i32> {
     testing.section(p, "colores y hexadecimal")
     let n = colors.rgb(255, 128, 0)
     testing.check_eq_str(p, colors.to_hex(n), "#ff8000", "a_hex")
@@ -89,11 +89,11 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_str(p, colors.to_hex(colors.gradient(colors.list(), 0.5, false)), "#000000", "degradado vacío")
 
     testing.section(p, "contraste y diferencias")
-    let blanco = colors.rgb(255, 255, 255)
-    let negro = colors.rgb(0, 0, 0)
-    testing.check_near(p, colors.contrast_ratio(negro, blanco), 21.0, 1e-12, "negro sobre blanco: 21")
-    testing.check_near(p, colors.contrast_ratio(blanco, blanco), 1.0, 1e-12, "igual consigo mismo: 1")
-    testing.check_near(p, colors.contrast_ratio(colors.rgb(119, 119, 119), blanco), 4.478089, 1e-6, "el gris #777 sobre blanco")
+    let white = colors.rgb(255, 255, 255)
+    let black = colors.rgb(0, 0, 0)
+    testing.check_near(p, colors.contrast_ratio(black, white), 21.0, 1e-12, "negro sobre blanco: 21")
+    testing.check_near(p, colors.contrast_ratio(white, white), 1.0, 1e-12, "igual consigo mismo: 1")
+    testing.check_near(p, colors.contrast_ratio(colors.rgb(119, 119, 119), white), 4.478089, 1e-6, "el gris #777 sobre blanco")
     testing.check_near(p, colors.luminance(colors.rgb(255, 0, 0)), 0.2126, 1e-12, "luminancia del rojo")
     testing.check_eq_str(p, colors.to_hex(colors.text_on(colors.rgb(255, 255, 0))), "#000000", "sobre amarillo, negro")
     testing.check_eq_str(p, colors.to_hex(colors.text_on(colors.rgb(0, 0, 128))), "#ffffff", "sobre azul oscuro, blanco")
@@ -105,7 +105,7 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "deuteranopia", 1.0)), "#a39000", "el rojo para una deuteranopia")
     testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "protanopia", 1.0)), "#6d5f00", "el rojo para una protanopia")
     testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(0, 255, 0), "tritanopia", 1.0)), "#00f7d9", "el verde para una tritanopia")
-    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "acromatopsia", 1.0)), "#7f7f7f", "sin color")
+    testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(255, 0, 0), "achromatopsia", 1.0)), "#7f7f7f", "sin color")
     testing.check_eq_str(p, ok_hex(colors.simulate(n, "protanopia", 0.0)), "#ff8000", "severidad 0: se ve igual")
     testing.check_eq_str(p, ok_hex(colors.simulate(colors.rgb(128, 128, 128), "deuteranopia", 1.0)), "#808080", "los grises no cambian")
     testing.check_eq_str(p, ok_hex(colors.simulate(n, "verde", 1.0)), "ERR", "tipo desconocido")
@@ -141,23 +141,23 @@ fn correr(p: testing.Test) -> Result<i32> {
     testing.check_eq_i32(p, colors.colormap_count(), 12, "12 mapas")
     testing.check_eq_str(p, colors.colormap_name(0), "viridis", "el primero")
     testing.check(p, colors.colormap("jet").is_err(), "mapa que no existe")
-    let mut distintos = 0
+    let mut different = 0
     for i in 1..9 {
         if colors.delta_e(colors.palette_n(8, 0), colors.palette_n(8, i % 8)) > 5.0 {
-            distintos = distintos + 1
+            different = different + 1
         }
     }
-    testing.check_eq_i32(p, distintos, 7, "paleta_n: 8 colores distintos entre sí")
+    testing.check_eq_i32(p, different, 7, "paleta_n: 8 colores distintos entre sí")
 
     return Ok(testing.finish(p))
 }
 
 fn main() -> i32 {
-    let p = testing.new("lib/colores")
-    let r = correr(p)
+    let p = testing.new("lib/colors")
+    let r = run(p)
     match r {
-        Ok(codigo) => {
-            return codigo
+        Ok(code) => {
+            return code
         }
         Err(e) => {
             print("ERROR:", e)

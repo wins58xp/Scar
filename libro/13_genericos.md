@@ -5,20 +5,20 @@
 Un struct puede tener un **parámetro de tipo**, `T`, que se decide al crearlo:
 
 ```scar
-struct Caja<T> {
-    valor: T
+struct Box<T> {
+    value: T
 }
 
-struct Par<T> {
+struct Pair<T> {
     a: T
     b: T
 }
 
 fn main() {
-    let numero = Caja { valor: 42 }
-    let texto = Caja { valor: "hola" }
-    let par = Par { a: 1.5, b: 2.5 }
-    print(numero.valor, texto.valor, par.a + par.b)
+    let number = Box { value: 42 }
+    let text = Box { value: "hola" }
+    let pair = Pair { a: 1.5, b: 2.5 }
+    print(number.value, text.value, pair.a + pair.b)
 }
 ```
 
@@ -26,19 +26,19 @@ fn main() {
 42 hola 4.0
 ```
 
-No se escribe `Caja<i32>`: SCAR deduce `T` de los valores. `numero` es una
-`Caja<i32>` y `texto` una `Caja<str>`, y no se mezclan. En `Par<T>`, los dos
-campos comparten `T`, así que `Par { a: 1, b: "no" }` es un error.
+No se escribe `Box<i32>`: SCAR deduce `T` de los valores. `number` es una
+`Box<i32>` y `text` una `Box<str>`, y no se mezclan. En `Pair<T>`, los dos
+campos comparten `T`, así que `Pair { a: 1, b: "no" }` es un error.
 
 `T` puede ir dentro de otro tipo, como `Vec<T>`:
 
 ```scar
-struct Pila<T> {
+struct Stack<T> {
     items: Vec<T>
 }
 
 fn main() {
-    let p = Pila { items: [10, 20] }
+    let p = Stack { items: [10, 20] }
     p.items.push(30)
     print(p.items, p.items.len())
 }
@@ -54,7 +54,7 @@ Una función también puede tener parámetros de tipo. `T` se deduce de los
 argumentos de cada llamada:
 
 ```scar
-fn ultimo_o<T>(v: Vec<T>, si_no: T) -> T {
+fn last_o<T>(v: Vec<T>, si_no: T) -> T {
     match v.pop() {
         Some(x) => {
             return x
@@ -66,10 +66,10 @@ fn ultimo_o<T>(v: Vec<T>, si_no: T) -> T {
 }
 
 fn main() {
-    print(ultimo_o([1, 2, 3], 0))
-    print(ultimo_o(["a", "b"], "nada"))
-    let vacia: Vec<f64> = vec_new()
-    print(ultimo_o(vacia, 9.5))
+    print(last_o([1, 2, 3], 0))
+    print(last_o(["a", "b"], "nada"))
+    let empty: Vec<f64> = vec_new()
+    print(last_o(empty, 9.5))
 }
 ```
 
@@ -93,15 +93,15 @@ Para hacer cuentas con un `T`, se le pone el *bound* `Numeric`: entonces `T`
 solo puede ser `i32`, `i64`, `f64` o `f32`, y valen `+ - * /` y `< > <= >=`:
 
 ```scar
-fn suma<T: Numeric>(v: Vec<T>, cero: T) -> T {
-    let mut total = cero
+fn total_sum<T: Numeric>(v: Vec<T>, zero: T) -> T {
+    let mut total = zero
     for i in 0..v.len() {
-        total = total + v.get(i).unwrap_or(cero)
+        total = total + v.get(i).unwrap_or(zero)
     }
     return total
 }
 
-fn mayor<T: Numeric>(a: T, b: T) -> T {
+fn greatest<T: Numeric>(a: T, b: T) -> T {
     if a > b {
         return a
     }
@@ -109,8 +109,8 @@ fn mayor<T: Numeric>(a: T, b: T) -> T {
 }
 
 fn main() {
-    print(suma([1, 2, 3], 0), suma([0.5, 0.25], 0.0))
-    print(mayor(3, 8), mayor(2.5, -1.0))
+    print(total_sum([1, 2, 3], 0), total_sum([0.5, 0.25], 0.0))
+    print(greatest(3, 8), greatest(2.5, -1.0))
 }
 ```
 
@@ -119,7 +119,7 @@ fn main() {
 8 2.5
 ```
 
-Llamar `suma(["a"], "")` es un error: `str` no es `Numeric`.
+Llamar `total_sum(["a"], "")` es un error: `str` no es `Numeric`.
 
 ## 13.4 Funciones como valor
 
@@ -128,15 +128,15 @@ un campo, como cualquier valor. Su tipo se escribe `fn(parámetros) -> retorno`,
 y el nombre de una función sin paréntesis es su valor:
 
 ```scar
-fn doble(x: i32) -> i32 {
+fn double(x: i32) -> i32 {
     return x * 2
 }
 
-fn cuadrado(x: i32) -> i32 {
+fn squared(x: i32) -> i32 {
     return x * x
 }
 
-fn aplicar_a_todos(v: Vec<i32>, f: fn(i32) -> i32) -> Vec<i32> {
+fn apply_to_all(v: Vec<i32>, f: fn(i32) -> i32) -> Vec<i32> {
     let r: Vec<i32> = vec_new()
     for i in 0..v.len() {
         r.push(f(v.get(i).unwrap_or(0)))
@@ -145,9 +145,9 @@ fn aplicar_a_todos(v: Vec<i32>, f: fn(i32) -> i32) -> Vec<i32> {
 }
 
 fn main() {
-    print(aplicar_a_todos([1, 2, 3], doble))
-    print(aplicar_a_todos([1, 2, 3], cuadrado))
-    let f = cuadrado
+    print(apply_to_all([1, 2, 3], double))
+    print(apply_to_all([1, 2, 3], squared))
+    let f = squared
     print(f(9))
 }
 ```
@@ -178,77 +178,77 @@ Un enum también puede tener parámetros de tipo. Con eso se escribe una vez una
 estructura que sirve para cualquier dato, como un árbol:
 
 ```scar
-enum Arbol<T> {
-    Hoja(T)
-    Rama(Arbol<T>, Arbol<T>)
+enum Tree<T> {
+    Leaf(T)
+    Branch(Tree<T>, Tree<T>)
 }
 
-fn hojas<T>(a: Arbol<T>) -> i32 {
+fn leaves<T>(a: Tree<T>) -> i32 {
     match a {
-        Hoja(_) => { return 1 }
-        Rama(i, d) => { return hojas(i) + hojas(d) }
+        Leaf(_) => { return 1 }
+        Branch(i, d) => { return leaves(i) + leaves(d) }
     }
 }
 
 fn main() {
-    let nums = Rama(Hoja(1), Rama(Hoja(2), Hoja(3)))
-    let palabras = Rama(Hoja("sí"), Hoja("no"))
-    print(nums, hojas(nums))
-    print(palabras, hojas(palabras))
+    let nums = Branch(Leaf(1), Branch(Leaf(2), Leaf(3)))
+    let words = Branch(Leaf("sí"), Leaf("no"))
+    print(nums, leaves(nums))
+    print(words, leaves(words))
 }
 ```
 
 ```
-Rama(Hoja(1), Rama(Hoja(2), Hoja(3))) 3
-Rama(Hoja("sí"), Hoja("no")) 2
+Branch(Leaf(1), Branch(Leaf(2), Leaf(3))) 3
+Branch(Leaf("sí"), Leaf("no")) 2
 ```
 
-El `T` de cada valor sale de sus datos: `Hoja(1)` es un `Arbol<i32>` y
-`Hoja("sí")` un `Arbol<str>`. Una variante que no lleva ningún `T`, como `Nada`
+El `T` de cada valor sale de sus datos: `Leaf(1)` es un `Tree<i32>` y
+`Leaf("sí")` un `Tree<str>`. Una variante que no lleva ningún `T`, como `Nothing`
 acá abajo, toma el tipo del lugar donde va: el `return` de una función que
-devuelve `Quizas<str>`, un `let` con el tipo escrito o el argumento de una
+devuelve `Perhaps<str>`, un `let` con el tipo escrito o el argumento de una
 función.
 
 ```scar
-enum Quizas<T> {
-    Algo(T)
-    Nada
+enum Perhaps<T> {
+    Something(T)
+    Nothing
 }
 
-fn buscar(v: Vec<str>, letra: str) -> Quizas<str> {
+fn find(v: Vec<str>, letter: str) -> Perhaps<str> {
     for i in 0..v.len() {
         match v.get(i) {
             Some(p) => {
-                if p.starts_with(letra) {
-                    return Algo(p)
+                if p.starts_with(letter) {
+                    return Something(p)
                 }
             }
             None => { }
         }
     }
-    return Nada
+    return Nothing
 }
 
 fn main() {
     let mut v: Vec<str> = vec_new()
     v.push("mar")
     v.push("sol")
-    print(buscar(v, "s"), buscar(v, "x"))
-    let vacio: Quizas<i32> = Nada
-    print(vacio)
+    print(find(v, "s"), find(v, "x"))
+    let empty: Perhaps<i32> = Nothing
+    print(empty)
 }
 ```
 
 ```
-Algo("sol") Nada
-Nada
+Something("sol") Nothing
+Nothing
 ```
 
-Si no hay de dónde sacarlo (`let x = Nada`, sin tipo), el compilador pide que lo
+Si no hay de dónde sacarlo (`let x = Nothing`, sin tipo), el compilador pide que lo
 escribas. Un struct genérico también puede ser recursivo (`struct Nodo<T> { v:
 T  hijos: Vec<Nodo<T>> }`), y un struct y un enum genéricos se pueden nombrar
-entre sí. En el binario, cada combinación que el programa usa (`Arbol<i32>`,
-`Arbol<str>`) se genera aparte, como con los structs genéricos.
+entre sí. En el binario, cada combinación que el programa usa (`Tree<i32>`,
+`Tree<str>`) se genera aparte, como con los structs genéricos.
 
 ## 13.6 Lo que todavía no se puede
 
@@ -257,7 +257,7 @@ entre sí. En el binario, cada combinación que el programa usa (`Arbol<i32>`,
 ## 13.7 Ejercicios
 
 1. Escribe `fn maximo<T: Numeric>(v: Vec<T>, si_vacio: T) -> T`.
-2. Escribe `fn filtrar(v: Vec<i32>, f: fn(i32) -> bool) -> Vec<i32>` y úsala
+2. Escribe `fn filter(v: Vec<i32>, f: fn(i32) -> bool) -> Vec<i32>` y úsala
    para quedarte con los pares.
 3. Define `struct Rango<T: Numeric> { desde: T  hasta: T }` y una función que
    diga si un valor está adentro.

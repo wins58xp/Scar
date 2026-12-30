@@ -3,7 +3,7 @@
     python3 tests/test_colors_python.py
 
 Python inventa colores al azar (con casos de borde: negro, blanco, grises, los primarios,
-con y sin alfa) y los escribe en casos.json. tests/colors_python.scar los procesa con
+con y sin alfa) y los escribe en cases.json. tests/colors_python.scar los procesa con
 lib/colors y Python repite todo por su cuenta:
 
   - HSV y HSL contra colorsys, CIE Lab contra skimage.color.rgb2lab y lab2rgb, Oklab contra
@@ -97,7 +97,7 @@ MATRIX_CASES = {
     "protanopia": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
     "deuteranopia": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
     "tritanopia": [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
-    "acromatopsia": [[0.2126, 0.7152, 0.0722]] * 3,
+    "achromatopsia": [[0.2126, 0.7152, 0.0722]] * 3,
 }
 
 
@@ -108,7 +108,7 @@ def simulate(rgb, type_, k):
 
 
 def random_cases(rng):
-    c = dict(colores=[], pares=[], inversos=[], hex=[], nombres=[], mapas=[], paletas=[], degradados=[])
+    c = {"colors": [], "pairs": [], "inverses": [], "hex": [], "names": [], "maps": [], "palettes": [], "gradients": []}
 
     def col(alpha=True):
         return [rng.randrange(256), rng.randrange(256), rng.randrange(256), rng.randrange(256) if alpha and rng.random() < 0.3 else 255]
@@ -119,35 +119,35 @@ def random_cases(rng):
     # colores muy oscuros, donde Lab cambia de fórmula (los canales XYZ entre 0.0088 y 0.00886)
     dark = [[0, 7, 58, 255], [0, 22, 24, 255], [26, 18, 27, 255], [59, 36, 20, 255], [59, 53, 15, 255], [22, 22, 22, 255], [23, 23, 23, 255],
                [24, 24, 24, 255], [25, 25, 25, 255], [20, 30, 25, 255], [30, 25, 20, 255], [0, 0, 1, 255], [1, 0, 0, 255], [0, 1, 0, 255]]
-    c["colores"] = borders + dark + [col() for _ in range(120)]
+    c["colors"] = borders + dark + [col() for _ in range(120)]
     for _ in range(80):
-        c["pares"].append(dict(a=col(), b=col(), t=rng.choice([0.0, 1.0, 0.5, -0.4, 1.6, rng.random(), rng.random(), rng.random()])))
-    c["pares"].append(dict(a=[255, 255, 255, 255], b=[0, 0, 0, 255], t=0.5))
-    c["pares"].append(dict(a=[255, 0, 0, 255], b=[0, 0, 255, 255], t=0.5))
+        c["pairs"].append(dict(a=col(), b=col(), t=rng.choice([0.0, 1.0, 0.5, -0.4, 1.6, rng.random(), rng.random(), rng.random()])))
+    c["pairs"].append(dict(a=[255, 255, 255, 255], b=[0, 0, 0, 255], t=0.5))
+    c["pairs"].append(dict(a=[255, 0, 0, 255], b=[0, 0, 255, 255], t=0.5))
     for _ in range(200):
-        c["inversos"].append(dict(hsv=[rng.uniform(-400, 800), rng.uniform(-0.2, 1.3), rng.uniform(-0.2, 1.3)],
+        c["inverses"].append(dict(hsv=[rng.uniform(-400, 800), rng.uniform(-0.2, 1.3), rng.uniform(-0.2, 1.3)],
                                   hsl=[rng.uniform(-400, 800), rng.uniform(-0.2, 1.3), rng.uniform(-0.2, 1.3)],
                                   lab=[rng.uniform(-5, 105), rng.uniform(-110, 110), rng.uniform(-110, 110)],
                                   ok=[rng.uniform(-0.1, 1.1), rng.uniform(-0.45, 0.45), rng.uniform(-0.45, 0.45)]))
     for L in (7.9989, 7.9992, 7.9995, 7.9998, 8.0, 8.0003):
-        c["inversos"].append(dict(hsv=[0, 0, 0], hsl=[0, 0, 0], lab=[L, rng.uniform(-3, 3), rng.uniform(-3, 3)], ok=[0.1, 0, 0]))
-        c["inversos"].append(dict(hsv=[0, 0, 0], hsl=[0, 0, 0], lab=[L + 20.0, 0.0, 0.0], ok=[0.1, 0, 0]))
+        c["inverses"].append(dict(hsv=[0, 0, 0], hsl=[0, 0, 0], lab=[L, rng.uniform(-3, 3), rng.uniform(-3, 3)], ok=[0.1, 0, 0]))
+        c["inverses"].append(dict(hsv=[0, 0, 0], hsl=[0, 0, 0], lab=[L + 20.0, 0.0, 0.0], ok=[0.1, 0, 0]))
     c["hex"] = ["#abc", "abc", "#ABCD", "#aabbcc", "AABBCC", "#AABBCCDD", "aabbccdd", "#ab", "#abcde", "#abcdefg", "#ggg", "", "#", "# 123",
                 "#12345", "#1234567", "#fff0", "#FF8000", "ff8000", "#00000000", "#ffffffff", "#12", "xyz", "#0a0"]
     for _ in range(30):
         c["hex"].append("#" + "".join(rng.choice("0123456789abcdefABCDEF") for _ in range(rng.choice([3, 4, 6, 8]))))
-    c["nombres"] = ["red", "RED", "Red", " blue ", "rebeccapurple", "LightGoldenRodYellow", "grey", "gray", "darkslategray", "notacolor", "",
+    c["names"] = ["red", "RED", "Red", " blue ", "rebeccapurple", "LightGoldenRodYellow", "grey", "gray", "darkslategray", "notacolor", "",
                     "gris", "orange red", "transparent", "#ff0000", "navy", "Tomato", "yellowgreen", "whitesmoke", "aliceblue"]
     map_names = ["viridis", "magma", "inferno", "plasma", "cividis", "turbo", "coolwarm", "rdbu", "spectral", "ylgnbu", "greys", "hot"]
     ts = [0.0, 1.0, 0.5, 0.999999, 1e-9, -0.3, 1.7, 1 / 256, 255 / 256, 0.25, 0.75, 0.0039, 0.0040] + [rng.random() for _ in range(40)] + [k / 255 for k in range(0, 256, 5)]
     for n in map_names + ["Viridis", "VIRIDIS", "jet", "nada", ""]:
-        c["mapas"].append(dict(nombre=n, t=ts))
+        c["maps"].append({"name": n, "t": ts})
     palette_names = ["tab10", "tab20", "set1", "set2", "set3", "dark2", "paired", "accent", "pastel1", "pastel2", "okabe_ito"]
     for n in palette_names + ["Tab10", "nada", ""]:
-        c["paletas"].append(dict(nombre=n, i=[0, 1, 2, 7, 8, 9, 10, 11, 19, 20, 21, 25, -1, -5, 100]))
+        c["palettes"].append({"name": n, "i": [0, 1, 2, 7, 8, 9, 10, 11, 19, 20, 21, 25, -1, -5, 100]})
     for _ in range(30):
         n = rng.choice([0, 1, 2, 2, 3, 4, 5])
-        c["degradados"].append(dict(c=[col() for _ in range(n)], t=[-0.2, 0.0, 0.2, 0.25, 0.5, 0.75, 0.99, 1.0, 1.3, rng.random(), rng.random()]))
+        c["gradients"].append(dict(c=[col() for _ in range(n)], t=[-0.2, 0.0, 0.2, 0.25, 0.5, 0.75, 0.99, 1.0, 1.3, rng.random(), rng.random()]))
     return c
 
 
@@ -175,7 +175,7 @@ def main():
     rng = random.Random(27)
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/colors_python.scar", "-o", binary],
@@ -244,7 +244,7 @@ def main():
         return 1
     errors_.pop()
 
-    for k, c in enumerate(cases["colores"]):
+    for k, c in enumerate(cases["colors"]):
         rgb, a = c[:3], c[3]
         r, g, b = (v / 255 for v in rgb)
         exact("HEX", k, hexa(c))
@@ -275,12 +275,12 @@ def main():
             color("SAT", k, from_hls(hh * 360, ll, ss * 1.7), a, view[1])
         else:
             errors_.append(f"SAT {k}: {view}")
-        view = got.get(("GIRO", k), "").split()
+        view = got.get(("TURN", k), "").split()
         if len(view) == 2:
-            color("GIRO", k, from_hls(hh * 360 + 37, ll, ss), a, view[0])
-            color("GIRO", k, from_hls(hh * 360 - 200, ll, ss), a, view[1])
+            color("TURN", k, from_hls(hh * 360 + 37, ll, ss), a, view[0])
+            color("TURN", k, from_hls(hh * 360 - 200, ll, ss), a, view[1])
         else:
-            errors_.append(f"GIRO {k}: {view}")
+            errors_.append(f"TURN {k}: {view}")
         black_c, white_c = contrast(rgb, [0, 0, 0]), contrast(rgb, [255, 255, 255])
         exact("TEXTO", k, "#000000ff" if black_c >= white_c else "#ffffffff")
         exact("GUI", k, str((c[0] << 16) | (c[1] << 8) | c[2]))
@@ -292,12 +292,12 @@ def main():
                 exact(f"DALT{i}", k, f"{view[0]} {view[1]} {hexa(c)}")
             else:
                 errors_.append(f"DALT{i} {k}: {view}")
-        color("DALTA", k, simulate(rgb, "acromatopsia", 1.0), a)
+        color("DALTA", k, simulate(rgb, "achromatopsia", 1.0), a)
         exact("DALTX", k, "ERR")
         # nombre más cercano: el que salga tiene que estar a la distancia mínima
-        name_ = got.get(("CERCANO", k))
+        name_ = got.get(("NEAREST", k))
         if name_ not in mc.CSS4_COLORS:
-            errors_.append(f"CERCANO {k}: {name_!r}")
+            errors_.append(f"NEAREST {k}: {name_!r}")
         else:
             comparisons += 1
             list_ = sorted(mc.CSS4_COLORS.items())
@@ -305,14 +305,14 @@ def main():
             d = sk.deltaE_ciede2000(np.repeat(lab[None, None, :], len(list_), axis=1), labs)[0]
             mine_ = [n for n, _ in list_].index(name_)
             if d[mine_] > d.min() + 1e-9:
-                errors_.append(f"CERCANO {k}: {name_} está a {d[mine_]:.4f} y lo mejor era {list_[int(d.argmin())][0]} a {d.min():.4f}")
+                errors_.append(f"NEAREST {k}: {name_} está a {d[mine_]:.4f} y lo mejor era {list_[int(d.argmin())][0]} a {d.min():.4f}")
 
     # los valores publicados de Oklab para rojo, verde y azul
     for rgb, esp in (([255, 0, 0], (0.62796, 0.22486, 0.12585)), ([0, 255, 0], (0.86644, -0.23389, 0.17950)), ([0, 0, 255], (0.45201, -0.03246, -0.31153)), ([255, 255, 255], (1.0, 0.0, 0.0))):
         if max(abs(a - b) for a, b in zip(a_oklab(rgb), esp)) > 1e-4:
             errors_.append(f"el Oklab de {rgb} no da lo publicado {esp}")
 
-    for k, c in enumerate(cases["pares"]):
+    for k, c in enumerate(cases["pairs"]):
         a, b, t = c["a"], c["b"], min(1.0, max(0.0, c["t"]))
         ch = [math.floor(a[i] + (b[i] - a[i]) * t + 0.5) for i in range(4)]
         exact("MEZ", k, hexa(ch))
@@ -327,7 +327,7 @@ def main():
         lb = sk.rgb2lab(np.array([[[v / 255 for v in b[:3]]]]))
         numbers("DE", k, [float(sk.deltaE_ciede2000(la, lb)[0, 0])], 1e-8)
 
-    for k, c in enumerate(cases["inversos"]):
+    for k, c in enumerate(cases["inverses"]):
         hh, sy, vz = c["hsv"]
         color("IHSV", k, colorsys.hsv_to_rgb((hh % 360) / 360, min(1, max(0, sy)), min(1, max(0, vz))), 255)
         hh, sy, lz = c["hsl"]
@@ -343,7 +343,7 @@ def main():
             exact("DHEX", k, "ERR")
 
     css = sorted(mc.CSS4_COLORS.items())
-    for k, n in enumerate(cases["nombres"]):
+    for k, n in enumerate(cases["names"]):
         key_ = n.strip().lower()
         if key_ in mc.CSS4_COLORS:
             exact("NOM", k, hexa([round(v * 255) for v in mc.to_rgba(mc.CSS4_COLORS[key_])]))
@@ -354,8 +354,8 @@ def main():
 
     mpl_maps = {"viridis": "viridis", "magma": "magma", "inferno": "inferno", "plasma": "plasma", "cividis": "cividis", "turbo": "turbo",
                  "coolwarm": "coolwarm", "rdbu": "RdBu", "spectral": "Spectral", "ylgnbu": "YlGnBu", "greys": "Greys", "hot": "hot"}
-    for k, c in enumerate(cases["mapas"]):
-        n = c["nombre"].lower()
+    for k, c in enumerate(cases["maps"]):
+        n = c["name"].lower()
         if n in mpl_maps:
             cm = colormaps[mpl_maps[n]]
             esp = "OK" + "".join(" " + hexa(list(map(int, cm(min(1.0, max(0.0, t)), bytes=True)))) for t in c["t"])
@@ -369,8 +369,8 @@ def main():
             [("tab10", "tab10"), ("tab20", "tab20"), ("set1", "Set1"), ("set2", "Set2"), ("set3", "Set3"), ("dark2", "Dark2"),
              ("paired", "Paired"), ("accent", "Accent"), ("pastel1", "Pastel1"), ("pastel2", "Pastel2")]}
     cats["okabe_ito"] = ["#e69f00", "#56b4e9", "#009e73", "#f0e442", "#0072b2", "#d55e00", "#cc79a7", "#000000"]
-    for k, c in enumerate(cases["paletas"]):
-        n = c["nombre"].lower()
+    for k, c in enumerate(cases["palettes"]):
+        n = c["name"].lower()
         if n in cats:
             v = cats[n]
             esp = f"OK {len(v)}" + "".join(" " + v[i % len(v)] + "ff" for i in c["i"])
@@ -380,7 +380,7 @@ def main():
     for i, n in enumerate(cats):
         exact("NPAL", i, n)
 
-    for k, c in enumerate(cases["degradados"]):
+    for k, c in enumerate(cases["gradients"]):
         cols, ts = c["c"], c["t"]
         n = len(cols)
         parts = []

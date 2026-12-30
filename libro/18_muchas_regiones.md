@@ -23,37 +23,37 @@ las impares con otra:
 ```scar
 use "autodiff"
 
-struct Muestra {
+struct Sample {
     x: Vec<f32>
     y: f32
 }
 
-struct Respuesta {
+struct Response {
     region: i32
-    perdida: f32
+    loss: f32
 }
 
-task region(id: i32, entrada: Chan<Muestra>, salida: Chan<Respuesta>) -> i32 {
+task region(id: i32, input: Chan<Sample>, output: Chan<Response>) -> i32 {
     let c = autodiff.tape_v()
     let w = autodiff.v_param(c, 1, 2, [0.0, 0.0])
     let b = autodiff.v_param(c, 1, 1, [0.0])
     let mut n = 0
-    while let Some(m) = entrada.recv() {
+    while let Some(m) = input.recv() {
         autodiff.v_reset(c)
         let x = autodiff.v_constant(c, m.x)
         let z = autodiff.v_sigmoid(c, autodiff.v_add(c, autodiff.v_matvec(c, w, x), b))
-        let objetivo = autodiff.v_constant(c, [m.y])
-        let perdida = autodiff.v_mse(c, z, objetivo)
-        autodiff.v_backward(c, perdida)
+        let target = autodiff.v_constant(c, [m.y])
+        let loss = autodiff.v_mse(c, z, target)
+        autodiff.v_backward(c, loss)
         autodiff.v_learn(c, 2.0)
-        salida.send(Respuesta { region: id, perdida: autodiff.v_value_at(c, perdida, 0) })
+        output.send(Response { region: id, loss: autodiff.v_value_at(c, loss, 0) })
         n = n + 1
     }
     return n
 }
 
 # la muestra del paso p para la región r: un punto (a, b) y su clase
-fn muestra(r: i32, p: i32) -> Muestra {
+fn sample(r: i32, p: i32) -> Sample {
     let a = to_f32((p * 37 + r * 11) % 41) / 20.0 - 1.0
     let b = to_f32((p * 53 + r * 7) % 43) / 21.0 - 1.0
     let mut y: f32 = 0.0
@@ -63,46 +63,46 @@ fn muestra(r: i32, p: i32) -> Muestra {
     if r % 2 == 1 and a + b > 0.0 {
         y = 1.0
     }
-    return Muestra { x: [a, b], y: y }
+    return Sample { x: [a, b], y: y }
 }
 
 fn main() {
-    let regiones = 8
-    let pasos = 60
-    let salida: Chan<Respuesta> = chan_new()
-    let mut canales: Vec<Chan<Muestra>> = vec_new()
-    let mut tareas: Vec<Task<i32>> = vec_new()
-    for r in 0..regiones {
-        let e: Chan<Muestra> = chan_new(2)
-        tareas.push(spawn region(r, e, salida))
-        canales.push(e)
+    let regions = 8
+    let steps = 60
+    let output: Chan<Response> = chan_new()
+    let mut channels: Vec<Chan<Sample>> = vec_new()
+    let mut tasks: Vec<Task<i32>> = vec_new()
+    for r in 0..regions {
+        let e: Chan<Sample> = chan_new(2)
+        tasks.push(spawn region(r, e, output))
+        channels.push(e)
     }
-    let mut perdidas: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    for p in 0..pasos {
-        for r in 0..regiones {
-            match canales.get(r) {
-                Some(e) => e.send(muestra(r, p)),
+    let mut lost: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for p in 0..steps {
+        for r in 0..regions {
+            match channels.get(r) {
+                Some(e) => e.send(sample(r, p)),
                 None => {}
             }
         }
-        for k in 0..regiones {
-            match salida.recv() {
-                Some(resp) => { perdidas[resp.region] = resp.perdida }
+        for k in 0..regions {
+            match output.recv() {
+                Some(resp) => { lost[resp.region] = resp.loss }
                 None => {}
             }
         }
-        if p == 0 or p == pasos - 1 {
-            print("vuelta", p, "pérdida media:", perdidas.sum() / to_f32(regiones))
+        if p == 0 or p == steps - 1 {
+            print("vuelta", p, "pérdida media:", lost.sum() / to_f32(regions))
         }
     }
-    for r in 0..regiones {
-        match canales.get(r) {
+    for r in 0..regions {
+        match channels.get(r) {
             Some(e) => e.close(),
             None => {}
         }
     }
     let mut total = 0
-    while let Some(t) = tareas.pop() {
+    while let Some(t) = tasks.pop() {
         total = total + t.join()
     }
     print("muestras aprendidas:", total)
@@ -122,12 +122,12 @@ Fíjate en tres cosas:
   puede nombrar. La cinta se
   presta a cada función de `autodiff` (capítulo 8): la función la cambia y la
   región la sigue teniendo.
-- **Las muestras viajan movidas.** `e.send(muestra(r, p))` entrega la muestra a la
+- **Las muestras viajan movidas.** `e.send(sample(r, p))` entrega la muestra a la
   región; el router ya no la tiene. Es lo que hace imposible que dos regiones
   toquen el mismo dato.
-- **Un canal común para las respuestas.** Las ocho regiones mandan por `salida`, y
+- **Un canal común para las respuestas.** Las ocho regiones mandan por `output`, y
   el router no sabe en qué orden van a llegar: por eso cada respuesta trae su
-  `region`, y la pérdida se guarda en su lugar (`perdidas[resp.region]`).
+  `region`, y la pérdida se guarda en su lugar (`lost[resp.region]`).
 
 ## 18.2 Canales con tope
 
@@ -158,7 +158,7 @@ pero igual de parejo), y cada región pesa lo mismo: crece en línea recta.
 
 Con redes más grandes, el costo lo pone la red, no el número de regiones. En el
 mismo Ryzen, con el router mandándole a cada región 4 muestras por paso
-(`medir.py --redes ... --lotes 4`):
+(`medir.py --nets ... --batches 4`):
 
 | red de cada región | regiones | un paso | por muestra | por región |
 |---|---|---|---|---|

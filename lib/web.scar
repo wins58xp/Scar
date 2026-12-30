@@ -46,7 +46,7 @@ struct Pair {
     value: str
 }
 
-# Las cinco partes de urlsplit. `autoridad` es el netloc tal cual: usuario:clave@host:puerto.
+# Las cinco partes de urlsplit. `authority` es el netloc tal cual: usuario:clave@host:puerto.
 struct Url {
     scheme: str
     authority: str
@@ -66,7 +66,7 @@ struct Params {
 }
 
 # El elemento i de una lista de textos ("" si no existe).
-fn _en(l: StrList, i: i32) -> str {
+fn _at(l: StrList, i: i32) -> str {
     let mut r = ""
     let mut o = l.v.get(i)
     while let Some(e) = o {
@@ -76,7 +76,7 @@ fn _en(l: StrList, i: i32) -> str {
     return r
 }
 
-fn _par_en(p: Params, i: i32) -> Pair {
+fn _pair_at(p: Params, i: i32) -> Pair {
     let mut r = Pair { name: "", value: "" }
     let mut o = p.v.get(i)
     while let Some(e) = o {
@@ -86,31 +86,31 @@ fn _par_en(p: Params, i: i32) -> Pair {
     return r
 }
 
-fn _limpiar(s: str) -> str {
+fn _clean(s: str) -> str {
     let mut r = ""
-    let mut inicio = true
+    let mut start = true
     for i in 0..len(s) {
         let c = s[i]
         let k = ord(c)
-        let saltar = k == 9 or k == 10 or k == 13 or (inicio and k <= 32)
-        if not saltar {
-            inicio = false
+        let jump = k == 9 or k == 10 or k == 13 or (start and k <= 32)
+        if not jump {
+            start = false
             r = r + c
         }
     }
     return r
 }
 
-fn _es_letra_ascii(k: i32) -> bool {
+fn _is_letter_ascii(k: i32) -> bool {
     return (k >= 65 and k <= 90) or (k >= 97 and k <= 122)
 }
 
-fn _es_cifra(k: i32) -> bool {
+fn _is_digit(k: i32) -> bool {
     return k >= 48 and k <= 57
 }
 
 # Texto en minúsculas solo para ASCII (el esquema y el nombre del servidor).
-fn _bajar(s: str) -> str {
+fn _lower(s: str) -> str {
     let mut r = ""
     for i in 0..len(s) {
         let c = s[i]
@@ -125,29 +125,29 @@ fn _bajar(s: str) -> str {
 }
 
 # Un esquema válido de la posición 0 a i: letra y luego letras, cifras, + - .
-fn _esquema_valido(s: str, i: i32) -> bool {
+fn _valid_scheme(s: str, i: i32) -> bool {
     if i <= 0 {
         return false
     }
-    if not _es_letra_ascii(ord(s[0])) {
+    if not _is_letter_ascii(ord(s[0])) {
         return false
     }
     for j in 0..i {
         let k = ord(s[j])
-        let bien = _es_letra_ascii(k) or _es_cifra(k) or k == 43 or k == 45 or k == 46
-        if not bien {
+        let good = _is_letter_ascii(k) or _is_digit(k) or k == 43 or k == 45 or k == 46
+        if not good {
             return false
         }
     }
     return true
 }
 
-fn _todo_digitos(t: str) -> bool {
+fn _all_digits(t: str) -> bool {
     if len(t) == 0 {
         return false
     }
     for i in 0..len(t) {
-        if not _es_cifra(ord(t[i])) {
+        if not _is_digit(ord(t[i])) {
             return false
         }
     }
@@ -160,8 +160,8 @@ fn _ipv4_ok(t: str) -> bool {
         return false
     }
     for i in 0..4 {
-        let x = _en(o, i)
-        if not _todo_digitos(x) or len(x) > 3 {
+        let x = _at(o, i)
+        if not _all_digits(x) or len(x) > 3 {
             return false
         }
         if len(x) > 1 and x[0] == "0" {
@@ -183,7 +183,7 @@ fn _hextet_ok(t: str) -> bool {
         return false
     }
     for i in 0..len(t) {
-        if _valor_hex(ord(t[i])) < 0 {
+        if _value_hex(ord(t[i])) < 0 {
             return false
         }
     }
@@ -196,75 +196,75 @@ fn _ipv6_ok(s: str) -> bool {
     let mut a = s + ""
     let z = text.find(s, "%")
     if z >= 0 {
-        let zona = text.substr(s, z + 1, len(s))
-        if len(zona) == 0 or zona.contains("%") {
+        let zone = text.substr(s, z + 1, len(s))
+        if len(zone) == 0 or zone.contains("%") {
             return false
         }
         a = text.substr(s, 0, z)
     }
-    let crudas = StrList { v: text.split(a, ":") }
-    let mut n = crudas.v.len()
+    let raw = StrList { v: text.split(a, ":") }
+    let mut n = raw.v.len()
     if n < 3 {
         return false
     }
-    let partes = StrList { v: vec_new() }
+    let parts = StrList { v: vec_new() }
     for i in 0..n {
-        partes.v.push(_en(crudas, i))
+        parts.v.push(_at(raw, i))
     }
-    let ultima = _en(partes, n - 1)
-    if ultima.contains(".") {
-        if not _ipv4_ok(ultima) {
+    let last = _at(parts, n - 1)
+    if last.contains(".") {
+        if not _ipv4_ok(last) {
             return false
         }
-        partes.v.pop()
-        partes.v.push("0")
-        partes.v.push("0")
+        parts.v.pop()
+        parts.v.push("0")
+        parts.v.push("0")
         n = n + 1
     }
     if n > 9 {
         return false
     }
-    let mut salto = -1
+    let mut jump = -1
     for i in 1..n - 1 {
-        if _en(partes, i) == "" {
-            if salto >= 0 {
+        if _at(parts, i) == "" {
+            if jump >= 0 {
                 return false
             }
-            salto = i
+            jump = i
         }
     }
-    let mut alto = n
-    let mut bajo = 0
-    if salto >= 0 {
-        alto = salto
-        bajo = n - salto - 1
-        if _en(partes, 0) == "" {
-            alto = alto - 1
-            if alto > 0 {
+    let mut height = n
+    let mut low = 0
+    if jump >= 0 {
+        height = jump
+        low = n - jump - 1
+        if _at(parts, 0) == "" {
+            height = height - 1
+            if height > 0 {
                 return false
             }
         }
-        if _en(partes, n - 1) == "" {
-            bajo = bajo - 1
-            if bajo > 0 {
+        if _at(parts, n - 1) == "" {
+            low = low - 1
+            if low > 0 {
                 return false
             }
         }
-        if 8 - (alto + bajo) < 1 {
+        if 8 - (height + low) < 1 {
             return false
         }
     } else {
-        if n != 8 or _en(partes, 0) == "" or _en(partes, n - 1) == "" {
+        if n != 8 or _at(parts, 0) == "" or _at(parts, n - 1) == "" {
             return false
         }
     }
-    for i in 0..alto {
-        if not _hextet_ok(_en(partes, i)) {
+    for i in 0..height {
+        if not _hextet_ok(_at(parts, i)) {
             return false
         }
     }
-    for i in 0..bajo {
-        if not _hextet_ok(_en(partes, n - bajo + i)) {
+    for i in 0..low {
+        if not _hextet_ok(_at(parts, n - low + i)) {
             return false
         }
     }
@@ -272,119 +272,119 @@ fn _ipv6_ok(s: str) -> bool {
 }
 
 # Lo que urlsplit comprueba cuando la autoridad trae [ y ] (_check_bracketed_netloc).
-fn _autoridad_ok(a: str) -> bool {
-    let hp = _despues_de_arroba(a)
+fn _authority_ok(a: str) -> bool {
+    let hp = _at_sign_after(a)
     let ab = text.find(hp, "[")
-    let mut nombre = ""
+    let mut name = ""
     if ab >= 0 {
         if ab > 0 {
             return false
         }
         let c = text.find(hp, "]")
-        let mut resto = ""
+        let mut rest = ""
         if c >= 0 {
-            nombre = text.substr(hp, 1, c)
-            resto = text.substr(hp, c + 1, len(hp))
+            name = text.substr(hp, 1, c)
+            rest = text.substr(hp, c + 1, len(hp))
         } else {
-            nombre = text.substr(hp, 1, len(hp))
+            name = text.substr(hp, 1, len(hp))
         }
-        if len(resto) > 0 and resto[0] != ":" {
+        if len(rest) > 0 and rest[0] != ":" {
             return false
         }
     } else {
         let c = text.find(hp, ":")
         if c >= 0 {
-            nombre = text.substr(hp, 0, c)
+            name = text.substr(hp, 0, c)
         } else {
-            nombre = hp + ""
+            name = hp + ""
         }
     }
-    if len(nombre) > 0 and (nombre[0] == "v" or nombre[0] == "V") {
-        let p = text.find(nombre, ".")
-        if p < 2 or p + 1 >= len(nombre) {
+    if len(name) > 0 and (name[0] == "v" or name[0] == "V") {
+        let p = text.find(name, ".")
+        if p < 2 or p + 1 >= len(name) {
             return false
         }
         for i in 1..p {
-            if _valor_hex(ord(nombre[i])) < 0 {
+            if _value_hex(ord(name[i])) < 0 {
                 return false
             }
         }
         return true
     }
-    return _ipv6_ok(nombre)
+    return _ipv6_ok(name)
 }
 
-fn _primero_de(s: str, desde: i32, marcas: str) -> i32 {
-    let mut fin = len(s)
-    for m in 0..len(marcas) {
-        let p = text.find_from(s, marcas[m], desde)
-        if p >= 0 and p < fin {
-            fin = p
+fn _first_of(s: str, start_at: i32, marks: str) -> i32 {
+    let mut end = len(s)
+    for m in 0..len(marks) {
+        let p = text.find_from(s, marks[m], start_at)
+        if p >= 0 and p < end {
+            end = p
         }
     }
-    return fin
+    return end
 }
 
 # Parte una URL en esquema, autoridad, ruta, consulta y fragmento (urlsplit). Err si hay un
 # [ sin ] o al revés en la autoridad.
 fn parse(s: str) -> Result<Url> {
-    let mut resto = _limpiar(s)
-    let mut esquema = ""
-    let i = text.find(resto, ":")
-    if _esquema_valido(resto, i) {
-        esquema = _bajar(text.substr(resto, 0, i))
-        resto = text.substr(resto, i + 1, len(resto))
+    let mut rest = _clean(s)
+    let mut scheme = ""
+    let i = text.find(rest, ":")
+    if _valid_scheme(rest, i) {
+        scheme = _lower(text.substr(rest, 0, i))
+        rest = text.substr(rest, i + 1, len(rest))
     }
-    let mut autoridad = ""
-    if text.starts_with(resto, "//") {
-        let fin = _primero_de(resto, 2, "/?#")
-        autoridad = text.substr(resto, 2, fin)
-        resto = text.substr(resto, fin, len(resto))
-        let ab = autoridad.contains("[")
-        let ce = autoridad.contains("]")
-        if ab != ce or (ab and not _autoridad_ok(autoridad)) {
+    let mut authority = ""
+    if text.starts_with(rest, "//") {
+        let end = _first_of(rest, 2, "/?#")
+        authority = text.substr(rest, 2, end)
+        rest = text.substr(rest, end, len(rest))
+        let ab = authority.contains("[")
+        let ce = authority.contains("]")
+        if ab != ce or (ab and not _authority_ok(authority)) {
             return Err("web: URL con IPv6 mal escrita: " + s)
         }
     }
-    let mut fragmento = ""
-    let h = text.find(resto, "#")
+    let mut fragment = ""
+    let h = text.find(rest, "#")
     if h >= 0 {
-        fragmento = text.substr(resto, h + 1, len(resto))
-        resto = text.substr(resto, 0, h)
+        fragment = text.substr(rest, h + 1, len(rest))
+        rest = text.substr(rest, 0, h)
     }
-    let mut consulta = ""
-    let q = text.find(resto, "?")
+    let mut query = ""
+    let q = text.find(rest, "?")
     if q >= 0 {
-        consulta = text.substr(resto, q + 1, len(resto))
-        resto = text.substr(resto, 0, q)
+        query = text.substr(rest, q + 1, len(rest))
+        rest = text.substr(rest, 0, q)
     }
-    return Ok(Url { scheme: esquema, authority: autoridad, path: resto, query: consulta, fragment: fragmento })
+    return Ok(Url { scheme: scheme, authority: authority, path: rest, query: query, fragment: fragment })
 }
 
-fn _usa_autoridad(e: str) -> bool {
-    let lista = "||ftp|http|gopher|nntp|telnet|imap|wais|file|mms|https|shttp|snews|prospero|rtsp|rtsps|rtspu|rsync|svn|svn+ssh|sftp|nfs|git|git+ssh|ws|wss|itms-services|"
-    return lista.contains("|" + e + "|")
+fn _uses_authority(e: str) -> bool {
+    let list = "||ftp|http|gopher|nntp|telnet|imap|wais|file|mms|https|shttp|snews|prospero|rtsp|rtsps|rtspu|rsync|svn|svn+ssh|sftp|nfs|git|git+ssh|ws|wss|itms-services|"
+    return list.contains("|" + e + "|")
 }
 
-fn _es_relativo(e: str) -> bool {
-    let lista = "||ftp|http|gopher|nntp|imap|wais|file|https|shttp|mms|prospero|rtsp|rtsps|rtspu|sftp|svn|svn+ssh|ws|wss|"
-    return lista.contains("|" + e + "|")
+fn _is_relative(e: str) -> bool {
+    let list = "||ftp|http|gopher|nntp|imap|wais|file|https|shttp|mms|prospero|rtsp|rtsps|rtspu|sftp|svn|svn+ssh|ws|wss|"
+    return list.contains("|" + e + "|")
 }
 
 # Junta las partes en una URL (urlunsplit): se pierde un ? o un # sin nada detrás.
 fn build(u: Url) -> str {
-    let mut ruta = u.path
+    let mut path = u.path
     if len(u.authority) > 0 {
-        if len(ruta) > 0 and not text.starts_with(ruta, "/") {
-            ruta = "/" + ruta
+        if len(path) > 0 and not text.starts_with(path, "/") {
+            path = "/" + path
         }
-        ruta = "//" + u.authority + ruta
-    } else if text.starts_with(ruta, "//") {
-        ruta = "//" + ruta
-    } else if len(u.scheme) > 0 and _usa_autoridad(u.scheme) and (len(ruta) == 0 or text.starts_with(ruta, "/")) {
-        ruta = "//" + ruta
+        path = "//" + u.authority + path
+    } else if text.starts_with(path, "//") {
+        path = "//" + path
+    } else if len(u.scheme) > 0 and _uses_authority(u.scheme) and (len(path) == 0 or text.starts_with(path, "/")) {
+        path = "//" + path
     }
-    let mut r = ruta
+    let mut r = path
     if len(u.scheme) > 0 {
         r = u.scheme + ":" + r
     }
@@ -398,7 +398,7 @@ fn build(u: Url) -> str {
 }
 
 # La autoridad sin el usuario: host:puerto.
-fn _despues_de_arroba(a: str) -> str {
+fn _at_sign_after(a: str) -> str {
     let mut p = -1
     for i in 0..len(a) {
         if a[i] == "@" {
@@ -411,7 +411,7 @@ fn _despues_de_arroba(a: str) -> str {
     return text.substr(a, p + 1, len(a))
 }
 
-fn _antes_de_arroba(a: str) -> str {
+fn _at_sign_before(a: str) -> str {
     let mut p = -1
     for i in 0..len(a) {
         if a[i] == "@" {
@@ -425,17 +425,17 @@ fn _antes_de_arroba(a: str) -> str {
 }
 
 # La posición del ":" que separa el puerto en host:puerto, o -1 (no cuenta el de una IPv6).
-fn _dos_puntos_puerto(h: str) -> i32 {
-    let mut dentro = false
+fn _colon_port(h: str) -> i32 {
+    let mut inside = false
     for i in 0..len(h) {
         let c = h[i]
         if c == "[" {
-            dentro = true
+            inside = true
         }
         if c == "]" {
-            dentro = false
+            inside = false
         }
-        if c == ":" and not dentro {
+        if c == ":" and not inside {
             return i
         }
     }
@@ -445,29 +445,29 @@ fn _dos_puntos_puerto(h: str) -> i32 {
 # El nombre del servidor, en minúsculas y sin los [ ] de una IPv6 (u.hostname de Python).
 # "" si no hay.
 fn host(u: Url) -> str {
-    let h = _despues_de_arroba(u.authority)
-    let p = _dos_puntos_puerto(h)
-    let mut nombre = h + ""
+    let h = _at_sign_after(u.authority)
+    let p = _colon_port(h)
+    let mut name = h + ""
     if p >= 0 {
-        nombre = text.substr(h, 0, p)
+        name = text.substr(h, 0, p)
     }
-    if text.starts_with(nombre, "[") {
-        let c = text.find(nombre, "]")
+    if text.starts_with(name, "[") {
+        let c = text.find(name, "]")
         if c > 0 {
-            nombre = text.substr(nombre, 1, c)
+            name = text.substr(name, 1, c)
         }
     }
-    let z = text.find(nombre, "%")
+    let z = text.find(name, "%")
     if z >= 0 {
-        return _bajar(text.substr(nombre, 0, z)) + text.substr(nombre, z, len(nombre))
+        return _lower(text.substr(name, 0, z)) + text.substr(name, z, len(name))
     }
-    return _bajar(nombre)
+    return _lower(name)
 }
 
 # El puerto: -1 si no hay, -2 si está mal escrito o pasa de 65535 (u.port de Python).
 fn port(u: Url) -> i32 {
-    let h = _despues_de_arroba(u.authority)
-    let p = _dos_puntos_puerto(h)
+    let h = _at_sign_after(u.authority)
+    let p = _colon_port(h)
     if p < 0 {
         return -1
     }
@@ -478,7 +478,7 @@ fn port(u: Url) -> i32 {
     let mut n = 0
     for i in 0..len(t) {
         let k = ord(t[i])
-        if not _es_cifra(k) or n > 100000 {
+        if not _is_digit(k) or n > 100000 {
             return -2
         }
         n = n * 10 + k - 48
@@ -490,7 +490,7 @@ fn port(u: Url) -> i32 {
 }
 
 fn user(u: Url) -> str {
-    let a = _antes_de_arroba(u.authority)
+    let a = _at_sign_before(u.authority)
     let p = text.find(a, ":")
     if p < 0 {
         return a
@@ -499,7 +499,7 @@ fn user(u: Url) -> str {
 }
 
 fn password(u: Url) -> str {
-    let a = _antes_de_arroba(u.authority)
+    let a = _at_sign_before(u.authority)
     let p = text.find(a, ":")
     if p < 0 {
         return ""
@@ -537,10 +537,10 @@ fn urljoin(base: str, ref: str) -> str {
     if len(r.scheme) == 0 {
         r.scheme = b.scheme
     }
-    if r.scheme != b.scheme or not _es_relativo(r.scheme) {
+    if r.scheme != b.scheme or not _is_relative(r.scheme) {
         return ref
     }
-    if _usa_autoridad(r.scheme) {
+    if _uses_authority(r.scheme) {
         if len(r.authority) > 0 {
             return build(r)
         }
@@ -553,56 +553,56 @@ fn urljoin(base: str, ref: str) -> str {
         }
         return build(r)
     }
-    let base_partes = StrList { v: text.split(b.path, "/") }
-    if _en(base_partes, base_partes.v.len() - 1) != "" {
-        base_partes.v.pop()
+    let base_parts = StrList { v: text.split(b.path, "/") }
+    if _at(base_parts, base_parts.v.len() - 1) != "" {
+        base_parts.v.pop()
     }
-    let segmentos = StrList { v: vec_new() }
+    let segments = StrList { v: vec_new() }
     if text.starts_with(r.path, "/") {
-        segmentos.v = text.split(r.path, "/")
+        segments.v = text.split(r.path, "/")
     } else {
-        let todos = StrList { v: text.split(r.path, "/") }
-        let juntos = StrList { v: vec_new() }
-        for i in 0..base_partes.v.len() {
-            juntos.v.push(_en(base_partes, i))
+        let all = StrList { v: text.split(r.path, "/") }
+        let together = StrList { v: vec_new() }
+        for i in 0..base_parts.v.len() {
+            together.v.push(_at(base_parts, i))
         }
-        for i in 0..todos.v.len() {
-            juntos.v.push(_en(todos, i))
+        for i in 0..all.v.len() {
+            together.v.push(_at(all, i))
         }
         # se tiran los vacíos del medio (no el primero ni el último)
-        let n = juntos.v.len()
+        let n = together.v.len()
         for i in 0..n {
-            let s = _en(juntos, i)
+            let s = _at(together, i)
             if i == 0 or i == n - 1 or len(s) > 0 {
-                segmentos.v.push(s)
+                segments.v.push(s)
             }
         }
     }
-    let resuelto = StrList { v: vec_new() }
-    for i in 0..segmentos.v.len() {
-        let s = _en(segmentos, i)
+    let solved = StrList { v: vec_new() }
+    for i in 0..segments.v.len() {
+        let s = _at(segments, i)
         if s == ".." {
-            resuelto.v.pop()
+            solved.v.pop()
         }
         if s != ".." and s != "." {
-            resuelto.v.push(s)
+            solved.v.push(s)
         }
     }
-    let ultimo = _en(segmentos, segmentos.v.len() - 1)
-    if ultimo == "." or ultimo == ".." {
-        resuelto.v.push("")
+    let last = _at(segments, segments.v.len() - 1)
+    if last == "." or last == ".." {
+        solved.v.push("")
     }
-    let mut ruta = text.join(resuelto.v, "/")
-    if len(ruta) == 0 {
-        ruta = "/"
+    let mut path = text.join(solved.v, "/")
+    if len(path) == 0 {
+        path = "/"
     }
-    r.path = ruta
+    r.path = path
     return build(r)
 }
 
 # ---------- consulta (?a=1&b=2) ----------
 
-fn _valor_hex(k: i32) -> i32 {
+fn _value_hex(k: i32) -> i32 {
     if k >= 48 and k <= 57 {
         return k - 48
     }
@@ -617,14 +617,14 @@ fn _valor_hex(k: i32) -> i32 {
 
 # Como unquote_plus de Python: + es espacio y un % sin dos cifras hexadecimales se deja
 # tal cual. Si el resultado no es UTF-8 válido se devuelve el texto sin tocar.
-fn _desescapar(s: str) -> str {
+fn _unescape(s: str) -> str {
     let d = encoding.empty()
     let n = len(s)
     let mut i = 0
     while i < n {
         let c = s[i]
-        if c == "%" and i + 2 < n and _valor_hex(ord(s[i + 1])) >= 0 and _valor_hex(ord(s[i + 2])) >= 0 {
-            d.v.push(_valor_hex(ord(s[i + 1])) * 16 + _valor_hex(ord(s[i + 2])))
+        if c == "%" and i + 2 < n and _value_hex(ord(s[i + 1])) >= 0 and _value_hex(ord(s[i + 2])) >= 0 {
+            d.v.push(_value_hex(ord(s[i + 1])) * 16 + _value_hex(ord(s[i + 2])))
             i = i + 3
         } else if c == "+" {
             d.v.push(32)
@@ -658,8 +658,8 @@ fn params() -> Params {
     return Params { v: vec_new() }
 }
 
-fn set(p: Params, nombre: str, valor: str) {
-    p.v.push(Pair { name: nombre, value: valor })
+fn set(p: Params, name: str, value: str) {
+    p.v.push(Pair { name: name, value: value })
 }
 
 fn count(p: Params) -> i32 {
@@ -667,33 +667,33 @@ fn count(p: Params) -> i32 {
 }
 
 fn name_at(p: Params, i: i32) -> str {
-    return _par_en(p, i).name
+    return _pair_at(p, i).name
 }
 
 fn value_at(p: Params, i: i32) -> str {
-    return _par_en(p, i).value
+    return _pair_at(p, i).value
 }
 
-# Los pares nombre=valor de una consulta (parse_qsl). Con `conservar_vacios`, "a=" y "a" dan
+# Los pares nombre=valor de una consulta (parse_qsl). Con `keep_empty`, "a=" y "a" dan
 # un par con valor "" (sin eso se saltan).
-fn query_parse(qs: str, conservar_vacios: bool) -> Params {
+fn query_parse(qs: str, keep_empty: bool) -> Params {
     let r = params()
     if len(qs) == 0 {
         return r
     }
-    let trozos = StrList { v: text.split(qs, "&") }
-    for i in 0..trozos.v.len() {
-        let t = _en(trozos, i)
+    let chunks = StrList { v: text.split(qs, "&") }
+    for i in 0..chunks.v.len() {
+        let t = _at(chunks, i)
         if len(t) > 0 {
             let e = text.find(t, "=")
-            let mut nombre = t + ""
-            let mut valor = ""
+            let mut name = t + ""
+            let mut value = ""
             if e >= 0 {
-                nombre = text.substr(t, 0, e)
-                valor = text.substr(t, e + 1, len(t))
+                name = text.substr(t, 0, e)
+                value = text.substr(t, e + 1, len(t))
             }
-            if len(valor) > 0 or conservar_vacios {
-                set(r, _desescapar(nombre), _desescapar(valor))
+            if len(value) > 0 or keep_empty {
+                set(r, _unescape(name), _unescape(value))
             }
         }
     }
@@ -702,24 +702,24 @@ fn query_parse(qs: str, conservar_vacios: bool) -> Params {
 
 # nombre=valor&nombre=valor con el escape de formularios (urlencode: espacio como +).
 fn query_build(p: Params) -> str {
-    let partes = StrList { v: vec_new() }
+    let parts = StrList { v: vec_new() }
     for i in 0..p.v.len() {
-        let x = _par_en(p, i)
-        partes.v.push(encoding.url_encode(x.name, true) + "=" + encoding.url_encode(x.value, true))
+        let x = _pair_at(p, i)
+        parts.v.push(encoding.url_encode(x.name, true) + "=" + encoding.url_encode(x.value, true))
     }
-    return text.join(partes.v, "&")
+    return text.join(parts.v, "&")
 }
 
-# El primer valor de `nombre` en una consulta, o `defecto`.
-fn query_value(qs: str, nombre: str, defecto: str) -> str {
+# El primer valor de `name` en una consulta, o `default`.
+fn query_value(qs: str, name: str, default: str) -> str {
     let l = query_parse(qs, true)
     for i in 0..l.v.len() {
-        let x = _par_en(l, i)
-        if x.name == nombre {
+        let x = _pair_at(l, i)
+        if x.name == name {
             return x.value
         }
     }
-    return defecto + ""
+    return default + ""
 }
 
 # Agrega pares a la consulta de una URL: with_query("http://a.cl/x?y=1", p) da
@@ -748,7 +748,7 @@ struct Response {
 }
 
 # Las opciones de un pedido: cabeceras que se agregan, cuántas veces se reintenta (con una
-# espera de `pausa` segundos que se duplica cada vez) y cuántas redirecciones se siguen.
+# espera de `pause` segundos que se duplica cada vez) y cuántas redirecciones se siguen.
 struct Options {
     headers: Params
     retries: i32
@@ -760,8 +760,8 @@ fn options() -> Options {
     return Options { headers: params(), retries: 0, backoff: 0.2, max_redirects: 5 }
 }
 
-fn header(o: Options, nombre: str, valor: str) {
-    o.headers.v.push(Pair { name: nombre, value: valor })
+fn header(o: Options, name: str, value: str) {
+    o.headers.v.push(Pair { name: name, value: value })
 }
 
 fn _byte(d: encoding.Bytes, i: i32) -> i32 {
@@ -774,7 +774,7 @@ fn _byte(d: encoding.Bytes, i: i32) -> i32 {
     return r
 }
 
-fn _rebanada(d: encoding.Bytes, a: i32, b: i32) -> encoding.Bytes {
+fn _slice(d: encoding.Bytes, a: i32, b: i32) -> encoding.Bytes {
     let r = encoding.empty()
     let mut i = a
     while i < b {
@@ -785,7 +785,7 @@ fn _rebanada(d: encoding.Bytes, a: i32, b: i32) -> encoding.Bytes {
 }
 
 # Los bytes como texto: UTF-8 si lo es y, si no, un carácter por byte (solo ASCII).
-fn _texto_de(d: encoding.Bytes) -> str {
+fn _text_of(d: encoding.Bytes) -> str {
     match encoding.decode(d) {
         Ok(t) => {
             return t
@@ -807,33 +807,33 @@ fn _texto_de(d: encoding.Bytes) -> str {
 }
 
 # El valor de la primera cabecera con ese nombre (sin distinguir mayúsculas), o "".
-fn _valor_de(p: Params, nombre: str) -> str {
-    let n = _bajar(nombre)
+fn _value_of(p: Params, name: str) -> str {
+    let n = _lower(name)
     for i in 0..p.v.len() {
-        let x = _par_en(p, i)
-        if _bajar(x.name) == n {
+        let x = _pair_at(p, i)
+        if _lower(x.name) == n {
             return x.value
         }
     }
     return ""
 }
 
-fn _tiene(p: Params, nombre: str) -> bool {
-    let n = _bajar(nombre)
+fn _has(p: Params, name: str) -> bool {
+    let n = _lower(name)
     for i in 0..p.v.len() {
-        if _bajar(_par_en(p, i).name) == n {
+        if _lower(_pair_at(p, i).name) == n {
             return true
         }
     }
     return false
 }
 
-fn header_of(r: Response, nombre: str) -> str {
-    return _valor_de(r.headers, nombre)
+fn header_of(r: Response, name: str) -> str {
+    return _value_of(r.headers, name)
 }
 
-fn _entero(t: str) -> i32 {
-    if not _todo_digitos(t) or len(t) > 9 {
+fn _integer(t: str) -> i32 {
+    if not _all_digits(t) or len(t) > 9 {
         return -1
     }
     let mut v = 0
@@ -849,36 +849,36 @@ struct StatusLine {
     pairs: Params
 }
 
-fn _leer_cabecera(d: encoding.Bytes, fin: i32) -> Result<StatusLine> {
-    let lineas = StrList { v: text.lines(_texto_de(_rebanada(d, 0, fin))) }
-    let estado = _en(lineas, 0)
-    let partes = StrList { v: text.split(estado, " ") }
-    if partes.v.len() < 2 or not text.starts_with(_en(partes, 0), "HTTP/") {
-        return Err("web: respuesta que no es HTTP: " + estado)
+fn _read_header(d: encoding.Bytes, end: i32) -> Result<StatusLine> {
+    let lines = StrList { v: text.lines(_text_of(_slice(d, 0, end))) }
+    let state = _at(lines, 0)
+    let parts = StrList { v: text.split(state, " ") }
+    if parts.v.len() < 2 or not text.starts_with(_at(parts, 0), "HTTP/") {
+        return Err("web: respuesta que no es HTTP: " + state)
     }
-    let codigo = _entero(_en(partes, 1))
-    if codigo < 100 or codigo > 999 {
-        return Err("web: código de respuesta inválido: " + estado)
+    let code = _integer(_at(parts, 1))
+    if code < 100 or code > 999 {
+        return Err("web: código de respuesta inválido: " + state)
     }
-    let mut motivo = ""
-    let p1 = text.find(estado, " ")
-    let p2 = text.find_from(estado, " ", p1 + 1)
+    let mut reason = ""
+    let p1 = text.find(state, " ")
+    let p2 = text.find_from(state, " ", p1 + 1)
     if p2 >= 0 {
-        motivo = text.substr(estado, p2 + 1, len(estado))
+        reason = text.substr(state, p2 + 1, len(state))
     }
     let ps = params()
-    for i in 1..lineas.v.len() {
-        let l = _en(lineas, i)
+    for i in 1..lines.v.len() {
+        let l = _at(lines, i)
         let c = text.find(l, ":")
         if c > 0 {
             set(ps, text.substr(l, 0, c), text.trim(text.substr(l, c + 1, len(l))))
         }
     }
-    return Ok(StatusLine { status: codigo, reason: motivo, pairs: ps })
+    return Ok(StatusLine { status: code, reason: reason, pairs: ps })
 }
 
 # Lee un byte del socket. Err("EOF") si el servidor cerró.
-fn _leer_byte(s: Socket) -> Result<i32> {
+fn _read_byte(s: Socket) -> Result<i32> {
     let v = s.read_bytes(1)?
     let mut r = -1
     let mut o = v.get(0)
@@ -891,14 +891,14 @@ fn _leer_byte(s: Socket) -> Result<i32> {
 
 # Lee exactamente n bytes y los agrega a d. read_bytes espera los n completos (si el otro
 # lado cierra antes da Err("EOF") y se pierde lo parcial), por eso se pide en bloques.
-fn _leer_exacto(s: Socket, n: i32, d: encoding.Bytes) -> Result<i32> {
-    let mut falta = n
-    while falta > 0 {
-        let mut pedir = falta
-        if pedir > 65536 {
-            pedir = 65536
+fn _read_exact(s: Socket, n: i32, d: encoding.Bytes) -> Result<i32> {
+    let mut missing = n
+    while missing > 0 {
+        let mut request = missing
+        if request > 65536 {
+            request = 65536
         }
-        let v = s.read_bytes(pedir)?
+        let v = s.read_bytes(request)?
         let mut i = 0
         while i < v.len() {
             let mut o = v.get(i)
@@ -908,15 +908,15 @@ fn _leer_exacto(s: Socket, n: i32, d: encoding.Bytes) -> Result<i32> {
             }
             i = i + 1
         }
-        falta = falta - pedir
+        missing = missing - request
     }
     return Ok(n)
 }
 
 # Una línea (hasta el \n, sin el \r), o Err("EOF") si se cierra antes.
-fn _leer_linea(s: Socket) -> Result<str> {
+fn _read_line(s: Socket) -> Result<str> {
     let d = encoding.empty()
-    let mut c = _leer_byte(s)?
+    let mut c = _read_byte(s)?
     while c != 10 {
         if c != 13 {
             d.v.push(c)
@@ -924,23 +924,23 @@ fn _leer_linea(s: Socket) -> Result<str> {
         if d.v.len() > 65536 {
             return Err("web: línea demasiado larga")
         }
-        c = _leer_byte(s)?
+        c = _read_byte(s)?
     }
-    return Ok(_texto_de(d))
+    return Ok(_text_of(d))
 }
 
 # La cabecera de la respuesta: bytes hasta la línea vacía (\r\n\r\n o \n\n).
-fn _leer_cabecera_bytes(s: Socket) -> Result<encoding.Bytes> {
+fn _read_header_bytes(s: Socket) -> Result<encoding.Bytes> {
     let d = encoding.empty()
-    let mut seguir = true
-    while seguir {
-        d.v.push(_leer_byte(s)?)
+    let mut follow = true
+    while follow {
+        d.v.push(_read_byte(s)?)
         let n = d.v.len()
         if n >= 2 and _byte(d, n - 1) == 10 and _byte(d, n - 2) == 10 {
-            seguir = false
+            follow = false
         }
         if n >= 4 and _byte(d, n - 1) == 10 and _byte(d, n - 2) == 13 and _byte(d, n - 3) == 10 and _byte(d, n - 4) == 13 {
-            seguir = false
+            follow = false
         }
         if n > 65536 {
             return Err("web: la cabecera de la respuesta es demasiado grande")
@@ -951,10 +951,10 @@ fn _leer_cabecera_bytes(s: Socket) -> Result<encoding.Bytes> {
 
 # El cuerpo por trozos: tamaño en hexadecimal (con extensión opcional), datos, salto; el
 # último trozo es 0 y detrás pueden venir cabeceras finales hasta una línea vacía.
-fn _leer_trozos(s: Socket, d: encoding.Bytes) -> Result<i32> {
-    let mut hecho = false
-    while not hecho {
-        let l = _leer_linea(s)?
+fn _read_chunks(s: Socket, d: encoding.Bytes) -> Result<i32> {
+    let mut done = false
+    while not done {
+        let l = _read_line(s)?
         let mut t = l + ""
         let pc = text.find(l, ";")
         if pc >= 0 {
@@ -964,25 +964,25 @@ fn _leer_trozos(s: Socket, d: encoding.Bytes) -> Result<i32> {
         if len(t) == 0 or len(t) > 7 {
             return Err("web: tamaño de trozo inválido")
         }
-        let mut tam = 0
+        let mut size = 0
         for i in 0..len(t) {
-            let v = _valor_hex(ord(t[i]))
+            let v = _value_hex(ord(t[i]))
             if v < 0 {
                 return Err("web: tamaño de trozo inválido")
             }
-            tam = tam * 16 + v
+            size = size * 16 + v
         }
-        if tam == 0 {
-            let mut fin = false
-            while not fin {
-                if len(_leer_linea(s)?) == 0 {
-                    fin = true
+        if size == 0 {
+            let mut end = false
+            while not end {
+                if len(_read_line(s)?) == 0 {
+                    end = true
                 }
             }
-            hecho = true
+            done = true
         } else {
-            _leer_exacto(s, tam, d)?
-            if len(_leer_linea(s)?) > 0 {
+            _read_exact(s, size, d)?
+            if len(_read_line(s)?) > 0 {
                 return Err("web: falta el salto después de un trozo")
             }
         }
@@ -990,17 +990,17 @@ fn _leer_trozos(s: Socket, d: encoding.Bytes) -> Result<i32> {
     return Ok(0)
 }
 
-fn _con_cuerpo(metodo: str) -> bool {
-    return metodo == "POST" or metodo == "PUT" or metodo == "PATCH"
+fn _with_body(method: str) -> bool {
+    return method == "POST" or method == "PUT" or method == "PATCH"
 }
 
-fn _limpio(t: str) -> bool {
+fn _cleaned(t: str) -> bool {
     return not t.contains("\r") and not t.contains("\n")
 }
 
 # Un pedido, sin reintentos ni redirecciones. Un Err que empieza con "conexión:" es que no
 # se pudo ni conectar (se puede repetir sin miedo, aunque sea un POST).
-fn _un_pedido(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
+fn _one_request(method: str, url: str, o: Options, body: encoding.Bytes) -> Result<Response> {
     let u = parse(url)?
     if u.scheme == "https" {
         return Err("web: https no está disponible (SCAR no trae TLS; native/scarhttp.c, con libcurl, sí lo hace): " + url)
@@ -1019,55 +1019,55 @@ fn _un_pedido(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Resu
     if pto == -1 {
         pto = 80
     }
-    let mut destino = u.path + ""
-    if len(destino) == 0 {
-        destino = "/"
+    let mut dest = u.path + ""
+    if len(dest) == 0 {
+        dest = "/"
     }
     if len(u.query) > 0 {
-        destino = destino + "?" + u.query
+        dest = dest + "?" + u.query
     }
-    if destino.contains(" ") {
+    if dest.contains(" ") {
         return Err("web: la URL tiene un espacio (hay que escaparlo): " + url)
     }
-    if not _limpio(metodo) or metodo.contains(" ") or len(metodo) == 0 {
+    if not _cleaned(method) or method.contains(" ") or len(method) == 0 {
         return Err("web: método inválido")
     }
-    let mut cabtxt = ""
+    let mut header_txt = ""
     for i in 0..o.headers.v.len() {
-        let x = _par_en(o.headers, i)
-        if not _limpio(x.name) or not _limpio(x.value) or len(x.name) == 0 or x.name.contains(":") {
+        let x = _pair_at(o.headers, i)
+        if not _cleaned(x.name) or not _cleaned(x.value) or len(x.name) == 0 or x.name.contains(":") {
             return Err("web: cabecera inválida: " + x.name)
         }
-        cabtxt = cabtxt + x.name + ": " + x.value + "\r\n"
+        header_txt = header_txt + x.name + ": " + x.value + "\r\n"
     }
-    if not _tiene(o.headers, "User-Agent") {
-        cabtxt = cabtxt + "User-Agent: scar-web/1.0\r\n"
+    if not _has(o.headers, "User-Agent") {
+        header_txt = header_txt + "User-Agent: scar-web/1.0\r\n"
     }
-    if not _tiene(o.headers, "Accept") {
-        cabtxt = cabtxt + "Accept: */*\r\n"
+    if not _has(o.headers, "Accept") {
+        header_txt = header_txt + "Accept: */*\r\n"
     }
-    if cuerpo.v.len() > 0 or _con_cuerpo(metodo) {
-        cabtxt = cabtxt + "Content-Length: " + to_str(cuerpo.v.len()) + "\r\n"
+    if body.v.len() > 0 or _with_body(method) {
+        header_txt = header_txt + "Content-Length: " + to_str(body.v.len()) + "\r\n"
     }
-    let pedido = metodo + " " + destino + " HTTP/1.1\r\nHost: " + _despues_de_arroba(u.authority) + "\r\n" + cabtxt + "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    let request = method + " " + dest + " HTTP/1.1\r\nHost: " + _at_sign_after(u.authority) + "\r\n" + header_txt + "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
     # sin conexión se reintenta (el servidor puede estar arrancando), con la espera de `o`
     let mut rs = tcp_connect(h, pto)
-    let mut intento = 0
-    while rs.is_err() and intento < o.retries {
-        sleep(o.backoff * to_f64(1 << min(intento, 5)))
+    let mut attempt = 0
+    while rs.is_err() and attempt < o.retries {
+        sleep(o.backoff * to_f64(1 << min(attempt, 5)))
         rs = tcp_connect(h, pto)
-        intento = intento + 1
+        attempt = attempt + 1
     }
     if rs.is_err() {
         return Err("conexión: " + rs.err())
     }
     let s = rs?
-    s.write(pedido)?
-    if cuerpo.v.len() > 0 {
-        let copia = encoding.copy(cuerpo)
-        s.write_bytes(copia.v)?
+    s.write(request)?
+    if body.v.len() > 0 {
+        let copy = encoding.copy(body)
+        s.write_bytes(copy.v)?
     }
-    let rc = _leer_cabecera_bytes(s)
+    let rc = _read_header_bytes(s)
     if rc.is_err() {
         s.close()
         if rc.err() == "EOF" {
@@ -1076,129 +1076,129 @@ fn _un_pedido(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Resu
         return Err("web: error al leer: " + rc.err())
     }
     let bytes_cab = rc?
-    let cab_r = _leer_cabecera(bytes_cab, bytes_cab.v.len())?
+    let cab_r = _read_header(bytes_cab, bytes_cab.v.len())?
     let c = cab_r.status
-    let cuerpo_r = encoding.empty()
-    let mut fallo = ""
-    if not (metodo == "HEAD" or c < 200 or c == 204 or c == 304) {
-        if _bajar(_valor_de(cab_r.pairs, "Transfer-Encoding")).contains("chunked") {
-            let rt = _leer_trozos(s, cuerpo_r)
+    let body_r = encoding.empty()
+    let mut failure = ""
+    if not (method == "HEAD" or c < 200 or c == 204 or c == 304) {
+        if _lower(_value_of(cab_r.pairs, "Transfer-Encoding")).contains("chunked") {
+            let rt = _read_chunks(s, body_r)
             if rt.is_err() {
-                fallo = rt.err()
+                failure = rt.err()
             }
-        } else if _tiene(cab_r.pairs, "Content-Length") {
-            let largo = _entero(text.trim(_valor_de(cab_r.pairs, "Content-Length")))
-            if largo < 0 {
+        } else if _has(cab_r.pairs, "Content-Length") {
+            let length = _integer(text.trim(_value_of(cab_r.pairs, "Content-Length")))
+            if length < 0 {
                 s.close()
                 return Err("web: Content-Length inválido")
             }
-            if largo > 536870912 {
+            if length > 536870912 {
                 s.close()
                 return Err("web: respuesta demasiado grande")
             }
-            let rt = _leer_exacto(s, largo, cuerpo_r)
+            let rt = _read_exact(s, length, body_r)
             if rt.is_err() {
-                fallo = rt.err()
+                failure = rt.err()
             }
         } else {
             # sin largo: hasta que el servidor cierre (de a un byte, que read_bytes pide exactos)
-            let mut seguir = true
-            while seguir {
-                let rb = _leer_byte(s)
+            let mut follow = true
+            while follow {
+                let rb = _read_byte(s)
                 if rb.is_err() {
-                    seguir = false
+                    follow = false
                     if rb.err() != "EOF" {
-                        fallo = rb.err()
+                        failure = rb.err()
                     }
                 } else {
-                    cuerpo_r.v.push(rb?)
+                    body_r.v.push(rb?)
                 }
             }
         }
     }
     s.close()
-    if len(fallo) > 0 {
-        if fallo == "EOF" {
+    if len(failure) > 0 {
+        if failure == "EOF" {
             return Err("web: respuesta incompleta (el servidor cerró antes de terminar el cuerpo)")
         }
-        if text.starts_with(fallo, "web:") {
-            return Err(fallo)
+        if text.starts_with(failure, "web:") {
+            return Err(failure)
         }
-        return Err("web: error al leer: " + fallo)
+        return Err("web: error al leer: " + failure)
     }
-    return Ok(Response { status: cab_r.status, reason: cab_r.reason, headers: cab_r.pairs, body: cuerpo_r, url: url + "" })
+    return Ok(Response { status: cab_r.status, reason: cab_r.reason, headers: cab_r.pairs, body: body_r, url: url + "" })
 }
 
-fn _repetible(metodo: str) -> bool {
-    return metodo == "GET" or metodo == "HEAD" or metodo == "PUT" or metodo == "DELETE" or metodo == "OPTIONS"
+fn _repeatable(method: str) -> bool {
+    return method == "GET" or method == "HEAD" or method == "PUT" or method == "DELETE" or method == "OPTIONS"
 }
 
-fn _con_reintentos(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
+fn _with_retries(method: str, url: str, o: Options, body: encoding.Bytes) -> Result<Response> {
     let mut k = 0
-    let mut x = _un_pedido(metodo, url, o, cuerpo)?
-    while (x.status == 502 or x.status == 503 or x.status == 504) and _repetible(metodo) and k < o.retries {
+    let mut x = _one_request(method, url, o, body)?
+    while (x.status == 502 or x.status == 503 or x.status == 504) and _repeatable(method) and k < o.retries {
         sleep(o.backoff * to_f64(1 << min(k, 5)))
         k = k + 1
-        x = _un_pedido(metodo, url, o, cuerpo)?
+        x = _one_request(method, url, o, body)?
     }
     return Ok(x)
 }
 
-# Copia las opciones; con `sin_secretos` quita Authorization y Cookie (un cambio de servidor) y
-# con `sin_tipo` quita Content-Type y Content-Length (un pedido que pasa a ser GET).
-fn _copiar(o: Options, sin_secretos: bool, sin_tipo: bool) -> Options {
+# Copia las opciones; con `no_secrets` quita Authorization y Cookie (un cambio de servidor) y
+# con `no_kind` quita Content-Type y Content-Length (un pedido que pasa a ser GET).
+fn _copy(o: Options, no_secrets: bool, no_kind: bool) -> Options {
     let r = options()
     r.retries = o.retries
     r.backoff = o.backoff
     r.max_redirects = o.max_redirects
     for i in 0..o.headers.v.len() {
-        let x = _par_en(o.headers, i)
-        let n = _bajar(x.name)
-        let secreto = sin_secretos and (n == "authorization" or n == "cookie")
-        let tipo = sin_tipo and (n == "content-type" or n == "content-length")
-        if not secreto and not tipo {
+        let x = _pair_at(o.headers, i)
+        let n = _lower(x.name)
+        let secret = no_secrets and (n == "authorization" or n == "cookie")
+        let kind = no_kind and (n == "content-type" or n == "content-length")
+        if not secret and not kind {
             set(r.headers, x.name, x.value)
         }
     }
     return r
 }
 
-fn _seguir(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
-    let mut m = metodo + ""
+fn _follow(method: str, url: str, o: Options, body: encoding.Bytes) -> Result<Response> {
+    let mut m = method + ""
     let mut u = url + ""
-    let mut oo = _copiar(o, false, false)
-    let mut cu = encoding.copy(cuerpo)
-    let mut vuelta = 0
-    let mut r = _con_reintentos(m, u, oo, cu)?
-    let mut seguir = true
-    while seguir {
+    let mut oo = _copy(o, false, false)
+    let mut cu = encoding.copy(body)
+    let mut lap = 0
+    let mut r = _with_retries(m, u, oo, cu)?
+    let mut follow = true
+    while follow {
         let c = r.status
-        let sitio = c == 301 or c == 302 or c == 303 or c == 307 or c == 308
-        let destino = _valor_de(r.headers, "Location")
-        if not sitio or len(destino) == 0 or o.max_redirects <= 0 {
-            seguir = false
+        let site = c == 301 or c == 302 or c == 303 or c == 307 or c == 308
+        let dest = _value_of(r.headers, "Location")
+        if not site or len(dest) == 0 or o.max_redirects <= 0 {
+            follow = false
         } else {
-            if vuelta >= o.max_redirects {
+            if lap >= o.max_redirects {
                 return Err("web: demasiadas redirecciones (" + to_str(o.max_redirects) + ") desde " + url)
             }
-            let nueva = urljoin(u, destino)
+            let new = urljoin(u, dest)
             let a = parse(u)?
-            let b = parse(nueva)?
-            let cambia = host(a) != host(b) or port(a) != port(b) or a.scheme != b.scheme
+            let b = parse(new)?
+            let changes = host(a) != host(b) or port(a) != port(b) or a.scheme != b.scheme
             if c == 307 or c == 308 {
-                let o2 = _copiar(oo, cambia, false)
+                let o2 = _copy(oo, changes, false)
                 oo = o2
             } else {
-                let o2 = _copiar(oo, cambia, true)
+                let o2 = _copy(oo, changes, true)
                 oo = o2
                 cu = encoding.empty()
                 if m != "HEAD" {
                     m = "GET"
                 }
             }
-            u = nueva
-            r = _con_reintentos(m, u, oo, cu)?
-            vuelta = vuelta + 1
+            u = new
+            r = _with_retries(m, u, oo, cu)?
+            lap = lap + 1
         }
     }
     return Ok(r)
@@ -1207,8 +1207,8 @@ fn _seguir(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<
 # Un pedido con el método, la URL, las opciones y un cuerpo (bytes; vacío si no hay).
 # Sigue redirecciones y reintenta según `o`. Err solo si no hubo respuesta: un 404 o un 500
 # llegan como Ok con su código.
-fn request(metodo: str, url: str, o: Options, cuerpo: encoding.Bytes) -> Result<Response> {
-    return _seguir(metodo, url, o, cuerpo)
+fn request(method: str, url: str, o: Options, body: encoding.Bytes) -> Result<Response> {
+    return _follow(method, url, o, body)
 }
 
 fn get_with(url: str, o: Options) -> Result<Response> {
@@ -1220,12 +1220,12 @@ fn get(url: str) -> Result<Response> {
 }
 
 # POST de un texto con el Content-Type dado.
-fn post_text(url: str, tipo: str, cuerpo: str, o: Options) -> Result<Response> {
-    let o2 = _copiar(o, false, false)
-    if not _tiene(o2.headers, "Content-Type") {
-        header(o2, "Content-Type", tipo)
+fn post_text(url: str, kind: str, body: str, o: Options) -> Result<Response> {
+    let o2 = _copy(o, false, false)
+    if not _has(o2.headers, "Content-Type") {
+        header(o2, "Content-Type", kind)
     }
-    return request("POST", url, o2, encoding.encode(cuerpo))
+    return request("POST", url, o2, encoding.encode(body))
 }
 
 # POST de un documento de lib/json (Content-Type: application/json).

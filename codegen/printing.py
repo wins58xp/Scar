@@ -500,15 +500,15 @@ class Printing:
                 origin = self._print_fresh_result_origin(a, t, env)
                 code = self.gen_expr(a, env, out, pad)
                 if t.name == "str":
-                    capturado = self._capture_fresh_str_concat_arg(a, code, env, out, pad)
-                    if capturado != code:
+                    captured = self._capture_fresh_str_concat_arg(a, code, env, out, pad)
+                    if captured != code:
                         # Ya tiene dueña: el temporal de la sentencia, que se
                         # suelta al terminarla (también si un `?` de más a la
                         # derecha sale antes). Darle además la dueña de origen
                         # al temporal de abajo, que es el mismo puntero, lo
                         # soltaba dos veces: `print(n()?, s()?)` (371_).
                         origin = None
-                    code = capturado
+                    code = captured
                 if self._RE_C_IDENT.fullmatch(code) and code in tmp_env:
                     args_print[i] = Ident(code)
                     continue

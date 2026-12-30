@@ -3,8 +3,8 @@
 use "math"
 use "algebra"
 
-fn mat(nombre: str, m: algebra.Matrix) {
-    let mut s = nombre + " " + to_str(algebra.rows(m)) + " " + to_str(algebra.cols(m))
+fn mat(name: str, m: algebra.Matrix) {
+    let mut s = name + " " + to_str(algebra.rows(m)) + " " + to_str(algebra.cols(m))
     for i in 0..algebra.rows(m) {
         for j in 0..algebra.cols(m) {
             s = s + " " + to_str(algebra.get(m, i, j))
@@ -13,11 +13,11 @@ fn mat(nombre: str, m: algebra.Matrix) {
     print(s)
 }
 
-fn al_azar(g: math.Rng, f: i32, c: i32, enteros: bool) -> algebra.Matrix {
+fn random(g: math.Rng, f: i32, c: i32, integers: bool) -> algebra.Matrix {
     let m = algebra.matrix(f, c)
     for i in 0..f {
         for j in 0..c {
-            if enteros {
+            if integers {
                 algebra.set(m, i, j, to_f64(math.rng_int(g, 0 - 9, 9)))
             } else {
                 algebra.set(m, i, j, math.rng_range(g, 0.0 - 10.0, 10.0))
@@ -27,13 +27,13 @@ fn al_azar(g: math.Rng, f: i32, c: i32, enteros: bool) -> algebra.Matrix {
     return m
 }
 
-fn resolver(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
+fn solve(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
     let x = algebra.solve(a, b)?
     mat("X", x)
     return Ok(0)
 }
 
-fn inversa(a: algebra.Matrix) -> Result<i32> {
+fn inverse(a: algebra.Matrix) -> Result<i32> {
     let x = algebra.inv(a)?
     mat("INV", x)
     return Ok(0)
@@ -45,76 +45,76 @@ fn mc(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
     return Ok(0)
 }
 
-fn propios(a: algebra.Matrix) -> Result<i32> {
+fn own_ones(a: algebra.Matrix) -> Result<i32> {
     let p = algebra.eig(a)?
-    mat("VALORES", p.values)
-    mat("VECTORES", p.vectors)
+    mat("VALUES", p.values)
+    mat("VECTORS", p.vectors)
     return Ok(0)
 }
 
-fn malcond(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
+fn ill_cond(a: algebra.Matrix, b: algebra.Matrix) -> Result<i32> {
     let x = algebra.solve(a, b)?
-    mat("MALCOND", x)
-    print("MALCOND_RANGO", algebra.rank(a), algebra.det(a))
+    mat("ILL_COND", x)
+    print("ILL_COND_RANK", algebra.rank(a), algebra.det(a))
     return Ok(0)
 }
 
-fn texto(s: str) -> Result<i32> {
+fn text(s: str) -> Result<i32> {
     let m = algebra.from_str(s)?
-    mat("TEXTO", m)
+    mat("TEXT", m)
     return Ok(0)
 }
 
 fn main() {
     let g = math.rng(1357)
-    for caso in 0..40 {
+    for case in 0..40 {
         let n = math.rng_int(g, 1, 7)
-        let enteros = caso % 2 == 0
-        print("CASO", caso, n, enteros)
-        let a = al_azar(g, n, n, enteros)
-        let b = al_azar(g, n, n, enteros)
+        let integers = case % 2 == 0
+        print("CASE", case, n, integers)
+        let a = random(g, n, n, integers)
+        let b = random(g, n, n, integers)
         let k = math.rng_int(g, 1, 3)
-        let v = al_azar(g, n, k, enteros)
+        let v = random(g, n, k, integers)
         let p = math.rng_int(g, 1, 6)
-        let c = al_azar(g, n, p, enteros)
+        let c = random(g, n, p, integers)
         mat("A", a)
         mat("B", b)
         mat("V", v)
         mat("C", c)
-        mat("SUMA", algebra.add(a, b))
-        mat("RESTA", algebra.sub(a, b))
-        mat("ESCALA", algebra.scale(a, 0.0 - 2.5))
+        mat("SUM", algebra.add(a, b))
+        mat("DIFF", algebra.sub(a, b))
+        mat("SCALE", algebra.scale(a, 0.0 - 2.5))
         mat("PROD", algebra.mul(a, c))
         mat("TRANS", algebra.transpose(c))
-        print("TRAZA", algebra.trace(a), "NORMA", algebra.norm(c))
+        print("TRACE", algebra.trace(a), "NORMA", algebra.norm(c))
         print("DET", algebra.det(a))
-        print("RANGO", algebra.rank(a), algebra.rank(c))
-        let r1 = resolver(a, v)
+        print("RANK", algebra.rank(a), algebra.rank(c))
+        let r1 = solve(a, v)
         if r1.is_err() {
             print("X ERR")
         }
-        let r2 = inversa(a)
+        let r2 = inverse(a)
         if r2.is_err() {
             print("INV ERR")
         }
         # una de rango r < n (producto de n x r por r x n, con enteros: el rango es exacto)
         if n >= 2 {
             let r = math.rng_int(g, 1, n - 1)
-            let u = al_azar(g, n, r, true)
-            let w = al_azar(g, r, n, true)
+            let u = random(g, n, r, true)
+            let w = random(g, r, n, true)
             let s = algebra.mul(u, w)
             mat("SING", s)
-            print("SING_RANGO", algebra.rank(s), "DET", algebra.det(s))
-            if resolver(s, v).is_err() {
+            print("SING_RANK", algebra.rank(s), "DET", algebra.det(s))
+            if solve(s, v).is_err() {
                 print("SING_X ERR")
             } else {
                 print("SING_X OK")
             }
         }
         # mínimos cuadrados: más ecuaciones que incógnitas
-        let filas = n + math.rng_int(g, 0, 6)
-        let am = al_azar(g, filas, n, false)
-        let bm = al_azar(g, filas, k, false)
+        let rows = n + math.rng_int(g, 0, 6)
+        let am = random(g, rows, n, false)
+        let bm = random(g, rows, k, false)
         mat("AM", am)
         mat("BM", bm)
         let r3 = mc(am, bm)
@@ -124,12 +124,12 @@ fn main() {
         # simétrica: a + a^T
         let sim = algebra.add(a, algebra.transpose(a))
         mat("SIM", sim)
-        let r4 = propios(sim)
+        let r4 = own_ones(sim)
         if r4.is_err() {
             print("PROPIOS ERR")
         }
         if n >= 2 {
-            let r5 = propios(a)
+            let r5 = own_ones(a)
             if r5.is_err() {
                 print("NOSIM ERR")
             } else {
@@ -144,40 +144,40 @@ fn main() {
             algebra.set(h, i, j, 1.0 / to_f64(i + j + 1))
         }
     }
-    let unos = algebra.matrix(6, 1)
+    let ones = algebra.matrix(6, 1)
     for i in 0..6 {
-        algebra.set(unos, i, 0, 1.0)
+        algebra.set(ones, i, 0, 1.0)
     }
     mat("HILBERT", h)
-    mat("UNOS", unos)
-    if malcond(h, unos).is_err() {
-        print("MALCOND ERR")
+    mat("ONES", ones)
+    if ill_cond(h, ones).is_err() {
+        print("ILL_COND ERR")
     }
     let d = algebra.identity(2)
     algebra.set(d, 1, 1, 1.0e-9)
     mat("HILBERT", d)
-    let dos = algebra.matrix(2, 1)
-    algebra.set(dos, 0, 0, 1.0)
-    algebra.set(dos, 1, 0, 1.0)
-    mat("UNOS", dos)
-    if malcond(d, dos).is_err() {
-        print("MALCOND ERR")
+    let two = algebra.matrix(2, 1)
+    algebra.set(two, 0, 0, 1.0)
+    algebra.set(two, 1, 0, 1.0)
+    mat("ONES", two)
+    if ill_cond(d, two).is_err() {
+        print("ILL_COND ERR")
     }
-    let t1 = texto("1 2 3; 4 5 6")
-    let t2 = texto("  -1.5, 2e3\n 0.25 -4E-2 ")
-    let t3 = texto("7")
-    if texto("1 2; 3").is_err() {
-        print("TEXTO_MAL filas ERR")
+    let t1 = text("1 2 3; 4 5 6")
+    let t2 = text("  -1.5, 2e3\n 0.25 -4E-2 ")
+    let t3 = text("7")
+    if text("1 2; 3").is_err() {
+        print("BAD_TEXT filas ERR")
     }
-    if texto("1 x").is_err() {
-        print("TEXTO_MAL numero ERR")
+    if text("1 x").is_err() {
+        print("BAD_TEXT numero ERR")
     }
-    if texto("").is_err() {
-        print("TEXTO_MAL vacio ERR")
+    if text("").is_err() {
+        print("BAD_TEXT vacio ERR")
     }
     print("ATEXTO", algebra.format_matrix(algebra.identity(2), 2))
-    let mc0 = mc(al_azar(g, 2, 3, false), al_azar(g, 2, 1, false))
+    let mc0 = mc(random(g, 2, 3, false), random(g, 2, 1, false))
     if mc0.is_err() {
-        print("MC_POCAS ERR")
+        print("MC_FEW ERR")
     }
 }

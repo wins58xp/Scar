@@ -4,7 +4,7 @@
 
 Python inventa conjuntos de datos al azar (enteros chicos con repetidos, decimales,
 cantidades muy grandes y muy chicas, listas de uno, dos y cientos de datos) y los
-escribe en casos.json. tests/stats_python.scar calcula con lib/stats
+escribe en cases.json. tests/stats_python.scar calcula con lib/stats
 cada medida y Python las repite por su cuenta:
 
   - media, mediana, moda, varianza y desviación (de muestra y de población), mínimo,
@@ -50,23 +50,23 @@ def random_cases(rng):
 
     def add_(x, y=None, degree=None):
         n = len(x)
-        c = dict(x=x, ps=[0, 1, 5, 25, 33.3, 50, 75, 90, 99, 100],
-                 cajas=rng.randint(1, 9), ancho=rng.randint(1, max(1, min(n, 6))))
+        c = {"x": x, "ps": [0, 1, 5, 25, 33.3, 50, 75, 90, 99, 100],
+                 "bins": rng.randint(1, 9), "width": rng.randint(1, max(1, min(n, 6)))}
         if y is not None:
             c["y"] = y
-            c["grado"] = degree
+            c["degree"] = degree
         cases.append(c)
 
     for _ in range(60):
         n = rng.randint(2, 40)
-        type_ = rng.choice(["ent", "dec", "grande", "chico", "repetidos"])
+        type_ = rng.choice(["ent", "dec", "large", "small", "repetidos"])
         if type_ == "ent":
             x = [rng.randint(-50, 50) for _ in range(n)]
         elif type_ == "dec":
             x = [round(rng.uniform(-100, 100), rng.randint(0, 4)) for _ in range(n)]
-        elif type_ == "grande":
+        elif type_ == "large":
             x = [round(rng.uniform(1e9, 1e10), 2) for _ in range(n)]
-        elif type_ == "chico":
+        elif type_ == "small":
             x = [round(rng.uniform(-1, 1) * 1e-6, 12) for _ in range(n)]
         else:
             x = [rng.choice([1, 2, 2, 3, 5, 5, 5, 8]) for _ in range(n)]
@@ -129,15 +129,15 @@ def expected_(c, np):
     x = c["x"]
     n = len(x)
     out = {}
-    out["media"] = [statistics.fmean(x)]
-    out["mediana"] = [float(statistics.median(x))]
-    out["moda"] = [float(statistics.mode(x))]
-    out["varianza"] = [float(statistics.variance(x))] if n >= 2 else [float("nan")]
+    out["mean"] = [statistics.fmean(x)]
+    out["median"] = [float(statistics.median(x))]
+    out["mode"] = [float(statistics.mode(x))]
+    out["variance"] = [float(statistics.variance(x))] if n >= 2 else [float("nan")]
     out["varpob"] = [float(statistics.pvariance(x))]
-    out["desviacion"] = [float(statistics.stdev(x))] if n >= 2 else [float("nan")]
+    out["deviation"] = [float(statistics.stdev(x))] if n >= 2 else [float("nan")]
     out["despob"] = [float(statistics.pstdev(x))]
-    out["minimo"] = [float(min(x))]
-    out["maximo"] = [float(max(x))]
+    out["minimum"] = [float(min(x))]
+    out["maximum"] = [float(max(x))]
     arr = np.array(x, dtype=float)
     out["iqr"] = [float(np.percentile(arr, 75) - np.percentile(arr, 25))]
     med = float(np.median(arr))
@@ -146,10 +146,10 @@ def expected_(c, np):
     lo, hi = float(arr.min()), float(arr.max())
     if lo == hi:
         lo, hi = lo - 0.5, hi + 0.5
-    cu, bo = np.histogram(arr, bins=c["cajas"], range=(lo, hi))
+    cu, bo = np.histogram(arr, bins=c["bins"], range=(lo, hi))
     out["HIST"] = [int(v) for v in cu]
-    out["BORDES"] = [float(v) for v in bo]
-    w = c["ancho"]
+    out["EDGES"] = [float(v) for v in bo]
+    w = c["width"]
     windows = np.lib.stride_tricks.sliding_window_view(arr, w)
     out["MMEDIA"] = [statistics.fmean(list(v)) for v in windows]
     out["MMEDIANA"] = [float(np.median(v)) for v in windows]
@@ -158,9 +158,9 @@ def expected_(c, np):
     m = statistics.fmean(x)
     sd = statistics.stdev(x) if n >= 2 else float("nan")
     out["ZSCORE"] = [(v - m) / sd for v in x]
-    out["ACUM"] = [float(v) for v in np.cumsum(arr)]
+    out["CUMUL"] = [float(v) for v in np.cumsum(arr)]
     out["NORM"] = [(v - lo0) / (hi0 - lo0) for v in x for lo0, hi0 in [(min(x), max(x))]]
-    out["RANGOS"] = ref_ranges(x)
+    out["RANKS"] = ref_ranges(x)
     if "y" in c:
         y = c["y"]
         ya = np.array(y, dtype=float)
@@ -176,18 +176,18 @@ def expected_(c, np):
         sxy = sum((a - mx) * (b - my) for a, b in zip(fx, fy))
         syy = sum((b - my) ** 2 for b in fy)
         pending_ = sxy / sxx
-        out["RECTA"] = [float(pending_), float(my - pending_ * mx), float(sxy * sxy / (sxx * syy)) if syy else 1.0]
+        out["LINE"] = [float(pending_), float(my - pending_ * mx), float(sxy * sxy / (sxx * syy)) if syy else 1.0]
         out["_cond"] = abs(float(pending_ * mx))
-        g = c["grado"]
+        g = c["degree"]
         # el polinomio exacto (no numpy.polyfit: cada versión de numpy/LAPACK redondea
         # distinto, y con x ~ 1e10 el término independiente cambiaba en la sexta cifra)
-        out["POLI"] = [float(v) for v in exact_poly(fx, fy, g)]
-        out["_poli_x"] = arr
-        out["_poli_y"] = ya
+        out["POLY"] = [float(v) for v in exact_poly(fx, fy, g)]
+        out["_poly_x"] = arr
+        out["_poly_y"] = ya
     return out
 
 
-EXACT = {"mediana", "minimo", "maximo", "PERC", "HIST", "RANGOS", "iqr"}
+EXACT = {"median", "minimum", "maximum", "PERC", "HIST", "RANKS", "iqr"}
 
 
 def compare(k, name_, got, esp, errors_, cond=0.0):
@@ -195,11 +195,11 @@ def compare(k, name_, got, esp, errors_, cond=0.0):
         errors_.append(f"caso {k} {name_}: {len(got)} valores y se esperaban {len(esp)}")
         return
     for i, (a, b) in enumerate(zip(got, esp)):
-        if name_ in EXACT or name_ == "moda":
+        if name_ in EXACT or name_ == "mode":
             ok = a == b or (math.isnan(a) and math.isnan(b))
-        elif name_ == "POLI":
+        elif name_ == "POLY":
             ok = None                        # se compara aparte, por el ajuste
-        elif name_ == "RECTA":
+        elif name_ == "LINE":
             ok = near(a, b, 1e-9, 1e-12) if i != 1 else abs(a - b) <= 1e-9 * max(1.0, abs(b)) + 1e-14 * cond
         elif name_ in ("corr", "spearman", "cov"):
             ok = near(a, b, 1e-9, 1e-12)
@@ -221,8 +221,8 @@ def main():
     rng = random.Random(18)
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
-            json.dump(dict(casos=cases), f)
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
+            json.dump({"cases": cases}, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/stats_python.scar", "-o", binary],
                            cwd=ROOT_DIR, capture_output=True, text=True)
@@ -235,14 +235,14 @@ def main():
             print(r.stdout[-2000:] + r.stderr)
             print("test_stats_python: FALLA, el programa terminó con", r.returncode)
             return 1
-    blocks, actual = [], None
+    blocks, current = [], None
     for line_ in r.stdout.splitlines():
-        if line_.startswith("CASO"):
-            actual = {}
-            blocks.append(actual)
-        elif actual is not None:
+        if line_.startswith("CASE"):
+            current = {}
+            blocks.append(current)
+        elif current is not None:
             parts = line_.split()
-            actual[parts[0]] = [float(v) for v in parts[1:]]
+            current[parts[0]] = [float(v) for v in parts[1:]]
     errors_ = []
     if len(blocks) != len(cases):
         errors_.append(f"se esperaban {len(cases)} casos y salieron {len(blocks)}")
@@ -256,19 +256,19 @@ def main():
                     errors_.append(f"caso {k}: falta {name_}")
                     continue
                 compare(k, name_, got[name_], values_, errors_, esp.get('_cond', 0.0))
-            if "POLI" in esp and "POLI" in got:
+            if "POLY" in esp and "POLY" in got:
                 # el polinomio: los coeficientes con tolerancia y, sobre todo, que ajuste igual
-                xs, ys = esp["_poli_x"], esp["_poli_y"]
-                g = c["grado"]
-                if len(got["POLI"]) != g + 1:
-                    errors_.append(f"caso {k}: POLI tiene {len(got['POLI'])} coeficientes")
+                xs, ys = esp["_poly_x"], esp["_poly_y"]
+                g = c["degree"]
+                if len(got["POLY"]) != g + 1:
+                    errors_.append(f"caso {k}: POLY tiene {len(got['POLY'])} coeficientes")
                     continue
-                mine_ = np.polyval(got["POLI"][::-1], xs)
-                ref = np.polyval(esp["POLI"][::-1], xs)
+                mine_ = np.polyval(got["POLY"][::-1], xs)
+                ref = np.polyval(esp["POLY"][::-1], xs)
                 scale = max(1.0, float(np.max(np.abs(ys))))
                 if float(np.max(np.abs(mine_ - ref))) > 1e-8 * scale:
                     errors_.append(f"caso {k}: el polinomio ajusta distinto (diferencia {float(np.max(np.abs(mine_ - ref))):.3g})")
-                for i, (a, b) in enumerate(zip(got["POLI"], esp["POLI"])):
+                for i, (a, b) in enumerate(zip(got["POLY"], esp["POLY"])):
                     if abs(a - b) > 1e-6 * max(1.0, abs(b)) and g <= 2 and len(c["x"]) > 10:
                         errors_.append(f"caso {k}: coeficiente {i} del polinomio {a!r} y se esperaba {b!r}")
                         break

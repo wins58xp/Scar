@@ -1,0 +1,14 @@
+# espera: no se le hace .pop()
+struct Layer {
+    w: Vec<f64>
+    n: i32
+}
+fn main() {
+    let params = [1.0, 2.0, 3.0]
+    let network: Vec<Layer> = vec_new()
+    network.push(Layer { w: params[0..2], n: 1 })
+    match network.pop() {
+        Some(c) => { print(c.n) }
+        None => {}
+    }
+}

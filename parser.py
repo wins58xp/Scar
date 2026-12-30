@@ -54,12 +54,6 @@ class Node:
     # el checker guarda acá su valor ya redondeado a f32 (types_.literal_f32).
     # En un '-' unario, que su literal es f32.
     lit_f32 = None
-    # Un uso de una variable que una vuelta anterior del loop pudo
-    # mover (en una sola rama de un if): se comprueba en tiempo de ejecución
-    # (verificar_movida); y un movimiento de esa variable, que lo anota
-    # (registra_mov). Los pone el checker; ver TypeChecker._uso_en_vuelta.
-    check_moved_flag = False
-    records_move = False
     # En un loop, las variables de afuera que su cuerpo mueve (una
     # lista de nodos Ident; ver TypeChecker._check_vuelta_siguiente).
     moves_from_outside = ()
@@ -118,6 +112,7 @@ class StructDecl(Node):
 class FnDecl(Node):
     is_gpu = False   # `gpu fn`
     lent_params = frozenset()   # de una task: los que en algún spawn llegan prestados (lend.mark)
+    mut_params = frozenset()    # de ellos, los que en algún spawn son un pedazo para escribir
     def __init__(self, name, params, body, is_task=False, return_type=None, accepts=None, type_params=None, type_bounds=None):
         self.name = name; self.params = params; self.body = body
         self.is_task = is_task; self.return_type = return_type
@@ -206,6 +201,13 @@ class EnumDecl(Node):
 
 class EnumVariant(Node):
     def __init__(self, name, types): self.name = name; self.types = types
+
+class NoValue(Node):
+    """El valor de una variable que nace sin valor: el temporal de un if o un match que da algo
+    que no tiene un valor cualquiera que escribir (una Gpu, un File, una Task...). Solo lo
+    arman if_expr y enum_match; cada rama le da uno o se va de la fn, así que nunca se lee."""
+    def __init__(self, type_ann): self.type_ann = type_ann
+
 
 class EnumNew(Node):
     """Un valor del enum `enum`, de la variante número `indice` (`variante`), con
@@ -300,12 +302,15 @@ class IfStmt(Node):
     def __init__(self, cond, then_block, else_block): self.cond = cond; self.then_block = then_block; self.else_block = else_block
 
 class LendStmt(IfStmt):
-    """`lend a, b { ... }` (lend.py): adentro, a y b son de solo lectura y los `spawn` los prestan; al salir se
+    """`lend a, mut b.px { ... }` (lend.py): adentro, a y b son de solo lectura y los `spawn` los prestan; `mut b.px`
+    se presta para escribir, de a pedazos que no se pisan. Al salir se
     espera a las tareas del bloque. Es un `if true` con algo más: lo que mira sentencias (qué se mueve,
     qué está vivo, qué se suelta) lo trata como a un bloque cualquiera."""
-    def __init__(self, lent_vars, body):
+    serial = 0   # cuál es: lo que dice un spawn de sus pedazos (lend.mark)
+    def __init__(self, lent_vars, mut_places, body):
         super().__init__(BoolLit(True), body, None)
-        self.lent_vars = lent_vars   # [Ident]
+        self.lent_vars = lent_vars     # [Ident], también la variable de cada `mut`: el resto de ella se lee
+        self.mut_places = mut_places   # [Ident, FieldAccess o IndexExpr]
 
 class WhileStmt(Node):
     def __init__(self, cond, body): self.cond = cond; self.body = body
@@ -389,6 +394,7 @@ class IfExpr(Node):
 
 class SpawnExpr(Node):
     lent = frozenset()   # los argumentos que se prestan (lend.mark)
+    pieces = {}          # de ellos, los pedazos de algo prestado con `mut`: índice -> el serial de su lend
     in_lend = False      # adentro de un `lend`, que la espera al terminar
     alone = False        # `spawn f()` como sentencia: nadie se queda con su manija
     def __init__(self, call): self.call = call
@@ -412,6 +418,17 @@ def _early_eof(line):
               f"el archivo termina antes de tiempo, en línea {line}: falta "
               f"cerrar algo (una '}}', un ')') o terminar la última línea")
 
+
+
+def _token_text(kind, value):
+    """Una pieza del programa como la lee una persona, para un error de sintaxis."""
+    if kind == "id":
+        return tr(f"the name '{value}'", f"el nombre '{value}'") if value else tr("a name", "un nombre")
+    if kind == "num":
+        return tr(f"the number {value}", f"el número {value}") if value is not None else tr("a number", "un número")
+    if kind == "str":
+        return tr("a text in quotes", "un texto entre comillas")
+    return f"'{value}'" if value is not None else kind
 
 class Parser:
     def __init__(self, tokens, prelude=False):
@@ -474,9 +491,17 @@ class Parser:
         t = self.peek()
         if t.kind == "eof":
             raise ParseError(_early_eof(t.line), t.line, t.col)
+        if kind == "id" and t.kind == "kw":
+            raise ParseError(
+                tr(f"'{t.value}' is a word of the language and cannot be a name: choose another "
+                   f"(for example '{t.value}_') on line {t.line}",
+                   f"'{t.value}' es una palabra del lenguaje y no puede ser un nombre: elige otro "
+                   f"(por ejemplo '{t.value}_') en línea {t.line}"),
+                t.line, t.col,
+            )
         raise ParseError(
-            tr(f"expected {kind}:{value} but found {t.kind}:{t.value!r} on line {t.line}",
-                f"esperaba {kind}:{value} pero encontré {t.kind}:{t.value!r} en línea {t.line}"),
+            tr(f"expected {_token_text(kind, value)} but found {_token_text(t.kind, t.value)} on line {t.line}",
+                f"esperaba {_token_text(kind, value)} pero encontré {_token_text(t.kind, t.value)} en línea {t.line}"),
             t.line, t.col,
         )
 
@@ -1107,14 +1132,32 @@ class Parser:
     def parse_lend(self):
         start_tok = self.peek()
         self.expect("kw", "lend")
-        lent = []
+        lent, mut_places = [], []
         while True:
+            mut = self.match("kw", "mut")
             t = self.expect("id")
-            lent.append(Ident(t.value).at(t))
+            place = Ident(t.value).at(t)
+            if mut:
+                while self.check("sym", ".") or self.check("sym", "["):
+                    if self.match("sym", "."):
+                        place = FieldAccess(place, self.expect("id").value).at(t)
+                    else:
+                        self.expect("sym", "[")
+                        place = IndexExpr(place, self.parse_expr()).at(t)
+                        self.expect("sym", "]")
+                mut_places.append(place)
+            else:
+                lent.append(place)
             if not self.match("sym", ","):
                 break
         body = self.parse_block()
-        stmt = LendStmt(lent, body).at(start_tok)
+        for place in mut_places:
+            root = place
+            while not isinstance(root, Ident):
+                root = root.obj
+            if all(v.name != root.name for v in lent):
+                lent.append(Ident(root.name).at(place))
+        stmt = LendStmt(lent, mut_places, body).at(start_tok)
         stmt.cond.at(start_tok)
         return stmt
 
@@ -1516,7 +1559,7 @@ def _if_as_expr(st):
 _NON_CHILD_ATTRS = ("line", "col", "promote_f64", "promote_i64", "promote_to", "int_type",
                        "folded_literal", "origin_type", "var_type", "source_file", "place_type",
                        "returns_str", "elem_type", "if_type", "seen_type", "replace_type",
-                       "lit_f32", "written", "lent", "in_lend", "alone", "lent_params", "_ev", "_for_x", "_for_text", "_from_for", "for_x", "for_v", "for_text", "from_for", "for_slice")
+                       "lit_f32", "written", "lent", "in_lend", "alone", "lent_params", "mut_params", "pieces", "_pieces", "serial", "_ev", "_for_x", "_for_text", "_from_for", "for_x", "for_v", "for_text", "from_for", "for_slice", "lends_to_call", "temp_obj")
 
 
 def child_nodes(node):

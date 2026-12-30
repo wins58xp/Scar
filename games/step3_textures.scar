@@ -4,7 +4,7 @@
 #   scar build games/step3_textures.scar -o paso3 && ./paso3
 #
 # El paso 2 (rects directos con scar_sdl_draw_rect_color) no arrastra; el camino
-# de subir una textura (scar_sdl_pixeles) sí. Así que texturizamos POR EL MISMO
+# de subir una textura (scar_sdl_pixels) sí. Así que texturizamos POR EL MISMO
 # camino de rects: cada columna de pared se dibuja como una pila de segmentos,
 # un rect por texel de la textura (64 de alto). Sin buffer de píxeles, sin gui:
 # su propio bucle (clear/present) y cero arrastre.
@@ -12,18 +12,18 @@
 # Mover: flechas arriba/abajo = adelante/atrás, izquierda/derecha = girar,
 #        A / D = ir de lado (strafe), ESC o la X = salir.
 
-extern "C" fn scar_sdl_abrir(ancho: i32, alto: i32, titulo: str) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_cerrar() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_eventos() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_open(width: i32, height: i32, title: str) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_close() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_events() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_key_down(scancode: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_clear() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_draw_rect_color(x: i32, y: i32, w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_present() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_delay(ms: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_text(x: i32, y: i32, s: str, tam: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text(x: i32, y: i32, s: str, size: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_ticks() -> i32 from "scarsdl"
 
-fn texto_mapa() -> str {
+fn map_text() -> str {
     return "################\n" +
            "#..............#\n" +
            "#..............#\n" +
@@ -37,32 +37,32 @@ fn texto_mapa() -> str {
            "################"
 }
 
-struct Mundo {
-    ancho: i32
-    alto: i32
-    celdas: Vec<i32>
+struct World {
+    width: i32
+    height: i32
+    cells: Vec<i32>
 }
 
-fn cargar_mundo(s: str) -> Mundo {
+fn load_world(s: str) -> World {
     let n = len(s)
-    let mut ancho = 0
-    let mut actual = 0
-    let mut alto = 0
+    let mut width = 0
+    let mut current = 0
+    let mut height = 0
     for i in 0..n {
         if s[i] == "\n" {
-            if actual > ancho { ancho = actual }
-            actual = 0
-            alto = alto + 1
+            if current > width { width = current }
+            current = 0
+            height = height + 1
         } else {
-            actual = actual + 1
+            current = current + 1
         }
     }
-    if actual > 0 {
-        if actual > ancho { ancho = actual }
-        alto = alto + 1
+    if current > 0 {
+        if current > width { width = current }
+        height = height + 1
     }
-    let celdas: Vec<i32> = vec_new()
-    for i in 0..(ancho * alto) { celdas.push(0) }
+    let cells: Vec<i32> = vec_new()
+    for i in 0..(width * height) { cells.push(0) }
     let mut f = 0
     let mut c = 0
     for i in 0..n {
@@ -70,16 +70,16 @@ fn cargar_mundo(s: str) -> Mundo {
             f = f + 1
             c = 0
         } else {
-            if s[i] == "#" { celdas.set(f * ancho + c, 1) }
+            if s[i] == "#" { cells.set(f * width + c, 1) }
             c = c + 1
         }
     }
-    return Mundo { ancho: ancho, alto: alto, celdas: celdas }
+    return World { width: width, height: height, cells: cells }
 }
 
-fn pared(m: Mundo, mx: i32, my: i32) -> bool {
-    if mx < 0 or my < 0 or mx >= m.ancho or my >= m.alto { return true }
-    return m.celdas.get(my * m.ancho + mx).unwrap_or(1) > 0
+fn wall(m: World, mx: i32, my: i32) -> bool {
+    if mx < 0 or my < 0 or mx >= m.width or my >= m.height { return true }
+    return m.cells.get(my * m.width + mx).unwrap_or(1) > 0
 }
 
 fn absf(x: f64) -> f64 {
@@ -95,19 +95,19 @@ fn rgb(r: i32, g: i32, b: i32) -> i32 {
 # Textura de ladrillo 64x64: mortero oscuro grueso y ladrillos de dos tonos
 # PLANOS (sin ruido por píxel) para que cada columna tenga tramos verticales
 # uniformes: así se agrupan en pocos rects (run-length) y va rápido.
-fn textura_ladrillo() -> Vec<i32> {
+fn brick_texture() -> Vec<i32> {
     let t: Vec<i32> = vec_new()
     for y in 0..64 {
-        let fila = y / 16
-        let desf = (fila % 2) * 16
+        let row = y / 16
+        let desf = (row % 2) * 16
         for x in 0..64 {
             let xx = (x + desf) % 64
-            let junta = (y % 16 < 3) or (xx % 32 < 3)
-            if junta {
+            let joins = (y % 16 < 3) or (xx % 32 < 3)
+            if joins {
                 t.push(rgb(48, 44, 42))              # mortero
             } else {
-                let pieza = (fila + xx / 32) % 2
-                if pieza == 0 {
+                let piece = (row + xx / 32) % 2
+                if piece == 0 {
                     t.push(rgb(176, 72, 52))         # ladrillo claro
                 } else {
                     t.push(rgb(150, 58, 44))         # ladrillo oscuro
@@ -124,36 +124,36 @@ fn main() {
     let NCOL = 320
     let COLW = W / NCOL
 
-    if scar_sdl_abrir(W, H, "SCAR motor — paso 3 (texturas)") != 0 {
+    if scar_sdl_open(W, H, "SCAR motor — paso 3 (texturas)") != 0 {
         print("no se pudo abrir la ventana")
         return
     }
 
-    let mundo = cargar_mundo(texto_mapa())
-    let tex = textura_ladrillo()
+    let world = load_world(map_text())
+    let tex = brick_texture()
 
     let mut px = 2.5
     let mut py = 2.5
     let mut ang = 0.35
-    let plano = 0.66
+    let flat = 0.66
     let vel = 0.06
-    let giro = 0.045
+    let turn = 0.045
 
     # Contador de FPS: cuenta cuadros y cada 0.5s calcula el promedio.
     let mut fps = 0
-    let mut cuadros = 0
-    let mut ultimo_ms = scar_sdl_ticks()
+    let mut frames = 0
+    let mut last_ms = scar_sdl_ticks()
 
-    let mut cerrar = false
-    while cerrar == false {
-        if scar_sdl_eventos() != 0 { cerrar = true }       # 2 = cerró la ventana (X)
-        if scar_sdl_key_down(41) == 1 { cerrar = true }     # ESC
+    let mut close = false
+    while close == false {
+        if scar_sdl_events() != 0 { close = true }       # 2 = cerró la ventana (X)
+        if scar_sdl_key_down(41) == 1 { close = true }     # ESC
 
         let dirx = cos(ang)
         let diry = sin(ang)
 
-        if scar_sdl_key_down(80) == 1 { ang = ang - giro }
-        if scar_sdl_key_down(79) == 1 { ang = ang + giro }
+        if scar_sdl_key_down(80) == 1 { ang = ang - turn }
+        if scar_sdl_key_down(79) == 1 { ang = ang + turn }
 
         let mut mx = 0.0
         let mut my = 0.0
@@ -162,67 +162,67 @@ fn main() {
         if scar_sdl_key_down(4) == 1 { mx = mx + diry * vel  my = my - dirx * vel }
         if scar_sdl_key_down(7) == 1 { mx = mx - diry * vel  my = my + dirx * vel }
 
-        if not pared(mundo, to_i32(px + mx), to_i32(py)) { px = px + mx }
-        if not pared(mundo, to_i32(px), to_i32(py + my)) { py = py + my }
+        if not wall(world, to_i32(px + mx), to_i32(py)) { px = px + mx }
+        if not wall(world, to_i32(px), to_i32(py + my)) { py = py + my }
 
         scar_sdl_clear()
         scar_sdl_draw_rect_color(0, 0, W, H / 2, 30, 30, 48, 255)           # cielo
         scar_sdl_draw_rect_color(0, H / 2, W, H - H / 2, 24, 26, 24, 255)   # piso
 
-        let plano_x = 0.0 - diry * plano
-        let plano_y = dirx * plano
+        let flat_x = 0.0 - diry * flat
+        let flat_y = dirx * flat
 
         for col in 0..NCOL {
             let camx = 2.0 * to_f64(col) / to_f64(NCOL) - 1.0
-            let mut rx = dirx + plano_x * camx
-            let mut ry = diry + plano_y * camx
+            let mut rx = dirx + flat_x * camx
+            let mut ry = diry + flat_y * camx
             if rx == 0.0 { rx = 0.000001 }
             if ry == 0.0 { ry = 0.000001 }
 
-            let mut celx = to_i32(px)
-            let mut cely = to_i32(py)
+            let mut cell_x = to_i32(px)
+            let mut cell_y = to_i32(py)
             let ddx = absf(1.0 / rx)
             let ddy = absf(1.0 / ry)
 
-            let mut pasox = 1
-            let mut pasoy = 1
-            let mut sdx = (to_f64(celx) + 1.0 - px) * ddx
-            let mut sdy = (to_f64(cely) + 1.0 - py) * ddy
-            if rx < 0.0 { pasox = 0 - 1  sdx = (px - to_f64(celx)) * ddx }
-            if ry < 0.0 { pasoy = 0 - 1  sdy = (py - to_f64(cely)) * ddy }
+            let mut step_x = 1
+            let mut step_y = 1
+            let mut sdx = (to_f64(cell_x) + 1.0 - px) * ddx
+            let mut sdy = (to_f64(cell_y) + 1.0 - py) * ddy
+            if rx < 0.0 { step_x = 0 - 1  sdx = (px - to_f64(cell_x)) * ddx }
+            if ry < 0.0 { step_y = 0 - 1  sdy = (py - to_f64(cell_y)) * ddy }
 
-            let mut lado = 0
-            let mut pasos = 0
-            while pasos < 64 {
+            let mut side = 0
+            let mut steps = 0
+            while steps < 64 {
                 if sdx < sdy {
                     sdx = sdx + ddx
-                    celx = celx + pasox
-                    lado = 0
+                    cell_x = cell_x + step_x
+                    side = 0
                 } else {
                     sdy = sdy + ddy
-                    cely = cely + pasoy
-                    lado = 1
+                    cell_y = cell_y + step_y
+                    side = 1
                 }
-                if pared(mundo, celx, cely) { pasos = 999 }
-                pasos = pasos + 1
+                if wall(world, cell_x, cell_y) { steps = 999 }
+                steps = steps + 1
             }
 
             let mut dist = 0.0
-            if lado == 0 {
-                dist = (to_f64(celx) - px + to_f64(1 - pasox) / 2.0) / rx
+            if side == 0 {
+                dist = (to_f64(cell_x) - px + to_f64(1 - step_x) / 2.0) / rx
             } else {
-                dist = (to_f64(cely) - py + to_f64(1 - pasoy) / 2.0) / ry
+                dist = (to_f64(cell_y) - py + to_f64(1 - step_y) / 2.0) / ry
             }
             dist = absf(dist)
             if dist < 0.0001 { dist = 0.0001 }
 
             # columna de la textura según dónde pegó el rayo
             let mut wallx = 0.0
-            if lado == 0 { wallx = py + dist * ry } else { wallx = px + dist * rx }
+            if side == 0 { wallx = py + dist * ry } else { wallx = px + dist * rx }
             wallx = wallx - to_f64(to_i32(wallx))
             let mut texx = to_i32(wallx * 64.0)
-            if lado == 0 and rx > 0.0 { texx = 63 - texx }
-            if lado == 1 and ry < 0.0 { texx = 63 - texx }
+            if side == 0 and rx > 0.0 { texx = 63 - texx }
+            if side == 1 and ry < 0.0 { texx = 63 - texx }
             if texx < 0 { texx = 0 }
             if texx > 63 { texx = 63 }
 
@@ -232,7 +232,7 @@ fn main() {
             # sombra por distancia y por lado
             let mut f = 1.0 - dist * 0.09
             if f < 0.2 { f = 0.2 }
-            if lado == 1 { f = f * 0.7 }
+            if side == 1 { f = f * 0.7 }
 
             let x = col * COLW
 
@@ -267,14 +267,14 @@ fn main() {
         scar_sdl_present()
         scar_sdl_delay(10)
 
-        cuadros = cuadros + 1
-        let ahora = scar_sdl_ticks()
-        if ahora - ultimo_ms >= 500 {
-            fps = cuadros * 1000 / (ahora - ultimo_ms)
-            cuadros = 0
-            ultimo_ms = ahora
+        frames = frames + 1
+        let now_time = scar_sdl_ticks()
+        if now_time - last_ms >= 500 {
+            fps = frames * 1000 / (now_time - last_ms)
+            frames = 0
+            last_ms = now_time
         }
     }
 
-    scar_sdl_cerrar()
+    scar_sdl_close()
 }

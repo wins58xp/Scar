@@ -84,7 +84,7 @@ def near(a, b, rtol, atol=0.0):
 
 def check_value(lines_):
     errors_ = []
-    count_ = {"casos": 0, "resueltos": 0, "singulares_bien": 0, "mc": 0, "propios": 0, "det_exactos": 0}
+    count_ = {"cases": 0, "solved": 0, "singular_ok": 0, "mc": 0, "eigen": 0, "exact_dets": 0}
     M = {}
     case = -1
     for ln in lines_:
@@ -93,18 +93,18 @@ def check_value(lines_):
             continue
         cab = p[0]
         try:
-            if cab == "CASO":
+            if cab == "CASE":
                 case, n, ints_ = int(p[1]), int(p[2]), p[3] == "true"
                 M = {}
-                count_["casos"] += 1
-            elif cab in ("A", "B", "V", "C", "SING", "AM", "BM", "SIM", "HILBERT", "UNOS"):
+                count_["cases"] += 1
+            elif cab in ("A", "B", "V", "C", "SING", "AM", "BM", "SIM", "HILBERT", "ONES"):
                 M[cab] = read_mat(p)
-            elif cab in ("SUMA", "RESTA", "ESCALA", "PROD", "TRANS"):
+            elif cab in ("SUM", "DIFF", "SCALE", "PROD", "TRANS"):
                 a, b, c = M["A"], M["B"], M["C"]
-                esp = {"SUMA": a + b, "RESTA": a - b, "ESCALA": a * -2.5, "PROD": a @ c, "TRANS": c.T}[cab]
+                esp = {"SUM": a + b, "DIFF": a - b, "SCALE": a * -2.5, "PROD": a @ c, "TRANS": c.T}[cab]
                 if not near(read_mat(p), esp, 1e-12):
                     errors_.append("caso %d: %s distinta" % (case, cab))
-            elif cab == "TRAZA":
+            elif cab == "TRACE":
                 if not near(float(p[1]), np.trace(M["A"]), 1e-12) or not near(float(p[3]), np.linalg.norm(M["C"]), 1e-12):
                     errors_.append("caso %d: traza o norma" % case)
             elif cab == "DET":
@@ -112,7 +112,7 @@ def check_value(lines_):
                 a = M["A"]
                 if ints_:
                     ex = exact_det(a)
-                    count_["det_exactos"] += 1
+                    count_["exact_dets"] += 1
                     if ex == 0:
                         if d != 0.0:
                             errors_.append("caso %d: det exacto 0 y dio %r" % (case, d))
@@ -121,7 +121,7 @@ def check_value(lines_):
                 else:
                     if not near(d, np.linalg.det(a), 1e-8 * max(1.0, np.linalg.cond(a) * EPS * 1e6)):
                         errors_.append("caso %d: det %r y numpy da %r" % (case, d, np.linalg.det(a)))
-            elif cab == "RANGO":
+            elif cab == "RANK":
                 ra, rc = int(p[1]), int(p[2])
                 if ints_:
                     ea, ec = exact_range(M["A"]), exact_range(M["C"])
@@ -142,13 +142,13 @@ def check_value(lines_):
                     errors_.append("caso %d: %s resolvió una matriz singular" % (case, cab))
                     continue
                 x = read_mat(p)
-                count_["resueltos"] += 1
+                count_["solved"] += 1
                 res = np.linalg.norm(a @ x - b)
                 if res > 1e-12 * max(1.0, np.linalg.norm(a) * np.linalg.norm(x) + np.linalg.norm(b)) * a.shape[0]:
                     errors_.append("caso %d: %s con residuo %.2e" % (case, cab, res))
                 if not near(x, np.linalg.solve(a, b), 1e-13 * cond * 100, 1e-13 * cond * 100):
                     errors_.append("caso %d: %s distinta de numpy" % (case, cab))
-            elif cab == "SING_RANGO":
+            elif cab == "SING_RANK":
                 s = M["SING"]
                 if int(p[1]) != exact_range(s):
                     errors_.append("caso %d: rango de la singular %s y no %d" % (case, p[1], exact_range(s)))
@@ -158,7 +158,7 @@ def check_value(lines_):
                 if p[1] != "ERR":
                     errors_.append("caso %d: resolvió una matriz singular" % case)
                 else:
-                    count_["singulares_bien"] += 1
+                    count_["singular_ok"] += 1
             elif cab == "MC":
                 if p[1] == "ERR":
                     if np.linalg.matrix_rank(M["AM"]) == M["AM"].shape[1]:
@@ -170,15 +170,15 @@ def check_value(lines_):
                 if not near(x, ref, 1e-12 * cond * cond * 10 + 1e-12, 1e-12 * cond * cond * 10):
                     errors_.append("caso %d: mínimos cuadrados distinto de numpy" % case)
                 count_["mc"] += 1
-            elif cab == "VALORES":
+            elif cab == "VALUES":
                 vals = read_mat(p)[:, 0]
                 ref = np.linalg.eigh(M["SIM"])[0]
                 scale = max(1.0, np.abs(M["SIM"]).max())
                 if not near(vals / scale, ref / scale, 1e-10, 1e-10):
                     errors_.append("caso %d: valores propios %s y no %s" % (case, vals, ref))
-                count_["propios"] += 1
+                count_["eigen"] += 1
                 M["vals"] = vals
-            elif cab == "VECTORES":
+            elif cab == "VECTORS":
                 q = read_mat(p)
                 s = M["SIM"]
                 vals = M["vals"]
@@ -203,37 +203,37 @@ def check_value(lines_):
             elif cab == "NOSIM":
                 if p[1] != "ERR" and not np.allclose(M["A"], M["A"].T):
                     errors_.append("caso %d: propios aceptó una matriz no simétrica" % case)
-            elif cab == "MALCOND":
+            elif cab == "ILL_COND":
                 if p[1] == "ERR":
                     errors_.append("una matriz mal condicionada pero regular dio singular")
                     continue
-                a, b = M["HILBERT"], M["UNOS"]
+                a, b = M["HILBERT"], M["ONES"]
                 x = read_mat(p)
                 if not near(x, np.linalg.solve(a, b), 1e-13 * np.linalg.cond(a) * 100, 1e-13 * np.linalg.cond(a) * 100):
                     errors_.append("mal condicionada resuelta mal")
-                count_["malcond"] = count_.get("malcond", 0) + 1
-            elif cab == "MALCOND_RANGO":
+                count_["ill_cond"] = count_.get("ill_cond", 0) + 1
+            elif cab == "ILL_COND_RANK":
                 n = M["HILBERT"].shape[0]
                 if int(p[1]) != n or float(p[2]) == 0.0 or not near(float(p[2]), np.linalg.det(M["HILBERT"]), 1e-6):
                     errors_.append("mal condicionada: rango %s o determinante %s" % (p[1], p[2]))
-            elif cab == "TEXTO":
+            elif cab == "TEXT":
                 m = read_mat(p)
                 expected_set = [np.array([[1, 2, 3], [4, 5, 6.0]]), np.array([[-1.5, 2000], [0.25, -0.04]]), np.array([[7.0]])]
                 if not any(m.shape == e.shape and near(m, e, 1e-15) for e in expected_set):
                     errors_.append("texto mal leído: " + ln)
-                count_["textos"] = count_.get("textos", 0) + 1
-            elif cab == "TEXTO_MAL":
-                count_["textos_mal"] = count_.get("textos_mal", 0) + (p[2] == "ERR")
+                count_["texts"] = count_.get("texts", 0) + 1
+            elif cab == "BAD_TEXT":
+                count_["bad_texts"] = count_.get("bad_texts", 0) + (p[2] == "ERR")
             elif cab == "ATEXTO":
                 if ln != "ATEXTO 1.00 0.00; 0.00 1.00":
                     errors_.append("a_texto_mat: " + ln)
-            elif cab == "MC_POCAS":
-                count_["mc_pocas"] = 1
+            elif cab == "MC_FEW":
+                count_["mc_few"] = 1
         except (KeyError, ValueError, IndexError) as e:
             errors_.append("línea rara (%s): %s" % (e, ln[:80]))
-    if count_.get("malcond") != 2:
+    if count_.get("ill_cond") != 2:
         errors_.append("faltan las matrices mal condicionadas")
-    if count_.get("textos") != 3 or count_.get("textos_mal") != 3 or count_.get("mc_pocas") != 1:
+    if count_.get("texts") != 3 or count_.get("bad_texts") != 3 or count_.get("mc_few") != 1:
         errors_.append("faltan pruebas de texto o de mínimos cuadrados con pocas ecuaciones: %s" % count_)
     return errors_, count_
 
@@ -255,15 +255,15 @@ def main():
     if errors_:
         print("test_algebra_python: FALLA\n  " + "\n  ".join(errors_[:12]))
         return 1
-    if count_["casos"] != 40 or count_["singulares_bien"] < 25 or count_["resueltos"] < 60:
+    if count_["cases"] != 40 or count_["singular_ok"] < 25 or count_["solved"] < 60:
         print("test_algebra_python: FALLA, poca cobertura", count_)
         return 1
-    for pref in ("PROD ", "DET ", "X ", "MC ", "VALORES ", "VECTORES ", "RANGO "):
+    for pref in ("PROD ", "DET ", "X ", "MC ", "VALUES ", "VECTORS ", "RANK "):
         bad_one = list(lines_)
         for k, l in enumerate(bad_one):
             q = l.split()
             if l.startswith(pref) and q[1] != "ERR":
-                if pref in ("DET ", "RANGO "):
+                if pref in ("DET ", "RANK "):
                     q[1] = repr(float(q[1]) + 1) if pref == "DET " else str(int(q[1]) + 1)
                 else:
                     q[-1] = repr(float(q[-1]) * 1.01 + 0.01)
@@ -274,7 +274,7 @@ def main():
             return 1
     print("test_algebra_python: OK (40 casos: %d sistemas e inversas, %d determinantes exactos, %d singulares "
           "detectadas, %d mínimos cuadrados, %d descomposiciones en valores propios)"
-          % (count_["resueltos"], count_["det_exactos"], count_["singulares_bien"], count_["mc"], count_["propios"]))
+          % (count_["solved"], count_["exact_dets"], count_["singular_ok"], count_["mc"], count_["eigen"]))
     return 0
 
 

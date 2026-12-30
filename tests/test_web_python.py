@@ -3,7 +3,7 @@
     python3 tests/test_web_python.py
 
 Python inventa URLs (a mano y al azar, también estropeadas con caracteres sueltos) y las
-escribe en casos.json. tests/web_python.scar las procesa con lib/web y Python repite todo con
+escribe en cases.json. tests/web_python.scar las procesa con lib/web y Python repite todo con
 urllib.parse:
 
   - urlsplit: esquema, autoridad, ruta, consulta y fragmento (o el error de un [ sin ]);
@@ -215,9 +215,9 @@ def ref_port(netloc):
         if p.isdigit() and p.isascii():
             p = int(p)
         else:
-            raise ValueError("puerto")
+            raise ValueError("port")
         if not (0 <= p <= 65535):
-            raise ValueError("puerto")
+            raise ValueError("port")
     return p
 
 
@@ -308,7 +308,7 @@ def random_cases(rng):
     pairs = [[], [["a", "1"]], [["a", ""]], [["", "v"]], [["a", "1"], ["a", "2"], ["b", "x y"]]]
     for _ in range(80):
         pairs.append([[rng.choice(names_), rng.choice(names_)] for _ in range(rng.randint(1, 5))])
-    return {"urls": urls, "joins": joins, "consultas": qs, "pares": pairs}
+    return {"urls": urls, "joins": joins, "queries": qs, "pairs": pairs}
 
 
 def read_(stdout):
@@ -395,7 +395,7 @@ def make_handler(counters, port_):
             q = up.parse_qs(dest_.partition("?")[2])
             text_ = [("Content-Type", "text/plain")]
             if path_ == "/eco":
-                data_ = json.dumps({"metodo": method_, "destino": dest_, "cabeceras": cab, "cuerpo": body_.hex()}, ensure_ascii=False).encode()
+                data_ = json.dumps({"method": method_, "target": dest_, "headers": cab, "body": body_.hex()}, ensure_ascii=False).encode()
                 lg = len(data_)
                 if method_ == "HEAD":
                     self.wfile.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % lg).encode())
@@ -464,8 +464,8 @@ def client_test(tmp):
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
-            json.dump({"puerto": port_}, f)
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
+            json.dump({"port": port_}, f)
         binary = os.path.join(tmp, "cliente")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/web_client_python.scar", "-o", binary],
                            cwd=ROOT_DIR, capture_output=True, text=True)
@@ -491,14 +491,14 @@ def check_client(got, port_, errors_):
     def echo(k, method_, dest_, ct, cl, auth, one, host, body_ok):
         nonlocal n
         n += 1
-        v = got.get(("ECO", k), "").split(" ")
+        v = got.get(("ECHO", k), "").split(" ")
         if len(v) != 10 or v[0] != "OK" or v[1] != "200":
-            errors_.append(f"ECO {k}: salió {got.get(('ECO', k))!r:.120}")
+            errors_.append(f"ECHO {k}: salió {got.get(('ECHO', k))!r:.120}")
             return
         real = [from_hex(x) for x in v[2:9]]
         expected_ = [method_, dest_, ct, cl, auth, one, host]
         if real != expected_ or not body_ok(bytes.fromhex(v[9])):
-            errors_.append(f"ECO {k}: salió {real} cuerpo {v[9][:40]} y se esperaba {expected_}")
+            errors_.append(f"ECHO {k}: salió {real} cuerpo {v[9][:40]} y se esperaba {expected_}")
 
     def resp(k, code, reason, ct, body_):
         nonlocal n
@@ -516,17 +516,17 @@ def check_client(got, port_, errors_):
             errors_.append(f"RESP {k}: salió {from_hex(v[4:]) if v.startswith('ERR ') else v!r:.100} y se esperaba un error con {contains!r}")
 
     echo(1, "GET", "/eco?a=1&b=dos", "", "", "Bearer abc", "valor ñ", f"127.0.0.1:{port_}", lambda c: c == b"")
-    js = json.dumps({"lugar": "Calama ñ", "mag": 4}, ensure_ascii=False)
+    js = json.dumps({"place": "Calama ñ", "mag": 4}, ensure_ascii=False)
     n += 0
-    v = got.get(("ECO", 2), "").split(" ")
+    v = got.get(("ECHO", 2), "").split(" ")
     n += 1
     try:
         body_ = bytes.fromhex(v[9])
         if v[:2] != ["OK", "200"] or from_hex(v[2]) != "POST" or from_hex(v[4]) != "application/json" \
-                or from_hex(v[5]) != str(len(body_)) or json.loads(body_.decode()) != {"lugar": "Calama ñ", "mag": 4}:
-            errors_.append(f"ECO 2: salió {got.get(('ECO', 2))!r:.150}")
+                or from_hex(v[5]) != str(len(body_)) or json.loads(body_.decode()) != {"place": "Calama ñ", "mag": 4}:
+            errors_.append(f"ECHO 2: salió {got.get(('ECHO', 2))!r:.150}")
     except Exception as e:
-        errors_.append(f"ECO 2: {e}: {got.get(('ECO', 2))!r:.100}")
+        errors_.append(f"ECHO 2: {e}: {got.get(('ECHO', 2))!r:.100}")
     form = b"nombre=Ana+Mar%C3%ADa&x%26y=1%2B1%3D2"
     echo(3, "POST", "/eco", "application/x-www-form-urlencoded", str(len(form)), "", "", f"127.0.0.1:{port_}", lambda c: c == form)
     echo(4, "PUT", "/eco", "", "4", "", "", f"127.0.0.1:{port_}", lambda c: c == b"hola")
@@ -552,8 +552,8 @@ def check_client(got, port_, errors_):
     for k, data_ in ((22, BIG), (23, BINARY)):
         n += 1
         expected_ = f"{len(data_)} {sha(data_).hexdigest()}"
-        if got.get(("GRANDE", k)) != expected_:
-            errors_.append(f"GRANDE {k}: salió {got.get(('GRANDE', k))!r:.100} y se esperaba {expected_!r:.100}")
+        if got.get(("LARGE", k)) != expected_:
+            errors_.append(f"LARGE {k}: salió {got.get(('LARGE', k))!r:.100} y se esperaba {expected_!r:.100}")
     n += 1
     if got.get(("JSON", 24)) != f"{h('ñ😀')} 1 true":
         errors_.append(f"JSON 24: salió {got.get(('JSON', 24))!r:.100}")
@@ -581,7 +581,7 @@ def main():
             print("la copia fija de urllib no coincide con el urllib instalado:", bad_list[:5])
             return 1
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/web_python.scar", "-o", binary],
@@ -631,12 +631,12 @@ def main():
             expected_ = ref
         equal("UNIR", k, h(expected_), (base, ref))
 
-    for k, q in enumerate(cases["consultas"]):
+    for k, q in enumerate(cases["queries"]):
         for et, empty in (("QSV", True), ("QSN", False)):
             expected_ = "".join(h(a) + ":" + h(b) + "," for a, b in up.parse_qsl(q, keep_blank_values=empty))
             equal(et, k, expected_, q)
 
-    for k, ps in enumerate(cases["pares"]):
+    for k, ps in enumerate(cases["pairs"]):
         equal("QSA", k, h(up.urlencode([tuple(p) for p in ps])), ps)
 
     with tempfile.TemporaryDirectory() as tmp2:

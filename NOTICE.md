@@ -23,7 +23,7 @@ librería `scarsyzygy` (`native/scarsyzygy.c`).
 
 ## Fuentes DejaVu
 
-`native/scarfuente.h` y `native/scarfuente_mono.h`: los caracteres de DejaVu
+`native/scarfont.h` y `native/scarfont_mono.h`: los caracteres de DejaVu
 Sans y DejaVu Sans Mono, ya dibujados en píxeles, que usa la interfaz gráfica.
 
 - https://dejavu-fonts.github.io/

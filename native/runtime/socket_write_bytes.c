@@ -6,13 +6,13 @@ static Result_i32 scar_socket_write_bytes@@SUF@@(ScarSocket __scar_h, @@VEC@@ v)
     while (sent_n < (size_t)v.len) {
         ssize_t k = SCAR_BLOCKING(send(sock, b + sent_n, (size_t)v.len - sent_n, MSG_NOSIGNAL));
         if (k < 0) {
-            @@SOLTAR@@
+            @@RELEASE@@
             char* err = scar_aprintf(SCAR_TR("write error: %s", "error de escritura: %s"), strerror(errno));
             return Result_i32_Err(err);
         }
         sent_n += (size_t)k;
     }
-    @@SOLTAR@@
+    @@RELEASE@@
     return Result_i32_Ok(v.len);
 }
 

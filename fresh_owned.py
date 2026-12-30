@@ -540,13 +540,13 @@ class _ConsumeFinder:
                     changed = True
         return self.result
 
-    def _consume(self, found, k, node, que):
+    def _consume(self, found, k, node, what):
         """`k` se consume en algún camino (`que`: cómo, para el mensaje)."""
         found.add(k)
         line = getattr(node, "line", None)
         where = tr(f" (line {line})",
             f" (línea {line})") if line else ""
-        self.reasons[self._current].setdefault(k, f"{que}{where}")
+        self.reasons[self._current].setdefault(k, f"{what}{where}")
 
     def _param_of(self, expr, alias):
         if isinstance(expr, Ident):
@@ -557,11 +557,11 @@ class _ConsumeFinder:
     # (`match p { Pt(q) => ... }`, paso 2b de la 2.7) es una vista de adentro
     # de p: llevárselo (guardarlo, devolverlo, pasarlo a quien se lo queda) se
     # lleva una parte de p, como `let s = p.campo`. Va en `alias` con la clave
-    # ("dato", nombre) -> (índice de p, tipo del dato), así sigue los scopes.
+    # ("payload", nombre) -> (índice de p, tipo del dato), así sigue los scopes.
     @staticmethod
     def _payload_of(expr, alias):
         if isinstance(expr, Ident):
-            return alias.get(("dato", expr.name))
+            return alias.get(("payload", expr.name))
         return None
 
     def _root_param(self, e, alias):
@@ -672,10 +672,10 @@ class _ConsumeFinder:
                 # `let r = q` con q un dato ligado de p: r se lleva ese dato
                 self._consume(found, d[0], stmt, tr(f"takes data of '{self._names.get(d[0])}' with `let {stmt.name} = {stmt.expr.name}`",
                     f"`let {stmt.name} = {stmt.expr.name}` se lleva un dato de '{self._names.get(d[0])}'"))
-            alias.pop(("dato", stmt.name), None)
+            alias.pop(("payload", stmt.name), None)
             view = self._param_view(stmt.expr, alias)
             if view is not None:
-                alias[("dato", stmt.name)] = view
+                alias[("payload", stmt.name)] = view
             k = self._param_of(stmt.expr, alias)
             if k is not None:
                 alias[stmt.name] = k  # `let x = p`: x es p
@@ -959,14 +959,14 @@ class _BorrowFinder:
                 for p, i in idx.items():
                     self._keep(name, i, None, tr("it is an export fn", "es una export fn"))
 
-    def _keep(self, fn, k, node, que):
+    def _keep(self, fn, k, node, what):
         if k in self.consumed_set[fn]:
             return False
         self.consumed_set[fn].add(k)
         line = getattr(node, "line", None)
         where = tr(f" (line {line})",
             f" (línea {line})") if line else ""
-        self.reasons[fn].setdefault(k, f"{que}{where}")
+        self.reasons[fn].setdefault(k, f"{what}{where}")
         return True
 
     def lends(self, callee, j):
@@ -992,8 +992,8 @@ class _BorrowFinder:
         return {name: frozenset(i for i in idx.values() if i not in self.consumed_set[name])
                 for name, idx in self.candidates.items()}
 
-    def _mark(self, k, node, que):
-        if self._keep(self._current, k, node, que):
+    def _mark(self, k, node, what):
+        if self._keep(self._current, k, node, what):
             self._changed = True
 
     def _call_args(self, expr):
@@ -1076,7 +1076,7 @@ class _BorrowFinder:
         if isinstance(node, (IfStmt, WhileStmt)):
             self._visit(node.cond, True, node)
             for k, v in vars(node).items():
-                if k not in ("cond", "line", "col", "lent_vars"):
+                if k not in ("cond", "line", "col", "lent_vars", "mut_places", "serial"):
                     self._visit(v, False, node)
             return
         if not isinstance(node, Node):
@@ -1086,7 +1086,7 @@ class _BorrowFinder:
 
     def _reason(self, name, parent):
         if isinstance(parent, ReturnStmt):
-            return f"devuelve '{name}'"
+            return tr(f"returns '{name}'", f"devuelve '{name}'")
         if isinstance(parent, LetStmt):
             return tr(f"stores it in the variable '{parent.name}'",
                 f"lo guarda en la variable '{parent.name}'")
@@ -1143,6 +1143,13 @@ class _FixedFinder:
         for name, decl in self.fns.items():
             self.fixed_vecs[name] = {i for i in borrowed.get(name, ())
                                 if getattr(decl.params[i].type_ann, "name", None) == "Vec"}
+        # las task que reciben un pedazo para escribir (lend.py): la misma pregunta, por ese parámetro
+        self.tasks = frozenset(it.name for it in items if isinstance(it, FnDecl) and it.is_task and it.mut_params)
+        for it in items:
+            if isinstance(it, FnDecl) and it.name in self.tasks:
+                self.fns[it.name] = it
+                self.reasons[it.name] = {}
+                self.fixed_vecs[it.name] = {j for j in it.mut_params if getattr(it.params[j].type_ann, "name", None) == "Vec"}
 
     def run(self):
         change = True
@@ -1158,11 +1165,11 @@ class _FixedFinder:
                 change = change or self._changed
         return {name: frozenset(v) for name, v in self.fixed_vecs.items()}
 
-    def _drop(self, k, node, que):
+    def _drop(self, k, node, what):
         if k in self.fixed_vecs[self._current]:
             self.fixed_vecs[self._current].discard(k)
             line = getattr(node, "line", None)
-            self.reasons[self._current].setdefault(k, que + (tr(f" (line {line})",
+            self.reasons[self._current].setdefault(k, what + (tr(f" (line {line})",
                 f" (línea {line})") if line else ""))
             self._changed = True
 
@@ -1171,14 +1178,14 @@ class _FixedFinder:
             k = self._idx.get(node.name)
             if k is not None and not ok and k in self.fixed_vecs[self._current]:
                 if isinstance(parent, MethodCall):
-                    que = tr(f"calls .{parent.method}() on it", f"le hace .{parent.method}()")
+                    what = tr(f"calls .{parent.method}() on it", f"le hace .{parent.method}()")
                 elif isinstance(parent, Call) and isinstance(parent.callee, Ident):
-                    que = tr(f"passes it to {parent.callee.name}(), which may change its length",
+                    what = tr(f"passes it to {parent.callee.name}(), which may change its length",
                         f"se lo pasa a {parent.callee.name}(), que puede cambiarle el largo")
                 else:
-                    que = tr("uses it in a way that may change its length",
+                    what = tr("uses it in a way that may change its length",
                              "lo usa de una forma que puede cambiarle el largo")
-                self._drop(k, parent if parent is not None else node, que)
+                self._drop(k, parent if parent is not None else node, what)
             return
         if node is None or isinstance(node, (str, int, float, bool)):
             return
@@ -1205,8 +1212,14 @@ class _FixedFinder:
         if isinstance(node, LendStmt):   # prestar no cambia el largo de nada: solo lo que hace el bloque
             self._visit(node.then_block, False, node)
             return
+        if isinstance(node, (LetStmt, ForStmt)):
+            name = node.name if isinstance(node, LetStmt) else node.var
+            k = self._idx.get(name) if isinstance(name, str) else None
+            if k is not None:
+                self._drop(k, node, tr(f"declares another variable '{name}' with the same name",
+                                       f"declara otra variable '{name}' con el mismo nombre"))
         if isinstance(node, Call):
-            if isinstance(node.callee, Ident) and node.callee.name in self.fns:
+            if isinstance(node.callee, Ident) and node.callee.name in self.fns and node.callee.name not in self.tasks:
                 for j, a in enumerate(node.args):
                     self._visit(a, j in self.fixed_vecs.get(node.callee.name, ()), node)
                 return
@@ -1224,16 +1237,19 @@ class _FixedFinder:
             self._visit(h, False, node)
 
 
-def resolve_fixed_vecs(items, borrowed, reasons=None):
+def resolve_fixed_vecs(items, borrowed, reasons=None, tasks=None):
     """nombre -> frozenset de los índices de los parámetros Vec prestados que la
     fn nunca agranda ni achica: a esos se les puede pasar un pedazo v[a..b].
     `prestados`: lo que dio resolve_contenedores_prestados. Si se pasa `motivos`,
-    se llena con nombre -> {índice: por qué ese parámetro puede cambiar de largo}."""
+    se llena con nombre -> {índice: por qué ese parámetro puede cambiar de largo}. Si se pasa `tasks`, ahí van las
+    task que reciben un pedazo para escribir."""
     f = _FixedFinder(items, borrowed)
     r = f.run()
     if reasons is not None:
         reasons.update(f.reasons)
-    return r
+    if tasks is not None:
+        tasks.update((name, r[name]) for name in f.tasks)
+    return {name: v for name, v in r.items() if name not in f.tasks}
 
 
 def resolve_borrowed_containers(items, builtins, reasons=None):

@@ -48,15 +48,15 @@ def generate_():
     css = sorted(mc.CSS4_COLORS.items())
     assert len(css) == 148
     out.append("# --- nombres de CSS ---\n")
-    out.append("fn _css_nombre(i: i32) -> str {")
+    out.append("fn _css_name(i: i32) -> str {")
     for i, (n, _) in enumerate(css):
         out.append(f'    if i == {i} {{\n        return "{n}"\n    }}')
     out.append('    return ""\n}\n')
-    out.append(vec("_css_valores", [rgb24(h) for _, h in css]))
-    out.append("fn _css_valor(i: i32) -> i32 {\n    let v = _css_valores()\n    return v.get(i).unwrap_or(0)\n}\n")
-    out.append("fn _css_busca(nombre: str) -> i32 {")
+    out.append(vec("_css_values", [rgb24(h) for _, h in css]))
+    out.append("fn _css_value(i: i32) -> i32 {\n    let v = _css_values()\n    return v.get(i).unwrap_or(0)\n}\n")
+    out.append("fn _css_finds(name: str) -> i32 {")
     for n, h in css:
-        out.append(f'    if nombre == "{n}" {{\n        return {rgb24(h)}\n    }}')
+        out.append(f'    if name == "{n}" {{\n        return {rgb24(h)}\n    }}')
     out.append("    return 0 - 1\n}\n")
 
     out.append("# --- paletas de colores distintos ---\n")
@@ -66,11 +66,11 @@ def generate_():
     cats.append(("okabe_ito", [rgb24(h) for h in OKABE_ITO]))
     for n, v in cats:
         out.append(vec("_cat_" + n, v))
-    out.append("fn _cat(nombre: str) -> Vec<i32> {")
+    out.append("fn _cat(name: str) -> Vec<i32> {")
     for n, _ in cats:
-        out.append(f'    if nombre == "{n}" {{\n        return _cat_{n}()\n    }}')
-    out.append("    let vacio: Vec<i32> = vec_new()\n    return vacio\n}\n")
-    out.append("fn _cat_nombre(i: i32) -> str {")
+        out.append(f'    if name == "{n}" {{\n        return _cat_{n}()\n    }}')
+    out.append("    let empty: Vec<i32> = vec_new()\n    return empty\n}\n")
+    out.append("fn _cat_name(i: i32) -> str {")
     for i, (n, _) in enumerate(cats):
         out.append(f'    if i == {i} {{\n        return "{n}"\n    }}')
     out.append('    return ""\n}\n')
@@ -84,11 +84,11 @@ def generate_():
             r, g, b, _ = cm((i + 0.5) / 256, bytes=True)
             v.append((int(r) << 16) | (int(g) << 8) | int(b))
         out.append(vec("_lut_" + n, v, 10))
-    out.append("fn _lut(nombre: str) -> Vec<i32> {")
+    out.append("fn _lut(name: str) -> Vec<i32> {")
     for n, _ in MAPS:
-        out.append(f'    if nombre == "{n}" {{\n        return _lut_{n}()\n    }}')
-    out.append("    let vacio: Vec<i32> = vec_new()\n    return vacio\n}\n")
-    out.append("fn _lut_nombre(i: i32) -> str {")
+        out.append(f'    if name == "{n}" {{\n        return _lut_{n}()\n    }}')
+    out.append("    let empty: Vec<i32> = vec_new()\n    return empty\n}\n")
+    out.append("fn _lut_name(i: i32) -> str {")
     for i, (n, _) in enumerate(MAPS):
         out.append(f'    if i == {i} {{\n        return "{n}"\n    }}')
     out.append('    return ""\n}\n')

@@ -108,10 +108,10 @@ no se comparan enteros: se comparan sus campos o sus elementos, o se miran con `
 
 ```scar
 fn main() {
-    let edad = 20
-    let con_permiso = false
-    print(edad >= 18 and not con_permiso)
-    print(edad < 18 or con_permiso)
+    let age = 20
+    let with_permission = false
+    print(age >= 18 and not with_permission)
+    print(age < 18 or with_permission)
 }
 ```
 
@@ -125,9 +125,9 @@ De bits, sobre enteros: `&` (y), `|` (o), `^` (o exclusivo), `<<` y `>>`
 
 ```scar
 fn main() {
-    let palabra = 305419896          # 0x12345678
-    print((palabra >> 24) & 255)     # el byte más alto
-    print(palabra & 15)              # los 4 bits más bajos
+    let word = 305419896          # 0x12345678
+    print((word >> 24) & 255)     # el byte más alto
+    print(word & 15)              # los 4 bits más bajos
     print(1 << 10)
 }
 ```
@@ -173,11 +173,11 @@ fn main() {
 
 ```scar
 fn main() {
-    let poblacion: i64 = 8000000000
-    print(poblacion * 3)
+    let population: i64 = 8000000000
+    print(population * 3)
     let n = 5
-    print(poblacion + n)                  # el i32 se amplía solo
-    print(to_i32(poblacion / 1000000))
+    print(population + n)                  # el i32 se amplía solo
+    print(to_i32(population / 1000000))
 }
 ```
 
@@ -201,8 +201,8 @@ fn main() {
     print(a + b)                        # en f32
     print(0.1 + 0.2)                    # en f64
     print(a * 3, a / 3.0, a < 0.5)
-    let ancho: f64 = a                  # un f32 pasa solo a f64
-    print(ancho)
+    let width: f64 = a                  # un f32 pasa solo a f64
+    print(width)
     print(to_f32(7), to_f32(2.5))
 }
 ```
@@ -220,7 +220,12 @@ Las reglas son las mismas de los otros números:
 - Un número escrito toma el tipo que se espera: `let a: f32 = 0.1` guarda el
   `f32` más cercano a 0,1. También en una cuenta: en `a * 3` y en `a < 0.5`,
   con `a` un `f32`, el `3` y el `0.5` son `f32`. Uno entero tiene que caber
-  exacto (un `f32` guarda enteros exactos solo hasta 16777216).
+  exacto (un `f32` guarda enteros exactos solo hasta 16777216). Lo mismo una
+  cuenta hecha solo de números escritos (`let h: f32 = 0.0416667 / 24.0` se
+  calcula en `f32`), un `if` que da uno (`a * (if c { 1.0 } else { 0.5 })`) y
+  los números de un arreglo junto a un `f32` (`[0.0, a]` es un `Vec<f32>`). Una
+  cuenta entre dos enteros no: `1 / 2` es 0, y pasarla a `f32` cambiaría lo
+  que vale.
 - Un `f32` pasa solo a `f64`, porque no se pierde nada. Una cuenta entre un
   `f32` y un `f64` da `f64`.
 - Al revés hay que pedirlo: `to_f32(x)` redondea un `f64` al `f32` más
@@ -254,12 +259,12 @@ parte que un `Vec<i32>`.
 
 ```scar
 fn main() {
-    let rojo: u8 = 200
-    print(rojo + 55, rojo / 3, rojo >> 4, rojo & 15)
-    let total: i32 = rojo               # un u8 pasa solo a i32
+    let red: u8 = 200
+    print(red + 55, red / 3, red >> 4, red & 15)
+    let total: i32 = red               # un u8 pasa solo a i32
     print(total * 1000)
     print(to_u8(65), to_u8(99.9))
-    print(wrapping_add(rojo, 100), wrapping_sub(to_u8(3), 5))
+    print(wrapping_add(red, 100), wrapping_sub(to_u8(3), 5))
     let pixel: Vec<u8> = [255, 128, 0, 255]
     print(pixel, pixel.len())
 }
@@ -275,8 +280,8 @@ fn main() {
 
 Las reglas son las de los otros enteros:
 
-- Un número escrito toma el tipo que se espera (`let rojo: u8 = 200`) o el del
-  `u8` que tiene al lado (`rojo + 55`). Tiene que caber: `let b: u8 = 300` es un
+- Un número escrito toma el tipo que se espera (`let red: u8 = 200`) o el del
+  `u8` que tiene al lado (`red + 55`). Tiene que caber: `let b: u8 = 300` es un
   error del compilador.
 - Una cuenta entre dos `u8` da `u8`. Pasarse de 255, o bajar de 0 al restar, es
   un **panic**, igual que pasarse del máximo de un `i32`. Cuando lo que quieres
@@ -327,13 +332,13 @@ estado de un generador de números al azar son 32 bits sin signo: `u32`, de 0 a
 ```scar
 fn main() {
     let color: u32 = 4294934528            # 0xFFFF8000: alfa 255, naranja
-    let rojo = (color >> 16) & 255
-    print(color, rojo, color & 16777215)
-    let grande: i64 = color                # un u32 pasa solo a i64 y a f64
-    print(grande * 2)
+    let red = (color >> 16) & 255
+    print(color, red, color & 16777215)
+    let large: i64 = color                # un u32 pasa solo a i64 y a f64
+    print(large * 2)
     let mut h: u32 = 2166136261            # el hash FNV-1a de "hola"
-    let texto: Vec<u8> = [104, 111, 108, 97]
-    for b in texto {
+    let text: Vec<u8> = [104, 111, 108, 97]
+    for b in text {
         h = wrapping_mul(h ^ b, 16777619)
     }
     print(h)
@@ -367,19 +372,19 @@ diferencia: no hay un entero más ancho donde quepa entero.
 
 ```scar
 fn main() {
-    let tope: u64 = 18446744073709551615   # el máximo: 0xFFFFFFFFFFFFFFFF
-    let mitad = 9223372036854775808        # no cabe en un i64: ya es u64
-    print(tope - mitad, mitad >> 62)
-    let tamano: u64 = 5000000000           # un archivo de 5 GB
-    let bloques: u32 = 4096
-    print(tamano / bloques)                # un u32 pasa solo a u64
+    let max_cap: u64 = 18446744073709551615   # el máximo: 0xFFFFFFFFFFFFFFFF
+    let half = 9223372036854775808        # no cabe en un i64: ya es u64
+    print(max_cap - half, half >> 62)
+    let size: u64 = 5000000000           # un archivo de 5 GB
+    let blocks: u32 = 4096
+    print(size / blocks)                # un u32 pasa solo a u64
     let mut h: u64 = 14695981039346656037  # el hash FNV-1a de 64 bits de "hola"
-    let texto: Vec<u8> = [104, 111, 108, 97]
-    for b in texto {
+    let text: Vec<u8> = [104, 111, 108, 97]
+    for b in text {
         h = wrapping_mul(h ^ b, 1099511628211)
     }
     print(h)
-    print(to_i64(tamano) * -1)             # a un i64, revisado: es un panic si no cabe
+    print(to_i64(size) * -1)             # a un i64, revisado: es un panic si no cabe
 }
 ```
 
@@ -409,14 +414,14 @@ sensores entregan lo mismo: `i16`, de -32.768 a 32.767. Las reglas son las de
 
 ```scar
 fn main() {
-    let muestra: i16 = -32768              # el mínimo: el pico negativo de un WAV
+    let sample: i16 = -32768              # el mínimo: el pico negativo de un WAV
     let byte: u8 = 200
     let x: i16 = byte                      # un u8 pasa solo a i16
-    print(muestra + 1, x * -100, muestra >> 8)
-    let suma: i32 = to_i32(muestra) * 2    # para pasarse del rango, a i32 antes
-    print(suma, abs(to_i16(-300)), to_i16(1234.9))
-    let onda: Vec<i16> = [1000, -2000, 3000, -4000]
-    print(onda.sum(), onda.len(), onda[1..3].sum())
+    print(sample + 1, x * -100, sample >> 8)
+    let total_sum: i32 = to_i32(sample) * 2    # para pasarse del rango, a i32 antes
+    print(total_sum, abs(to_i16(-300)), to_i16(1234.9))
+    let wave: Vec<i16> = [1000, -2000, 3000, -4000]
+    print(wave.sum(), wave.len(), wave[1..3].sum())
 }
 ```
 
@@ -438,9 +443,9 @@ fn main() {
     let q = to_i8(27)
     let r: i16 = p                         # un i8 pasa solo a i16
     print(p + q, r * 300, -q, p >> 2)
-    let pesos: Vec<i8> = [127, -128, 5]
+    let weights: Vec<i8> = [127, -128, 5]
     let acc: Vec<i16> = [1000, 1000, 1000]
-    acc.accumulate(pesos, 2)
+    acc.accumulate(weights, 2)
     print(acc)
 }
 ```
@@ -539,15 +544,15 @@ de con qué lo corras.
 Un número que significa algo merece un nombre. `const` se lo da, fuera de las funciones:
 
 ```scar
-const LADO = 8
-const CASILLAS = LADO * LADO
+const SIDE = 8
+const SQUARES = SIDE * SIDE
 const GAMMA: f32 = 2.2
-const SALUDO = "Tablero de " + "ajedrez"
+const GREETING = "Tablero de " + "ajedrez"
 
 fn main() {
-    print(SALUDO, LADO, "x", LADO, "=", CASILLAS, "casillas")
-    for col in 0..LADO {
-        if col == LADO - 1 { print("última columna:", col) }
+    print(GREETING, SIDE, "x", SIDE, "=", SQUARES, "casillas")
+    for col in 0..SIDE {
+        if col == SIDE - 1 { print("última columna:", col) }
     }
 }
 ```
@@ -560,20 +565,20 @@ Tablero de ajedrez 8 x 8 = 64 casillas
 - Una constante se calcula **al compilar**: usarla cuesta lo mismo que escribir el número. Si la
   cuenta no da (un desborde, una división por cero), el programa no compila.
 - Su valor es un número, un texto o un `bool`, u otra constante, y las cuentas entre ellos. No puede
-  llamar a funciones, salvo las conversiones entre números (`to_f32(LADO)`).
-- Van en cualquier orden: `CASILLAS` podría estar antes que `LADO`.
-- Tiene el tipo que tendría un `let`: `LADO` es `i32`. Se anota cuando quieres otro, como en `GAMMA`.
-  Y ese tipo no cambia: un `8` escrito sirve como `u8`, pero `LADO` no; se convierte
-  (`to_u8(LADO)`) o se declara `const LADO: u8 = 8`.
+  llamar a funciones, salvo las conversiones entre números (`to_f32(SIDE)`).
+- Van en cualquier orden: `SQUARES` podría estar antes que `SIDE`.
+- Tiene el tipo que tendría un `let`: `SIDE` es `i32`. Se anota cuando quieres otro, como en `GAMMA`.
+  Y ese tipo no cambia: un `8` escrito sirve como `u8`, pero `SIDE` no; se convierte
+  (`to_u8(SIDE)`) o se declara `const SIDE: u8 = 8`.
 - Una variable, un parámetro o la variable de un `for` no pueden llamarse como una constante del
   archivo: la taparían sin que se note.
 
 ```scar-error
-const LADO = 8
+const SIDE = 8
 
 fn main() {
-    let LADO = 10
-    print(LADO)
+    let SIDE = 10
+    print(SIDE)
 }
 ```
 

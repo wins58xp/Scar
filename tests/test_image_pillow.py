@@ -95,29 +95,29 @@ def main():
                 f.write(bmp_by_hand(w, h, px, bpp, comp, masks, dib, from_top))
             expected_[name_] = (w, h, [argb(r, g, b, a) for row in px for (r, g, b, a) in row])
 
-        by_hand("abajo_arriba_7x3.bmp", 7, 3, 24, 0, from_top=True, alpha=False)
+        by_hand("bottom_up_7x3.bmp", 7, 3, 24, 0, from_top=True, alpha=False)
         # máscaras en el orden RGBA (no el BGRA de siempre), con alfa
-        by_hand("mascaras_alfa_5x5.bmp", 5, 5, 32, 3,
+        by_hand("masks_alpha_5x5.bmp", 5, 5, 32, 3,
                masks=(0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000), dib=108)
-        by_hand("v5_alfa_3x3.bmp", 3, 3, 32, 3,
+        by_hand("v5_alpha_3x3.bmp", 3, 3, 32, 3,
                masks=(0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000), dib=124)
 
         # los que tienen que dar Err
-        with open(os.path.join(dir, "mascaras_565_4x4.bmp"), "wb") as f:
+        with open(os.path.join(dir, "masks_565_4x4.bmp"), "wb") as f:
             cab = struct.pack("<IiiHHIIiiII", 40, 4, 4, 1, 16, 3, 32, 2835, 2835, 0, 0)
             cab += struct.pack("<III", 0xF800, 0x07E0, 0x001F)
             f.write(b"BM" + struct.pack("<IHHI", 14 + len(cab) + 32, 0, 0, 14 + len(cab)) + cab + b"\0" * 32)
-        expected_["mascaras_565_4x4.bmp"] = "ERR"
-        Image.new("P", (4, 4)).save(os.path.join(dir, "paleta_4x4.bmp"))
-        expected_["paleta_4x4.bmp"] = "ERR"
+        expected_["masks_565_4x4.bmp"] = "ERR"
+        Image.new("P", (4, 4)).save(os.path.join(dir, "palette_4x4.bmp"))
+        expected_["palette_4x4.bmp"] = "ERR"
         with open(os.path.join(dir, "rgb_17x9.bmp"), "rb") as f:
             int_ = f.read()
-        with open(os.path.join(dir, "cortado.bmp"), "wb") as f:
+        with open(os.path.join(dir, "truncated.bmp"), "wb") as f:
             f.write(int_[:len(int_) - 40])
-        expected_["cortado.bmp"] = "ERR"
-        with open(os.path.join(dir, "texto.bmp"), "w") as f:
+        expected_["truncated.bmp"] = "ERR"
+        with open(os.path.join(dir, "text.bmp"), "w") as f:
             f.write("hola, esto no es una imagen\n")
-        expected_["texto.bmp"] = "ERR"
+        expected_["text.bmp"] = "ERR"
         with open(os.path.join(dir, "rle_4x4.bmp"), "wb") as f:
             cab = struct.pack("<IiiHHIIiiII", 40, 4, 4, 1, 24, 1, 0, 2835, 2835, 0, 0)
             f.write(b"BM" + struct.pack("<IHHI", 14 + len(cab), 0, 0, 14 + len(cab)) + cab)
@@ -140,7 +140,7 @@ def main():
         scene = None
         for line_ in r.stdout.splitlines():
             p = line_.split(" ")
-            if p[0] == "LEE":
+            if p[0] == "READ":
                 name_, w, h, buf = p[1], int(p[2]), int(p[3]), p[4]
                 seen_set.add(name_)
                 obtained = [int(buf[i:i + 8], 16) for i in range(0, len(buf), 8)]
@@ -158,7 +158,7 @@ def main():
                 n += 1
                 if expected_.get(p[1]) != "ERR":
                     bad_list.append(f"{p[1]}: dio Err ({' '.join(p[2:])}) y tenía que leerse")
-            elif p[0] == "ESCENA":
+            elif p[0] == "SCENE":
                 w, h, buf = int(p[1]), int(p[2]), p[3]
                 scene = (w, h, [int(buf[i:i + 8], 16) for i in range(0, len(buf), 8)])
         missing = set(expected_) - seen_set

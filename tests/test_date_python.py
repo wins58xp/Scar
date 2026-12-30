@@ -72,20 +72,20 @@ def main():
         p = line_.split(" ")
         etq = p[0]
         count_[etq] = count_.get(etq, 0) + 1
-        if etq == "DIA":
+        if etq == "DAY":
             d = int(p[1])
             esp = date.fromordinal(d + 719163)
-            equal(f"DIA {d}", tuple(int(x) for x in p[2:5]), (esp.year, esp.month, esp.day))
-            equal(f"DIA {d} semana", int(p[8]), (esp.weekday() + 1) % 7)
-            equal(f"DIA {d} del año", int(p[9]), esp.timetuple().tm_yday)
-            equal(f"DIA {d} vuelta", int(p[10]), d)
-        elif etq == "SEG":
+            equal(f"DAY {d}", tuple(int(x) for x in p[2:5]), (esp.year, esp.month, esp.day))
+            equal(f"DAY {d} semana", int(p[8]), (esp.weekday() + 1) % 7)
+            equal(f"DAY {d} del año", int(p[9]), esp.timetuple().tm_yday)
+            equal(f"DAY {d} vuelta", int(p[10]), d)
+        elif etq == "SECS":
             s = int(p[1])
             esp = utc_of(s)
-            equal(f"SEG {s}", tuple(int(x) for x in p[2:8]),
+            equal(f"SECS {s}", tuple(int(x) for x in p[2:8]),
                   (esp.year, esp.month, esp.day, esp.hour, esp.minute, esp.second))
-            equal(f"SEG {s} vuelta", int(p[8]), s)
-            equal(f"SEG {s} iso", p[9], f"{esp.year:04d}-{esp.month:02d}-{esp.day:02d}T{esp:%H:%M:%S}Z")
+            equal(f"SECS {s} vuelta", int(p[8]), s)
+            equal(f"SECS {s} iso", p[9], f"{esp.year:04d}-{esp.month:02d}-{esp.day:02d}T{esp:%H:%M:%S}Z")
         elif etq == "FMT":
             s = int(p[1])
             esp = utc_of(s)
@@ -133,15 +133,15 @@ def main():
                                                                 or timezone.utc).timestamp()))
         elif etq == "ISOMAL":
             equal(f"ISOMAL {p[1]}", p[2], "true")
-        elif etq == "MES":
+        elif etq == "MONTH":
             a, m, d = (int(x) for x in p[1:4])
             k = int(p[7])
             total = a * 12 + (m - 1) + k
             na, nm = total // 12, total % 12 + 1
             last = (date(na + (nm == 12), nm % 12 + 1, 1) - timedelta(days=1)).day
-            equal(f"MES {a}-{m}-{d} + {k}", tuple(int(x) for x in p[8:11]), (na, nm, min(d, last)))
+            equal(f"MONTH {a}-{m}-{d} + {k}", tuple(int(x) for x in p[8:11]), (na, nm, min(d, last)))
 
-    missing = [e for e in ("DIA", "SEG", "FMT", "LOC", "INST", "ISO", "ISOMAL", "MES") if count_.get(e, 0) == 0]
+    missing = [e for e in ("DAY", "SECS", "FMT", "LOC", "INST", "ISO", "ISOMAL", "MONTH") if count_.get(e, 0) == 0]
     if bad_list or missing:
         for m in bad_list[:15]:
             print("  ", m)

@@ -345,12 +345,6 @@ def fmt_f32(v):
     return o + "e%s%02d" % ("-" if exp10 < 0 else "+", abs(exp10))
 
 
-def moved_message(name):
-    """El panic de usar una variable que una vuelta anterior del loop
-    movió (el mismo texto en el intérprete y en el nativo)."""
-    return tr(f"'{name}' was already moved in an earlier iteration of the loop",
-        f"'{name}' ya se movió en una vuelta anterior del loop")
-
 
 def ffi_type_ok(ty, structs, extern_types, excluded=()):
     """True si `ty` puede cruzar la frontera de una extern fn: un tipo de
@@ -373,3 +367,33 @@ def ffi_type_ok(ty, structs, extern_types, excluded=()):
 
 # lo que puede guardar un GpuVec<T> (4 bytes cada uno, en la memoria de la tarjeta)
 GPUVEC_ELEMS = (T_F32, T_U32, T_I32)
+
+
+# Cuántos renglones de la cadena de llamadas muestra un panic (el resto se cuenta).
+PANIC_TRAIL_MAX = 20
+
+
+def panic_trail_lines(trail):
+    """Los renglones que un panic agrega debajo del mensaje: dónde ocurrió y
+    desde dónde se llamó. `trail` es [(fn, archivo, línea), ...], de adentro
+    hacia afuera; las llamadas iguales seguidas (una recursión) van en un
+    renglón. El mismo texto que arma el binario (scar_panic_trail, tls.c)."""
+    out = []
+    k, n = 0, len(trail)
+    while k < n:
+        if len(out) == PANIC_TRAIL_MAX:
+            out.append(tr(f"  ... ({n - k} more)", f"  ... ({n - k} más)"))
+            break
+        fn, file, line = trail[k]
+        same = 0
+        while k + 1 + same < n and tuple(trail[k + 1 + same]) == tuple(trail[k]):
+            same += 1
+        place = f"{file}:{line}"
+        if k == 0:
+            out.append(tr(f"  at {fn} ({place})", f"  en {fn} ({place})"))
+        else:
+            out.append(tr(f"  called from {fn} ({place})", f"  llamada desde {fn} ({place})"))
+        if same:
+            out.append(tr(f"  ... (the same call {same} more times)", f"  ... (la misma llamada {same} veces más)"))
+        k += 1 + same
+    return out

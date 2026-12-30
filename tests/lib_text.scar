@@ -9,7 +9,7 @@
 use "testing"
 use "text"
 
-fn lista(v: Vec<str>) -> str {
+fn list(v: Vec<str>) -> str {
     return "[" + text.join(v, "|") + "]"
 }
 
@@ -23,11 +23,11 @@ fn main() -> i32 {
     testing.check_eq_str(t, text.reverse("añob🦤"), "🦤boña", "invertir")
     testing.check_eq_str(t, text.repeat("ñ", 3), "ñññ", "repetir")
     testing.check_eq_str(t, text.repeat("x", 0 - 1), "", "repetir negativo")
-    testing.check_eq_str(t, lista(text.chars("aé🦤")), "[a|é|🦤]", "caracteres")
+    testing.check_eq_str(t, list(text.chars("aé🦤")), "[a|é|🦤]", "caracteres")
     testing.check_eq_str(t, text.join(text.chars(""), ","), "", "unir vacío")
-    let largo = text.repeat("áb", 5000)
-    testing.check_eq_i32(t, len(largo), 10000, "repetir largo")
-    testing.check_eq_str(t, text.substr(largo, 9997, 10000), "báb", "subtexto del final")
+    let length = text.repeat("áb", 5000)
+    testing.check_eq_i32(t, len(length), 10000, "repetir largo")
+    testing.check_eq_str(t, text.substr(length, 9997, 10000), "báb", "subtexto del final")
 
     testing.section(t, "buscar")
     testing.check_eq_i32(t, text.find("hola mundo", "mu"), 5, "buscar")
@@ -52,16 +52,16 @@ fn main() -> i32 {
     testing.check_eq_str(t, text.replace("abc", "z", "x"), "abc", "reemplazar sin encontrar")
 
     testing.section(t, "dividir")
-    testing.check_eq_str(t, lista(text.split("uno,dos,,tres", ",")), "[uno|dos||tres]", "dividir")
-    testing.check_eq_str(t, lista(text.split(",a,", ",")), "[|a|]", "dividir con bordes")
-    testing.check_eq_str(t, lista(text.split("", ",")), "[]", "dividir vacío da un pedazo vacío")
+    testing.check_eq_str(t, list(text.split("uno,dos,,tres", ",")), "[uno|dos||tres]", "dividir")
+    testing.check_eq_str(t, list(text.split(",a,", ",")), "[|a|]", "dividir con bordes")
+    testing.check_eq_str(t, list(text.split("", ",")), "[]", "dividir vacío da un pedazo vacío")
     testing.check_eq_i32(t, text.split("", ",").len(), 1, "un pedazo")
-    testing.check_eq_str(t, lista(text.split("a<>b<>c", "<>")), "[a|b|c]", "separador de dos")
-    testing.check_eq_str(t, lista(text.split_whitespace("  hola \t mundo\n ")), "[hola|mundo]",
+    testing.check_eq_str(t, list(text.split("a<>b<>c", "<>")), "[a|b|c]", "separador de dos")
+    testing.check_eq_str(t, list(text.split_whitespace("  hola \t mundo\n ")), "[hola|mundo]",
                              "dividir por espacios")
     testing.check_eq_i32(t, text.split_whitespace("   ").len(), 0, "solo espacios")
-    testing.check_eq_str(t, lista(text.lines("a\r\nb\n\nc\n")), "[a|b||c]", "líneas")
-    testing.check_eq_str(t, lista(text.lines("x\r\n")), "[x]", "línea con \\r\\n al final")
+    testing.check_eq_str(t, list(text.lines("a\r\nb\n\nc\n")), "[a|b||c]", "líneas")
+    testing.check_eq_str(t, list(text.lines("x\r\n")), "[x]", "línea con \\r\\n al final")
     testing.check_eq_str(t, text.join(text.split("1 2 3", " "), " + "), "1 + 2 + 3", "unir")
 
     testing.section(t, "espacios y relleno")

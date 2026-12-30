@@ -10,7 +10,7 @@
 #   let w = signal.window("hann", 256, false)        # scipy.signal.get_window
 #   let h = signal.fir_lowpass(101, 5.0, 100.0)      # scipy.signal.firwin (corte 5 Hz, fs 100 Hz)
 #   let y = signal.convolve(x, h)                  # numpy.convolve
-#   let f = signal.butter(4, stats.series([1.0, 10.0]), "pasabanda", 100.0)
+#   let f = signal.butter(4, stats.series([1.0, 10.0]), "bandpass", 100.0)
 #   let z = signal.filtfilt(f, x)            # scipy.signal.filtfilt: sin desfase
 #   let p = signal.periodogram(x, 100.0, "hann")     # scipy.signal.periodogram
 #   let r = signal.resample(x, 400)       # scipy.signal.resample (por Fourier)
@@ -76,7 +76,7 @@ fn _nan() -> f64 {
 
 # ---------- FFT ----------
 
-fn _es_pot2(n: i32) -> bool {
+fn _is_pow2(n: i32) -> bool {
     let mut p = 1
     while p < n {
         p = p * 2
@@ -84,7 +84,7 @@ fn _es_pot2(n: i32) -> bool {
     return p == n
 }
 
-fn _siguiente_pot2(n: i32) -> i32 {
+fn _next_pot2(n: i32) -> i32 {
     let mut p = 1
     while p < n {
         p = p * 2
@@ -119,23 +119,23 @@ fn _fft_pot2(c: Complex) {
     # factores exp(-2πi k/n), k < n/2
     let wr: Vec<f64> = vec_new()
     let wi: Vec<f64> = vec_new()
-    let dos_pi = 2.0 * math.pi()
+    let two_pi = 2.0 * math.pi()
     for k in 0..n / 2 {
-        let ang = dos_pi * to_f64(k) / to_f64(n)
+        let ang = two_pi * to_f64(k) / to_f64(n)
         wr.push(cos(ang))
         wi.push(0.0 - sin(ang))
     }
-    let mut largo = 2
-    while largo <= n {
-        let paso = n / largo
-        let mitad = largo / 2
+    let mut length = 2
+    while length <= n {
+        let step = n / length
+        let half = length / 2
         let mut i = 0
         while i < n {
-            for k in 0..mitad {
-                let cr = wr.get(k * paso).unwrap_or(1.0)
-                let ci = wi.get(k * paso).unwrap_or(0.0)
+            for k in 0..half {
+                let cr = wr.get(k * step).unwrap_or(1.0)
+                let ci = wi.get(k * step).unwrap_or(0.0)
                 let a = i + k
-                let b = i + k + mitad
+                let b = i + k + half
                 let br = c.re.get(b).unwrap_or(0.0)
                 let bi = c.im.get(b).unwrap_or(0.0)
                 let tr = br * cr - bi * ci
@@ -147,24 +147,24 @@ fn _fft_pot2(c: Complex) {
                 c.re.set(a, ar + tr)
                 c.im.set(a, ai + ti)
             }
-            i = i + largo
+            i = i + length
         }
-        largo = largo * 2
+        length = length * 2
     }
 }
 
 # FFT hacia adelante de cualquier largo (Bluestein si no es potencia de 2).
-fn _fft_directa(c: Complex) -> Complex {
+fn _fft_direct(c: Complex) -> Complex {
     let n = c.re.len()
     if n < 2 {
-        return _copia_c(c)
+        return _copy_c(c)
     }
-    if _es_pot2(n) {
-        let r = _copia_c(c)
+    if _is_pow2(n) {
+        let r = _copy_c(c)
         _fft_pot2(r)
         return r
     }
-    let m = _siguiente_pot2(2 * n - 1)
+    let m = _next_pot2(2 * n - 1)
     # chirp c_k = exp(-iπ k²/n), con k² reducido módulo 2n para no perder precisión
     let cr: Vec<f64> = vec_new()
     let ci: Vec<f64> = vec_new()
@@ -206,10 +206,10 @@ fn _fft_directa(c: Complex) -> Complex {
     }
     _fft_pot2(a)
     let r = complex_zeros(n)
-    let escala = 1.0 / to_f64(m)
+    let scale = 1.0 / to_f64(m)
     for k in 0..n {
-        let vr = a.re.get(k).unwrap_or(0.0) * escala
-        let vi = 0.0 - a.im.get(k).unwrap_or(0.0) * escala
+        let vr = a.re.get(k).unwrap_or(0.0) * scale
+        let vi = 0.0 - a.im.get(k).unwrap_or(0.0) * scale
         let pr = cr.get(k).unwrap_or(0.0)
         let pi_ = ci.get(k).unwrap_or(0.0)
         r.re.set(k, vr * pr - vi * pi_)
@@ -218,7 +218,7 @@ fn _fft_directa(c: Complex) -> Complex {
     return r
 }
 
-fn _copia_c(c: Complex) -> Complex {
+fn _copy_c(c: Complex) -> Complex {
     let n = c.re.len()
     let r = complex_zeros(n)
     for i in 0..n {
@@ -228,7 +228,7 @@ fn _copia_c(c: Complex) -> Complex {
     return r
 }
 
-fn _copia_s(x: stats.Series) -> stats.Series {
+fn _copy_s(x: stats.Series) -> stats.Series {
     let r = stats.new()
     for i in 0..x.v.len() {
         r.v.push(x.v.get(i).unwrap_or(0.0))
@@ -236,7 +236,7 @@ fn _copia_s(x: stats.Series) -> stats.Series {
     return r
 }
 
-fn _reales(c: Complex) -> stats.Series {
+fn _real(c: Complex) -> stats.Series {
     let r = stats.new()
     for i in 0..c.re.len() {
         r.v.push(c.re.get(i).unwrap_or(0.0))
@@ -252,7 +252,7 @@ fn _vec_re(c: Complex) -> Vec<f64> {
     return r
 }
 
-fn _copia(v: Vec<f64>) -> Vec<f64> {
+fn _copy(v: Vec<f64>) -> Vec<f64> {
     let r: Vec<f64> = vec_new()
     for i in 0..v.len() {
         r.push(v.get(i).unwrap_or(0.0))
@@ -267,12 +267,12 @@ fn fft(x: stats.Series) -> Complex {
     for i in 0..n {
         c.re.set(i, x.v.get(i).unwrap_or(0.0))
     }
-    return _fft_directa(c)
+    return _fft_direct(c)
 }
 
 # La transformada de un Complex (numpy.fft.fft de una señal compleja).
 fn fft_complex(c: Complex) -> Complex {
-    return _fft_directa(c)
+    return _fft_direct(c)
 }
 
 # La inversa (numpy.fft.ifft): divide por n.
@@ -283,7 +283,7 @@ fn ifft(c: Complex) -> Complex {
         t.re.set(i, c.re.get(i).unwrap_or(0.0))
         t.im.set(i, 0.0 - c.im.get(i).unwrap_or(0.0))
     }
-    let r = _fft_directa(t)
+    let r = _fft_direct(t)
     for i in 0..n {
         r.re.set(i, r.re.get(i).unwrap_or(0.0) / to_f64(n))
         r.im.set(i, 0.0 - r.im.get(i).unwrap_or(0.0) / to_f64(n))
@@ -306,7 +306,7 @@ fn rfft(x: stats.Series) -> Complex {
 
 # La inversa de rfft, a una señal real de n muestras (numpy.fft.irfft).
 fn irfft(c: Complex, n: i32) -> stats.Series {
-    let lleno = complex_zeros(n)
+    let full = complex_zeros(n)
     let m = n / 2 + 1
     for k in 0..m {
         if k < c.re.len() {
@@ -315,16 +315,16 @@ fn irfft(c: Complex, n: i32) -> stats.Series {
             if k == 0 or (n % 2 == 0 and k == n / 2) {
                 im = 0.0
             }
-            lleno.re.set(k, re)
-            lleno.im.set(k, im)
+            full.re.set(k, re)
+            full.im.set(k, im)
             if k > 0 and n - k != k {
-                lleno.re.set(n - k, re)
-                lleno.im.set(n - k, 0.0 - im)
+                full.re.set(n - k, re)
+                full.im.set(n - k, 0.0 - im)
             }
         }
     }
-    let r = ifft(lleno)
-    return _reales(r)
+    let r = ifft(full)
+    return _real(r)
 }
 
 fn magnitude(c: Complex) -> stats.Series {
@@ -397,7 +397,7 @@ fn fftconvolve(a: stats.Series, b: stats.Series) -> stats.Series {
         return r
     }
     let n = na + nb - 1
-    let m = _siguiente_pot2(n)
+    let m = _next_pot2(n)
     let ca = complex_zeros(m)
     let cb = complex_zeros(m)
     for i in 0..na {
@@ -439,28 +439,28 @@ fn correlate(a: stats.Series, b: stats.Series) -> stats.Series {
 
 # I0, la función de Bessel modificada de orden 0, por su serie.
 fn _bessel_i0(x: f64) -> f64 {
-    let mut suma = 1.0
-    let mut termino = 1.0
+    let mut total_sum = 1.0
+    let mut term = 1.0
     let q = x * x / 4.0
     let mut k = 1.0
     while k < 500.0 {
-        termino = termino * q / (k * k)
-        suma = suma + termino
-        if termino < suma * 1.0e-17 {
-            return suma
+        term = term * q / (k * k)
+        total_sum = total_sum + term
+        if term < total_sum * 1.0e-17 {
+            return total_sum
         }
         k = k + 1.0
     }
-    return suma
+    return total_sum
 }
 
 # Una ventana de n puntos: "hann", "hamming", "blackman", "bartlett", "boxcar" o
-# "kaiser" (con beta 8.6; para otro beta, `kaiser`). `simetrica` true: de 0
+# "kaiser" (con beta 8.6; para otro beta, `kaiser`). `symmetric` true: de 0
 # a 0 en los extremos, para diseñar filtros (get_window con fftbins=False);
 # false: periódica, para análisis espectral (la de scipy por omisión).
-fn window(nombre: str, n: i32, simetrica: bool) -> stats.Series {
-    if nombre == "kaiser" {
-        return kaiser(n, 8.6, simetrica)
+fn window(name: str, n: i32, symmetric: bool) -> stats.Series {
+    if name == "kaiser" {
+        return kaiser(n, 8.6, symmetric)
     }
     let r = stats.new()
     if n < 1 {
@@ -471,23 +471,23 @@ fn window(nombre: str, n: i32, simetrica: bool) -> stats.Series {
         return r
     }
     let mut m = n
-    if simetrica == false {
+    if symmetric == false {
         m = n + 1
     }
     let den = to_f64(m - 1)
-    let dos_pi = 2.0 * math.pi()
+    let two_pi = 2.0 * math.pi()
     for i in 0..n {
         let k = to_f64(i)
-        if nombre == "hann" {
-            r.v.push(0.5 - 0.5 * cos(dos_pi * k / den))
+        if name == "hann" {
+            r.v.push(0.5 - 0.5 * cos(two_pi * k / den))
         } else {
-            if nombre == "hamming" {
-                r.v.push(0.54 - 0.46 * cos(dos_pi * k / den))
+            if name == "hamming" {
+                r.v.push(0.54 - 0.46 * cos(two_pi * k / den))
             } else {
-                if nombre == "blackman" {
-                    r.v.push(0.42 - 0.5 * cos(dos_pi * k / den) + 0.08 * cos(2.0 * dos_pi * k / den))
+                if name == "blackman" {
+                    r.v.push(0.42 - 0.5 * cos(two_pi * k / den) + 0.08 * cos(2.0 * two_pi * k / den))
                 } else {
-                    if nombre == "bartlett" {
+                    if name == "bartlett" {
                         if k <= den / 2.0 {
                             r.v.push(2.0 * k / den)
                         } else {
@@ -503,7 +503,7 @@ fn window(nombre: str, n: i32, simetrica: bool) -> stats.Series {
     return r
 }
 
-fn kaiser(n: i32, beta: f64, simetrica: bool) -> stats.Series {
+fn kaiser(n: i32, beta: f64, symmetric: bool) -> stats.Series {
     let r = stats.new()
     if n < 1 {
         return r
@@ -513,13 +513,13 @@ fn kaiser(n: i32, beta: f64, simetrica: bool) -> stats.Series {
         return r
     }
     let mut m = n
-    if simetrica == false {
+    if symmetric == false {
         m = n + 1
     }
-    let alfa = to_f64(m - 1) / 2.0
+    let alpha = to_f64(m - 1) / 2.0
     let i0b = _bessel_i0(beta)
     for i in 0..n {
-        let t = (to_f64(i) - alfa) / alfa
+        let t = (to_f64(i) - alpha) / alpha
         r.v.push(_bessel_i0(beta * sqrt(max(0.0, 1.0 - t * t))) / i0b)
     }
     return r
@@ -535,53 +535,53 @@ fn _sinc(x: f64) -> f64 {
     return sin(t) / t
 }
 
-# Diseño de un FIR por ventanas (scipy.signal.firwin). `cortes` en Hz, estrictamente
-# crecientes y entre 0 y fs/2. `pasa_cero` true: la banda de 0 al primer corte pasa
+# Diseño de un FIR por ventanas (scipy.signal.firwin). `cut_points` en Hz, estrictamente
+# crecientes y entre 0 y fs/2. `passes_zero` true: la banda de 0 al primer corte pasa
 # (pasabajo, rechazabanda); false: no pasa (pasaalto, pasabanda). `win` es la ventana
-# simétrica de `numtaps` puntos. Con `escalar`, la ganancia de la primera banda es 1.
-fn firwin(numtaps: i32, cortes: stats.Series, pasa_cero: bool, win: stats.Series, escalar: bool, fs: f64) -> stats.Series {
+# simétrica de `numtaps` puntos. Con `scale`, la ganancia de la primera banda es 1.
+fn firwin(numtaps: i32, cut_points: stats.Series, passes_zero: bool, win: stats.Series, scale: bool, fs: f64) -> stats.Series {
     let nyq = fs / 2.0
-    let n = cortes.v.len()
-    let borde: Vec<f64> = vec_new()
-    if pasa_cero {
-        borde.push(0.0)
+    let n = cut_points.v.len()
+    let edge: Vec<f64> = vec_new()
+    if passes_zero {
+        edge.push(0.0)
     }
     for i in 0..n {
-        borde.push(cortes.v.get(i).unwrap_or(0.0) / nyq)
+        edge.push(cut_points.v.get(i).unwrap_or(0.0) / nyq)
     }
-    let pasa_nyquist = (n % 2 == 0) == pasa_cero
-    if pasa_nyquist {
-        borde.push(1.0)
+    let passes_nyquist = (n % 2 == 0) == passes_zero
+    if passes_nyquist {
+        edge.push(1.0)
     }
-    let alfa = 0.5 * to_f64(numtaps - 1)
+    let alpha = 0.5 * to_f64(numtaps - 1)
     let h = stats.new()
     for i in 0..numtaps {
-        let m = to_f64(i) - alfa
+        let m = to_f64(i) - alpha
         let mut v = 0.0
         let mut j = 0
-        while j + 1 < borde.len() {
-            let izq = borde.get(j).unwrap_or(0.0)
-            let der = borde.get(j + 1).unwrap_or(0.0)
-            v = v + der * _sinc(der * m)
-            v = v - izq * _sinc(izq * m)
+        while j + 1 < edge.len() {
+            let left_side = edge.get(j).unwrap_or(0.0)
+            let right_side = edge.get(j + 1).unwrap_or(0.0)
+            v = v + right_side * _sinc(right_side * m)
+            v = v - left_side * _sinc(left_side * m)
             j = j + 2
         }
         h.v.push(v * win.v.get(i).unwrap_or(1.0))
     }
-    if escalar {
-        let izq = borde.get(0).unwrap_or(0.0)
-        let der = borde.get(1).unwrap_or(1.0)
-        let mut f = 0.5 * (izq + der)
-        if izq == 0.0 {
+    if scale {
+        let left_side = edge.get(0).unwrap_or(0.0)
+        let right_side = edge.get(1).unwrap_or(1.0)
+        let mut f = 0.5 * (left_side + right_side)
+        if left_side == 0.0 {
             f = 0.0
         } else {
-            if der == 1.0 {
+            if right_side == 1.0 {
                 f = 1.0
             }
         }
         let mut s = 0.0
         for i in 0..numtaps {
-            let m = to_f64(i) - alfa
+            let m = to_f64(i) - alpha
             s = s + h.v.get(i).unwrap_or(0.0) * cos(math.pi() * m * f)
         }
         for i in 0..numtaps {
@@ -591,13 +591,13 @@ fn firwin(numtaps: i32, cortes: stats.Series, pasa_cero: bool, win: stats.Series
     return h
 }
 
-fn _uno(x: f64) -> stats.Series {
+fn _one(x: f64) -> stats.Series {
     let s = stats.new()
     s.v.push(x)
     return s
 }
 
-fn _dos(x: f64, y: f64) -> stats.Series {
+fn _two(x: f64, y: f64) -> stats.Series {
     let s = stats.new()
     s.v.push(x)
     s.v.push(y)
@@ -605,22 +605,22 @@ fn _dos(x: f64, y: f64) -> stats.Series {
 }
 
 # Pasabajo con ventana de Hamming (como firwin(numtaps, corte, fs=fs)).
-fn fir_lowpass(numtaps: i32, corte: f64, fs: f64) -> stats.Series {
-    return firwin(numtaps, _uno(corte), true, window("hamming", numtaps, true), true, fs)
+fn fir_lowpass(numtaps: i32, cut_point: f64, fs: f64) -> stats.Series {
+    return firwin(numtaps, _one(cut_point), true, window("hamming", numtaps, true), true, fs)
 }
 
 # Pasaalto (numtaps impar).
-fn fir_highpass(numtaps: i32, corte: f64, fs: f64) -> stats.Series {
-    return firwin(numtaps, _uno(corte), false, window("hamming", numtaps, true), true, fs)
+fn fir_highpass(numtaps: i32, cut_point: f64, fs: f64) -> stats.Series {
+    return firwin(numtaps, _one(cut_point), false, window("hamming", numtaps, true), true, fs)
 }
 
-fn fir_bandpass(numtaps: i32, bajo: f64, alto: f64, fs: f64) -> stats.Series {
-    return firwin(numtaps, _dos(bajo, alto), false, window("hamming", numtaps, true), true, fs)
+fn fir_bandpass(numtaps: i32, low: f64, height: f64, fs: f64) -> stats.Series {
+    return firwin(numtaps, _two(low, height), false, window("hamming", numtaps, true), true, fs)
 }
 
 # Rechazabanda (numtaps impar).
-fn fir_bandstop(numtaps: i32, bajo: f64, alto: f64, fs: f64) -> stats.Series {
-    return firwin(numtaps, _dos(bajo, alto), true, window("hamming", numtaps, true), true, fs)
+fn fir_bandstop(numtaps: i32, low: f64, height: f64, fs: f64) -> stats.Series {
+    return firwin(numtaps, _two(low, height), true, window("hamming", numtaps, true), true, fs)
 }
 
 # ---------- filtros IIR: Butterworth ----------
@@ -640,7 +640,7 @@ fn _c_div(a: C, b: C) -> C {
 }
 
 # Raíz cuadrada principal (la de numpy.sqrt).
-fn _c_raiz(a: C) -> C {
+fn _c_root(a: C) -> C {
     let r = sqrt(a.re * a.re + a.im * a.im)
     let re = sqrt(max(0.0, (r + a.re) / 2.0))
     let mut im = sqrt(max(0.0, (r - a.re) / 2.0))
@@ -650,23 +650,23 @@ fn _c_raiz(a: C) -> C {
     return C { re: re, im: im }
 }
 
-fn _c_en(c: Complex, i: i32) -> C {
+fn _c_at(c: Complex, i: i32) -> C {
     return C { re: c.re.get(i).unwrap_or(0.0), im: c.im.get(i).unwrap_or(0.0) }
 }
 
-fn _c_agregar(c: Complex, v: C) {
+fn _c_add(c: Complex, v: C) {
     c.re.push(v.re)
     c.im.push(v.im)
 }
 
-# El producto de (escala · r) o (escala - r) de todas las raíces r: con `resta` true es
+# El producto de (escala · r) o (escala - r) de todas las raíces r: con `difference` true es
 # el producto de (escala - r), si no el de (-r).
-fn _prod(r: Complex, escala: f64, resta: bool) -> C {
+fn _prod(r: Complex, scale: f64, difference: bool) -> C {
     let mut p = C { re: 1.0, im: 0.0 }
     for i in 0..r.re.len() {
-        let v = _c_en(r, i)
-        if resta {
-            p = _c_mul(p, C { re: escala - v.re, im: 0.0 - v.im })
+        let v = _c_at(r, i)
+        if difference {
+            p = _c_mul(p, C { re: scale - v.re, im: 0.0 - v.im })
         } else {
             p = _c_mul(p, C { re: 0.0 - v.re, im: 0.0 - v.im })
         }
@@ -683,7 +683,7 @@ struct Zpk {
 
 # Los polos del Butterworth analógico pasabajo de orden n con corte 1:
 # p = -exp(iπ m / 2n) para m = -n+1, -n+3, ..., n-1.
-fn _polos_butter(n: i32) -> Complex {
+fn _poles_butter(n: i32) -> Complex {
     let p = complex_zeros(0)
     let mut m = 0 - n + 1
     while m < n {
@@ -695,8 +695,8 @@ fn _polos_butter(n: i32) -> Complex {
     return p
 }
 
-fn _pasabajo_a_pasabajo(g: Zpk, wo: f64) -> Zpk {
-    let grado = g.p.re.len() - g.z.re.len()
+fn _lowpass_to_lowpass(g: Zpk, wo: f64) -> Zpk {
+    let degree = g.p.re.len() - g.z.re.len()
     let z = complex_zeros(0)
     let p = complex_zeros(0)
     for i in 0..g.z.re.len() {
@@ -708,49 +708,49 @@ fn _pasabajo_a_pasabajo(g: Zpk, wo: f64) -> Zpk {
         p.im.push(g.p.im.get(i).unwrap_or(0.0) * wo)
     }
     let mut k = g.k
-    for i in 0..grado {
+    for i in 0..degree {
         k = k * wo
     }
     return Zpk { z: z, p: p, k: k }
 }
 
-fn _pasabajo_a_pasaalto(g: Zpk, wo: f64) -> Zpk {
-    let grado = g.p.re.len() - g.z.re.len()
-    let uno = C { re: wo, im: 0.0 }
+fn _lowpass_to_highpass(g: Zpk, wo: f64) -> Zpk {
+    let degree = g.p.re.len() - g.z.re.len()
+    let one = C { re: wo, im: 0.0 }
     let z = complex_zeros(0)
     let p = complex_zeros(0)
     for i in 0..g.z.re.len() {
-        _c_agregar(z, _c_div(uno, _c_en(g.z, i)))
+        _c_add(z, _c_div(one, _c_at(g.z, i)))
     }
-    for i in 0..grado {
+    for i in 0..degree {
         z.re.push(0.0)
         z.im.push(0.0)
     }
     for i in 0..g.p.re.len() {
-        _c_agregar(p, _c_div(uno, _c_en(g.p, i)))
+        _c_add(p, _c_div(one, _c_at(g.p, i)))
     }
     let q = _c_div(_prod(g.z, 0.0, false), _prod(g.p, 0.0, false))
     return Zpk { z: z, p: p, k: g.k * q.re }
 }
 
 # Las dos raíces de cada v: v ± sqrt(v² - wo²).
-fn _pares_banda(v: Complex, wo: f64, z: Complex) {
+fn _even_band(v: Complex, wo: f64, z: Complex) {
     for i in 0..v.re.len() {
-        let a = _c_en(v, i)
-        let d = _c_raiz(C { re: a.re * a.re - a.im * a.im - wo * wo, im: 2.0 * a.re * a.im })
+        let a = _c_at(v, i)
+        let d = _c_root(C { re: a.re * a.re - a.im * a.im - wo * wo, im: 2.0 * a.re * a.im })
         z.re.push(a.re + d.re)
         z.im.push(a.im + d.im)
     }
     for i in 0..v.re.len() {
-        let a = _c_en(v, i)
-        let d = _c_raiz(C { re: a.re * a.re - a.im * a.im - wo * wo, im: 2.0 * a.re * a.im })
+        let a = _c_at(v, i)
+        let d = _c_root(C { re: a.re * a.re - a.im * a.im - wo * wo, im: 2.0 * a.re * a.im })
         z.re.push(a.re - d.re)
         z.im.push(a.im - d.im)
     }
 }
 
-fn _pasabajo_a_pasabanda(g: Zpk, wo: f64, bw: f64) -> Zpk {
-    let grado = g.p.re.len() - g.z.re.len()
+fn _lowpass_to_bandpass(g: Zpk, wo: f64, bw: f64) -> Zpk {
+    let degree = g.p.re.len() - g.z.re.len()
     let zl = complex_zeros(0)
     let pl = complex_zeros(0)
     for i in 0..g.z.re.len() {
@@ -763,39 +763,39 @@ fn _pasabajo_a_pasabanda(g: Zpk, wo: f64, bw: f64) -> Zpk {
     }
     let z = complex_zeros(0)
     let p = complex_zeros(0)
-    _pares_banda(zl, wo, z)
-    _pares_banda(pl, wo, p)
-    for i in 0..grado {
+    _even_band(zl, wo, z)
+    _even_band(pl, wo, p)
+    for i in 0..degree {
         z.re.push(0.0)
         z.im.push(0.0)
     }
     let mut k = g.k
-    for i in 0..grado {
+    for i in 0..degree {
         k = k * bw
     }
     return Zpk { z: z, p: p, k: k }
 }
 
-fn _pasabajo_a_rechazabanda(g: Zpk, wo: f64, bw: f64) -> Zpk {
-    let grado = g.p.re.len() - g.z.re.len()
-    let medio = C { re: bw / 2.0, im: 0.0 }
+fn _lowpass_to_bandstop(g: Zpk, wo: f64, bw: f64) -> Zpk {
+    let degree = g.p.re.len() - g.z.re.len()
+    let middle = C { re: bw / 2.0, im: 0.0 }
     let zh = complex_zeros(0)
     let ph = complex_zeros(0)
     for i in 0..g.z.re.len() {
-        _c_agregar(zh, _c_div(medio, _c_en(g.z, i)))
+        _c_add(zh, _c_div(middle, _c_at(g.z, i)))
     }
     for i in 0..g.p.re.len() {
-        _c_agregar(ph, _c_div(medio, _c_en(g.p, i)))
+        _c_add(ph, _c_div(middle, _c_at(g.p, i)))
     }
     let z = complex_zeros(0)
     let p = complex_zeros(0)
-    _pares_banda(zh, wo, z)
-    _pares_banda(ph, wo, p)
-    for i in 0..grado {
+    _even_band(zh, wo, z)
+    _even_band(ph, wo, p)
+    for i in 0..degree {
         z.re.push(0.0)
         z.im.push(wo)
     }
-    for i in 0..grado {
+    for i in 0..degree {
         z.re.push(0.0)
         z.im.push(0.0 - wo)
     }
@@ -804,20 +804,20 @@ fn _pasabajo_a_rechazabanda(g: Zpk, wo: f64, bw: f64) -> Zpk {
 }
 
 # Transformación bilineal con fs = 2 (frecuencias normalizadas a Nyquist = 1).
-fn _bilineal(g: Zpk) -> Zpk {
-    let grado = g.p.re.len() - g.z.re.len()
-    let cuatro = C { re: 4.0, im: 0.0 }
+fn _bilinear(g: Zpk) -> Zpk {
+    let degree = g.p.re.len() - g.z.re.len()
+    let four = C { re: 4.0, im: 0.0 }
     let z = complex_zeros(0)
     let p = complex_zeros(0)
     for i in 0..g.z.re.len() {
-        let v = _c_en(g.z, i)
-        _c_agregar(z, _c_div(C { re: 4.0 + v.re, im: v.im }, C { re: 4.0 - v.re, im: 0.0 - v.im }))
+        let v = _c_at(g.z, i)
+        _c_add(z, _c_div(C { re: 4.0 + v.re, im: v.im }, C { re: 4.0 - v.re, im: 0.0 - v.im }))
     }
     for i in 0..g.p.re.len() {
-        let v = _c_en(g.p, i)
-        _c_agregar(p, _c_div(C { re: 4.0 + v.re, im: v.im }, C { re: 4.0 - v.re, im: 0.0 - v.im }))
+        let v = _c_at(g.p, i)
+        _c_add(p, _c_div(C { re: 4.0 + v.re, im: v.im }, C { re: 4.0 - v.re, im: 0.0 - v.im }))
     }
-    for i in 0..grado {
+    for i in 0..degree {
         z.re.push(0.0 - 1.0)
         z.im.push(0.0)
     }
@@ -826,65 +826,65 @@ fn _bilineal(g: Zpk) -> Zpk {
 }
 
 # Los coeficientes (reales) del polinomio con esas raíces: (x - r1)(x - r2)...
-fn _polinomio(r: Complex) -> Vec<f64> {
+fn _polynomial(r: Complex) -> Vec<f64> {
     let mut c = complex_zeros(1)
     c.re.set(0, 1.0)
     for i in 0..r.re.len() {
-        let v = _c_en(r, i)
+        let v = _c_at(r, i)
         let n = c.re.len()
-        let nuevo = complex_zeros(n + 1)
+        let fresh = complex_zeros(n + 1)
         for j in 0..n {
-            let a = _c_en(c, j)
+            let a = _c_at(c, j)
             # nuevo[j] += a, nuevo[j+1] -= v * a   (el polinomio crece hacia la derecha: x^k a la izquierda)
-            nuevo.re.set(j, nuevo.re.get(j).unwrap_or(0.0) + a.re)
-            nuevo.im.set(j, nuevo.im.get(j).unwrap_or(0.0) + a.im)
+            fresh.re.set(j, fresh.re.get(j).unwrap_or(0.0) + a.re)
+            fresh.im.set(j, fresh.im.get(j).unwrap_or(0.0) + a.im)
             let m = _c_mul(v, a)
-            nuevo.re.set(j + 1, nuevo.re.get(j + 1).unwrap_or(0.0) - m.re)
-            nuevo.im.set(j + 1, nuevo.im.get(j + 1).unwrap_or(0.0) - m.im)
+            fresh.re.set(j + 1, fresh.re.get(j + 1).unwrap_or(0.0) - m.re)
+            fresh.im.set(j + 1, fresh.im.get(j + 1).unwrap_or(0.0) - m.im)
         }
-        c = nuevo
+        c = fresh
     }
     return _vec_re(c)
 }
 
 # Pasa el filtro analógico prototipo al tipo pedido (con las frecuencias ya alabeadas).
-fn _disenar(base: Zpk, tipo: str, w0: f64, w1: f64) -> Zpk {
-    if tipo == "pasaalto" {
-        return _pasabajo_a_pasaalto(base, w0)
+fn _design(base: Zpk, kind: str, w0: f64, w1: f64) -> Zpk {
+    if kind == "highpass" {
+        return _lowpass_to_highpass(base, w0)
     }
-    if tipo == "pasabanda" {
-        return _pasabajo_a_pasabanda(base, sqrt(w0 * w1), w1 - w0)
+    if kind == "bandpass" {
+        return _lowpass_to_bandpass(base, sqrt(w0 * w1), w1 - w0)
     }
-    if tipo == "rechazabanda" {
-        return _pasabajo_a_rechazabanda(base, sqrt(w0 * w1), w1 - w0)
+    if kind == "bandstop" {
+        return _lowpass_to_bandstop(base, sqrt(w0 * w1), w1 - w0)
     }
-    return _pasabajo_a_pasabajo(base, w0)
+    return _lowpass_to_lowpass(base, w0)
 }
 
 # Un filtro digital Butterworth de ese orden (scipy.signal.butter, forma b/a).
-# `cortes`: un valor en Hz para "pasabajo" y "pasaalto", dos (bajo, alto) para
-# "pasabanda" y "rechazabanda". `fs` es la frecuencia de muestreo. Con orden alto
+# `cut_points`: un valor en Hz para "lowpass" y "highpass", dos (bajo, alto) para
+# "bandpass" y "bandstop". `fs` es la frecuencia de muestreo. Con orden alto
 # (más de 8) la forma b/a pierde precisión. Si los argumentos no sirven devuelve un
 # filtro vacío (b y a sin coeficientes).
-fn butter(orden: i32, cortes: stats.Series, tipo: str, fs: f64) -> Filter {
-    let bandas = tipo == "pasabanda" or tipo == "rechazabanda"
-    let esperadas = if bandas { 2 } else { 1 }
-    let valido = tipo == "pasabajo" or tipo == "pasaalto" or bandas
-    if orden < 1 or valido == false or cortes.v.len() != esperadas {
+fn butter(order: i32, cut_points: stats.Series, kind: str, fs: f64) -> Filter {
+    let bands = kind == "bandpass" or kind == "bandstop"
+    let expected = if bands { 2 } else { 1 }
+    let valid = kind == "lowpass" or kind == "highpass" or bands
+    if order < 1 or valid == false or cut_points.v.len() != expected {
         return Filter { b: stats.new(), a: stats.new() }
     }
-    let alabeados: Vec<f64> = vec_new()
-    for i in 0..cortes.v.len() {
-        let wn = cortes.v.get(i).unwrap_or(0.0) / (fs / 2.0)
+    let rolled: Vec<f64> = vec_new()
+    for i in 0..cut_points.v.len() {
+        let wn = cut_points.v.get(i).unwrap_or(0.0) / (fs / 2.0)
         let t = math.pi() * wn / 2.0
-        alabeados.push(4.0 * sin(t) / cos(t))
+        rolled.push(4.0 * sin(t) / cos(t))
     }
-    let w0 = alabeados.get(0).unwrap_or(1.0)
-    let w1 = alabeados.get(esperadas - 1).unwrap_or(1.0)
-    let base = Zpk { z: complex_zeros(0), p: _polos_butter(orden), k: 1.0 }
-    let d = _bilineal(_disenar(base, tipo, w0, w1))
-    let b = _polinomio(d.z)
-    let a = _polinomio(d.p)
+    let w0 = rolled.get(0).unwrap_or(1.0)
+    let w1 = rolled.get(expected - 1).unwrap_or(1.0)
+    let base = Zpk { z: complex_zeros(0), p: _poles_butter(order), k: 1.0 }
+    let d = _bilinear(_design(base, kind, w0, w1))
+    let b = _polynomial(d.z)
+    let a = _polynomial(d.p)
     for i in 0..b.len() {
         b.set(i, b.get(i).unwrap_or(0.0) * d.k)
     }
@@ -933,11 +933,11 @@ fn lfilter_zi(f: Filter) -> stats.Series {
     for i in 0..n - 1 {
         zi.v.push(0.0)
     }
-    let mut acum = 0.0
+    let mut acc = 0.0
     let mut k = n - 1
     while k >= 1 {
-        acum = acum + (b.get(k).unwrap_or(0.0) - yinf * a.get(k).unwrap_or(0.0))
-        zi.v.set(k - 1, acum)
+        acc = acc + (b.get(k).unwrap_or(0.0) - yinf * a.get(k).unwrap_or(0.0))
+        zi.v.set(k - 1, acc)
         k = k - 1
     }
     return zi
@@ -972,7 +972,7 @@ fn lfilter(f: Filter, x: stats.Series) -> stats.Series {
     return lfilter_with(f, x, stats.new())
 }
 
-fn _invertir(x: stats.Series) -> stats.Series {
+fn _invert(x: stats.Series) -> stats.Series {
     let r = stats.new()
     let mut i = x.v.len() - 1
     while i >= 0 {
@@ -982,7 +982,7 @@ fn _invertir(x: stats.Series) -> stats.Series {
     return r
 }
 
-fn _por(zi: stats.Series, k: f64) -> stats.Series {
+fn _by(zi: stats.Series, k: f64) -> stats.Series {
     let r = stats.new()
     for i in 0..zi.v.len() {
         r.v.push(zi.v.get(i).unwrap_or(0.0) * k)
@@ -996,14 +996,14 @@ fn _por(zi: stats.Series, k: f64) -> stats.Series {
 # si no, devuelve una serie vacía.
 fn filtfilt(f: Filter, x: stats.Series) -> stats.Series {
     let n = x.v.len()
-    let borde = 3 * _max_i(f.a.v.len(), f.b.v.len())
-    if n <= borde {
+    let edge = 3 * _max_i(f.a.v.len(), f.b.v.len())
+    if n <= edge {
         return stats.new()
     }
     let ext = stats.new()
     let x0 = x.v.get(0).unwrap_or(0.0)
     let xf = x.v.get(n - 1).unwrap_or(0.0)
-    let mut i = borde
+    let mut i = edge
     while i >= 1 {
         ext.v.push(2.0 * x0 - x.v.get(i).unwrap_or(0.0))
         i = i - 1
@@ -1012,18 +1012,18 @@ fn filtfilt(f: Filter, x: stats.Series) -> stats.Series {
         ext.v.push(x.v.get(t).unwrap_or(0.0))
     }
     let mut j = 2
-    while j <= borde + 1 {
+    while j <= edge + 1 {
         ext.v.push(2.0 * xf - x.v.get(n - j).unwrap_or(0.0))
         j = j + 1
     }
     let zi = lfilter_zi(f)
-    let adelante = lfilter_with(f, ext, _por(zi, ext.v.get(0).unwrap_or(0.0)))
-    let y0 = adelante.v.get(adelante.v.len() - 1).unwrap_or(0.0)
-    let atras = lfilter_with(f, _invertir(adelante), _por(zi, y0))
-    let todo = _invertir(atras)
+    let forward = lfilter_with(f, ext, _by(zi, ext.v.get(0).unwrap_or(0.0)))
+    let y0 = forward.v.get(forward.v.len() - 1).unwrap_or(0.0)
+    let back = lfilter_with(f, _invert(forward), _by(zi, y0))
+    let all = _invert(back)
     let r = stats.new()
-    for t in borde..borde + n {
-        r.v.push(todo.v.get(t).unwrap_or(0.0))
+    for t in edge..edge + n {
+        r.v.push(all.v.get(t).unwrap_or(0.0))
     }
     return r
 }
@@ -1049,12 +1049,12 @@ fn gain(f: Filter, hz: f64, fs: f64) -> f64 {
 # ---------- espectro ----------
 
 # El periodograma de una señal (scipy.signal.periodogram con scaling "density",
-# quitando la media): la potencia por Hz de 0 a Nyquist. `nombre_ventana`: "boxcar",
+# quitando la media): la potencia por Hz de 0 a Nyquist. `window_name`: "boxcar",
 # "hann", "hamming", "blackman" o "bartlett" (en su forma periódica).
-fn periodogram(x: stats.Series, fs: f64, nombre_ventana: str) -> Spectrum {
+fn periodogram(x: stats.Series, fs: f64, window_name: str) -> Spectrum {
     let n = x.v.len()
     let m = stats.mean(x)
-    let w = window(nombre_ventana, n, false)
+    let w = window(window_name, n, false)
     let y = stats.new()
     let mut sw2 = 0.0
     for i in 0..n {
@@ -1064,12 +1064,12 @@ fn periodogram(x: stats.Series, fs: f64, nombre_ventana: str) -> Spectrum {
     }
     let c = rfft(y)
     let p = stats.new()
-    let escala = 1.0 / (fs * sw2)
+    let scale = 1.0 / (fs * sw2)
     let nc = c.re.len()
     for k in 0..nc {
         let re = c.re.get(k).unwrap_or(0.0)
         let im = c.im.get(k).unwrap_or(0.0)
-        let mut v = (re * re + im * im) * escala
+        let mut v = (re * re + im * im) * scale
         if k > 0 and (n % 2 == 1 or k != nc - 1) {
             v = v * 2.0
         }
@@ -1120,51 +1120,51 @@ fn _mcd(a: i32, b: i32) -> i32 {
 }
 
 # Cuántas muestras salen de upfirdn: ((n - 1)·up + len(h) - 1) / down + 1.
-fn _largo_upfirdn(len_h: i32, n_in: i32, arriba: i32, abajo: i32) -> i32 {
-    return ((n_in - 1) * arriba + len_h - 1) / abajo + 1
+fn _length_upfirdn(len_h: i32, n_in: i32, above: i32, below: i32) -> i32 {
+    return ((n_in - 1) * above + len_h - 1) / below + 1
 }
 
 # Remuestrea por el factor arriba/abajo con un filtro polifásico (scipy.signal.resample_poly
-# con su ventana de Kaiser de beta 5 por omisión): sube la tasa `arriba` veces, filtra y
-# baja `abajo` veces, sin calcular las muestras que se tiran.
-fn resample_poly(x: stats.Series, arriba: i32, abajo: i32) -> stats.Series {
-    if arriba < 1 or abajo < 1 {
+# con su ventana de Kaiser de beta 5 por omisión): sube la tasa `above` veces, filtra y
+# baja `below` veces, sin calcular las muestras que se tiran.
+fn resample_poly(x: stats.Series, above: i32, below: i32) -> stats.Series {
+    if above < 1 or below < 1 {
         return stats.new()
     }
-    let g = _mcd(arriba, abajo)
-    let up = arriba / g
-    let down = abajo / g
+    let g = _mcd(above, below)
+    let up = above / g
+    let down = below / g
     let n_in = x.v.len()
     if up == 1 and down == 1 {
-        return _copia_s(x)
+        return _copy_s(x)
     }
     let mut n_out = (n_in * up) / down
     if (n_in * up) % down != 0 {
         n_out = n_out + 1
     }
-    let tasa_max = _max_i(up, down)
-    let mitad = 10 * tasa_max
-    let f_c = 1.0 / to_f64(tasa_max)
-    let h0 = firwin(2 * mitad + 1, _uno(f_c), true, kaiser(2 * mitad + 1, 5.0, true), true, 2.0)
+    let rate_max = _max_i(up, down)
+    let half = 10 * rate_max
+    let f_c = 1.0 / to_f64(rate_max)
+    let h0 = firwin(2 * half + 1, _one(f_c), true, kaiser(2 * half + 1, 5.0, true), true, 2.0)
     let h = stats.new()
-    let pre = down - mitad % down
+    let pre = down - half % down
     for i in 0..pre {
         h.v.push(0.0)
     }
     for i in 0..h0.v.len() {
         h.v.push(h0.v.get(i).unwrap_or(0.0) * to_f64(up))
     }
-    let quitar_ini = (mitad + pre) / down
+    let remove_ini = (half + pre) / down
     let mut post = 0
-    while _largo_upfirdn(h0.v.len() + pre + post, n_in, up, down) < n_out + quitar_ini {
+    while _length_upfirdn(h0.v.len() + pre + post, n_in, up, down) < n_out + remove_ini {
         post = post + 1
     }
     for i in 0..post {
         h.v.push(0.0)
     }
-    let largo_y = _largo_upfirdn(h.v.len(), n_in, up, down)
+    let length_y = _length_upfirdn(h.v.len(), n_in, up, down)
     let r = stats.new()
-    for k in quitar_ini..quitar_ini + n_out {
+    for k in remove_ini..remove_ini + n_out {
         let base = k * down
         let mut s = 0.0
         let mut t = base % up
@@ -1175,7 +1175,7 @@ fn resample_poly(x: stats.Series, arriba: i32, abajo: i32) -> stats.Series {
             }
             t = t + up
         }
-        if k < largo_y {
+        if k < length_y {
             r.v.push(s)
         }
     }

@@ -19,7 +19,7 @@ adentro, que el intérprete también ve porque comparte el objeto.
 
 `reasignaciones(items, conocidas)` devuelve, por fn, una lista con lo que
 puede reasignar cada parámetro: un set de caminos (tuplas de nombres de
-campo) o TODO (no se sabe: un valor fn, una task, un camino demasiado largo).
+campo) o EVERYTHING (no se sabe: un valor fn, una task, un camino demasiado largo).
 Es transitivo: si `f(p)` llama a `g(p.a)` y `g` reasigna `q.b`, `f` reasigna
 `p.a.b`. Se calcula como punto fijo (las fns se pueden llamar en ciclo).
 """
@@ -27,7 +27,7 @@ from i18n import tr
 from parser import (AssignStmt, BinOp, Call, FieldAccess, FnDecl, Ident, IndexExpr, LetStmt, MethodCall,
                     PrintExpr, SpawnExpr, StructLit, ArrayLit, child_nodes, EnumNew)
 
-TODO = "*"
+EVERYTHING = "*"
 _MAX_LENGTH = 8
 
 
@@ -76,10 +76,10 @@ def reassignments(items, known):
     effect = {name: [set() for _ in d.params] for name, d in fns.items()}
 
     def add(target, i, c):
-        if target[i] == TODO:
+        if target[i] == EVERYTHING:
             return False
-        if c == TODO or len(c) > _MAX_LENGTH:
-            target[i] = TODO
+        if c == EVERYTHING or len(c) > _MAX_LENGTH:
+            target[i] = EVERYTHING
             return True
         if c in target[i]:
             return False
@@ -124,14 +124,14 @@ def reassignments(items, known):
                     continue
                 if name is None or (name not in fns and name not in known):
                     for i, _pre in alias[c[0]]:
-                        change |= add(target, i, TODO)
+                        change |= add(target, i, EVERYTHING)
                     continue
                 if name not in fns or k >= len(effect[name]):
                     continue
                 own = effect[name][k]
                 for i, pre in alias[c[0]]:
-                    if own == TODO:
-                        change |= add(target, i, TODO)
+                    if own == EVERYTHING:
+                        change |= add(target, i, EVERYTHING)
                     else:
                         for g in list(own):
                             change |= add(target, i, pre + c[1] + g)
@@ -183,7 +183,7 @@ def call_can_replace(effect, known, name, args, place, same_root):
         if name not in effect or k >= len(effect[name]):
             continue
         own = effect[name][k]
-        if own == TODO or any(g and rest[:len(g)] == g for g in own):
+        if own == EVERYTHING or any(g and rest[:len(g)] == g for g in own):
             return name
     return None
 

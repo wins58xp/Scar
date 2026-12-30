@@ -96,6 +96,7 @@ def cmd_check(args):
             continue
 
         errors = check(program)
+        error_messages.print_warnings(path, program)
         if errors:
             for e in errors:
                 _print_type_error(path, e)
@@ -116,6 +117,8 @@ def cmd_build(args):
     _apply_join_timeout(args)
     if getattr(args, "fast", False):
         os.environ["SCAR_FAST"] = "1"
+    elif getattr(args, "wrap", False):
+        os.environ["SCAR_FAST"] = "wrap"
     out_path = args.output or args.file.rsplit(".scar", 1)[0]
     if getattr(args, "lib", False) and not args.output:
         # libnombre.so, lo que espera ctypes.util.find_library / -lnombre
@@ -247,6 +250,13 @@ def main():
              "only for programs already tested without --fast)",
             "sin revisar desbordes de i32 e i64 ni índices fuera de rango (más rápido; "
              "solo para programas ya probados sin --fast)"),
+    )
+    p_build.add_argument(
+        "--wrap", action="store_true",
+        help=tr("without checking i32 and i64 overflows (they wrap around); out-of-range indices "
+                "are still a panic that says file and line",
+                "sin revisar desbordes de i32 e i64 (dan la vuelta); un índice fuera de rango "
+                "sigue siendo un panic que dice archivo y línea"),
     )
     p_build.set_defaults(func=cmd_build)
 

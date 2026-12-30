@@ -7,29 +7,29 @@ mejor amigo en este capítulo.
 
 ## 11.1 Archivos
 
-`file_open(ruta, modo)` abre un archivo. El modo es `"r"` (leer), `"w"`
+`file_open(path, modo)` abre un archivo. El modo es `"r"` (leer), `"w"`
 (escribir; si ya existía, lo vacía) o `"a"` (agregar al final):
 
 ```scar
-fn guardar_y_leer(ruta: str) -> Result<str> {
-    let f = file_open(ruta, "w")?
+fn save_and_read(path: str) -> Result<str> {
+    let f = file_open(path, "w")?
     f.write("primera línea\n")?
     f.write("segunda línea\n")?
     f.close()
 
-    let g = file_open(ruta, "a")?
+    let g = file_open(path, "a")?
     g.write("tercera línea\n")?
     g.close()
 
-    let h = file_open(ruta, "r")?
-    let contenido = h.read_all()?
+    let h = file_open(path, "r")?
+    let content = h.read_all()?
     h.close()
-    return Ok(contenido)
+    return Ok(content)
 }
 
 fn main() {
-    match guardar_y_leer("/tmp/scar_libro_11.txt") {
-        Ok(texto) => print(texto)
+    match save_and_read("/tmp/scar_libro_11.txt") {
+        Ok(text) => print(text)
         Err(e) => print("error:", e)
     }
 }
@@ -42,7 +42,7 @@ tercera línea
 
 ```
 
-Un `File` se usa con métodos: `.write(texto)`, `.read_all()` (todo el
+Un `File` se usa con métodos: `.write(text)`, `.read_all()` (todo el
 contenido como texto), `.read_u8(n)` y `.write_bytes(v)` (bytes crudos, en un
 `Vec<u8>`) y `.close()`. `.read_bytes(n)` lee lo mismo en un `Vec<i32>` de 0 a 255
 (es de antes de que existiera `u8`, y sigue igual), y `.write_bytes` también acepta
@@ -59,16 +59,16 @@ que un modelo guardado y leído de nuevo es el mismo, número por número. Para 
 suelto están `bits_f32(x)` y `f32_from_bits(u)` (apéndice A).
 
 ```scar
-fn guardar(ruta: str, pesos: Vec<f32>) -> Result<i32> {
-    let f = file_open(ruta, "w")?
-    let n = f.write_f32(pesos)?
+fn save(path: str, weights: Vec<f32>) -> Result<i32> {
+    let f = file_open(path, "w")?
+    let n = f.write_f32(weights)?
     f.close()
     return Ok(n)
 }
 
 fn main() {
-    let pesos: Vec<f32> = [0.5, -1.25, 3.0]
-    match guardar("/tmp/pesos_libro.bin", pesos) {
+    let weights: Vec<f32> = [0.5, -1.25, 3.0]
+    match save("/tmp/pesos_libro.bin", weights) {
         Ok(n) => print("guardados:", n)
         Err(e) => print(e)
     }
@@ -119,13 +119,13 @@ líneas, y con `text.split` cada línea en sus partes:
 ```scar
 use "text"
 
-fn mostrar(linea: str) {
-    let partes = text.split(linea, " ")
-    match partes.get(0) {
-        Some(nombre) => {
-            match partes.get(1) {
-                Some(nota) => print(nombre, "sacó", nota)
-                None => print(nombre, "no tiene nota")
+fn show(line: str) {
+    let parts = text.split(line, " ")
+    match parts.get(0) {
+        Some(name) => {
+            match parts.get(1) {
+                Some(note) => print(name, "sacó", note)
+                None => print(name, "no tiene nota")
             }
         }
         None => {}
@@ -138,11 +138,11 @@ fn main() -> Result<i32> {
     f.close()
 
     let g = file_open("/tmp/scar_notas.txt", "r")?
-    let lineas = text.lines(g.read_all()?)
+    let lines = text.lines(g.read_all()?)
     g.close()
-    for i in 0..lineas.len() {
-        match lineas.get(i) {
-            Some(l) => mostrar(l)
+    for i in 0..lines.len() {
+        match lines.get(i) {
+            Some(l) => show(l)
             None => {}
         }
     }
@@ -158,9 +158,9 @@ Eva no tiene nota
 
 ## 11.3 Red: TCP
 
-`tcp_listen(puerto)` abre un puerto para recibir conexiones, `listener.accept()`
-espera una, y `tcp_connect(host, puerto)` se conecta a un servidor. Del otro
-lado de cada conexión hay un `Socket`, con `.write(texto)`, `.read()` y
+`tcp_listen(port)` abre un puerto para recibir conexiones, `listener.accept()`
+espera una, y `tcp_connect(host, port)` se conecta a un servidor. Del otro
+lado de cada conexión hay un `Socket`, con `.write(text)`, `.read()` y
 `.close()`.
 
 Con `tcp_listen(0)` el sistema elige un puerto libre, y `listener.port()` dice
@@ -173,25 +173,25 @@ conecta sabiendo el número (`nc localhost 7878`). Un puerto va de 0 a 65535;
 fuera de eso, `tcp_listen` y `tcp_connect` dan un `Err`.
 
 ```scar
-fn conversar() -> Result<str> {
-    let servidor = tcp_listen(0)?          # 0: un puerto libre, que elige el sistema
-    let puerto = servidor.port()         # el que eligió
-    let cliente = tcp_connect("127.0.0.1", puerto)?
-    let conexion = servidor.accept()?
+fn converse() -> Result<str> {
+    let server = tcp_listen(0)?          # 0: un puerto libre, que elige el sistema
+    let port = server.port()         # el que eligió
+    let client = tcp_connect("127.0.0.1", port)?
+    let connection = server.accept()?
 
-    cliente.write("hola, servidor")?
-    let pedido = conexion.read()?
-    conexion.write("hola, cliente")?
-    let respuesta = cliente.read()?
+    client.write("hola, servidor")?
+    let request = connection.read()?
+    connection.write("hola, cliente")?
+    let response = client.read()?
 
-    cliente.close()
-    conexion.close()
-    servidor.close()
-    return Ok(pedido + " / " + respuesta)
+    client.close()
+    connection.close()
+    server.close()
+    return Ok(request + " / " + response)
 }
 
 fn main() {
-    match conversar() {
+    match converse() {
         Ok(t) => print(t)
         Err(e) => print("error:", e)
     }
@@ -232,7 +232,7 @@ use "https"
 
 fn main() {
     match https.get("https://example.com") {
-        Ok(r) => print(r.codigo, r.motivo)
+        Ok(r) => print(r.code, r.reason)
         Err(e) => print("error:", e)
     }
 }

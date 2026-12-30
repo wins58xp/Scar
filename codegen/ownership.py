@@ -10,7 +10,7 @@ import re
 from parser import (is_enum_new, mark_generic_new,
     Ident, Call, FieldAccess, StructLit, SpawnExpr, 
 )
-from types_ import TypeAnn, T_I32, T_STR, moved_message, COMP_MARK, LEND_MARK
+from types_ import TypeAnn, T_I32, T_STR, COMP_MARK, LEND_MARK
 from prelude import TAG_SOME_OK, TAG_NONE_ERR
 import places
 
@@ -99,7 +99,7 @@ class Ownership:
         alias), o un campo de una dueña (se saca y queda vacío). Un Some/Ok con
         un str adentro, solo si ese str es fresco: con una variable, el str
         seguía siendo de ella y se liberaba al cerrar su bloque."""
-        if origin_target == "anidado":
+        if origin_target == "nested":
             # el destino es dueño de todo lo de adentro (_es_anidado): se queda con
             # otra dueña, con un campo que se saca de una dueña o con un valor propio;
             # lo demás se copia
@@ -1182,7 +1182,7 @@ class Ownership:
                     if c is not None:
                         out.append(f"{pad}scar_live_drop(&{c}, __scar_vbase);")
         now = self._current_owners()
-        for n in sorted(loop["duenas"]):
+        for n in sorted(loop["owners"]):
             i = self._decl_frame_of(n)
             if n in now or i is None or i >= depth:
                 continue
@@ -1190,14 +1190,14 @@ class Ownership:
             if flag is None:
                 continue
             out.append(f"{pad}{flag} = false;")
-            loop.setdefault("salen_movidas", {})[n] = flag
+            loop.setdefault("leave_moved", {})[n] = flag
         out.append(f"{pad}break;")
 
     def _loop_end(self, loop):
         """Al cerrar un loop: las variables de afuera que algún `break` dejó
         movidas siguen siendo dueñas en los caminos que no pasaron por él, así
         que su free pasa a depender del flag, con el origen que tenían."""
-        for n, flag in loop.get("salen_movidas", {}).items():
+        for n, flag in loop.get("leave_moved", {}).items():
             scope = next((sc for sc in reversed(self.owner_stack) if n in sc), None)
             if scope is None:
                 # el codegen la ve movida porque el cuerpo siempre sale por un break,
@@ -1207,7 +1207,7 @@ class Ownership:
                 if i is None or i >= len(self.owner_stack):
                     continue
                 scope = self.owner_stack[i]
-                origin = loop["duenas"].get(n, "plain")
+                origin = loop["owners"].get(n, "plain")
             else:
                 origin = scope[n]
             if origin != f"cond:{flag}":
@@ -1238,21 +1238,6 @@ class Ownership:
             self._cond_base[flag] = origin
             self.owner_stack[i][n] = f"cond:{flag}"
 
-    def _check_moved(self, expr, out, pad):
-        """Un uso de una variable que una vuelta anterior pudo mover en una sola
-        rama de un if (lo marca el checker): su flag de dueña dice en runtime si
-        todavía es suya; si no, panic con el mismo mensaje que el intérprete."""
-        root = self._resolve_alias_root(expr.name)
-        flag = self._consume_flags.get(root)
-        if flag is None or self._owner_origin(root) != f"cond:{flag}":
-            flag = self._loop_flag(root)
-        if flag is None:
-            return
-        text = moved_message(self.c_names_map.display(expr.name))
-        text = text.replace("%", "%%")
-        fn_panic = panic_c(self.has_tasks)
-        out.append(f'{pad}if (!{flag}) {fn_panic}({literal_c(text)});')
-
     def _clear_loop_flag(self, root_name, ty):
         """`for .. { xs.push(v); v = nuevo }`: moverla dentro del loop apaga su
         flag (que se crea acá si la asignación, más abajo en el cuerpo, todavía
@@ -1267,7 +1252,7 @@ class Ownership:
     def _loop_flag(self, root_name):
         """El flag de loop de `root_name`, uno por variable: vive en el
         loop más externo de los que están dentro del alcance de la variable, se
-        declara al principio de la función (_flags_de_fn, así lo ve el free del
+        declara al principio de la función (_fn_flags, así lo ve el free del
         final de su alcance) y se reinicia antes de ese loop. None si la
         variable es del cuerpo del loop más interno."""
         i = self._decl_frame_of(root_name)
@@ -1280,11 +1265,11 @@ class Ownership:
         if flag is None:
             flag = self._new_tmp()
             frame["flags"][root_name] = flag
-            self._flags_de_fn.append(flag)
+            self._fn_flags.append(flag)
             # al entrar al loop la variable es dueña si ya lo era antes (un `let` de
             # afuera): si el loop no da ninguna vuelta, el free del final igual la
             # libera. Un parámetro prestado no es dueño: false.
-            initial = "true" if root_name in frame.get("duenas", ()) else "false"
+            initial = "true" if root_name in frame.get("owners", ()) else "false"
             frame["out"].insert(frame["idx"], f'{frame["pad"]}{flag} = {initial};')
             self._flag_var[flag] = root_name
         return flag
@@ -1450,7 +1435,7 @@ class Ownership:
     def _emit_take(self, src, out, pad):
         """El contenido de la dueña `src` se movió (spawn, return). Un dato de
         enum ligado como vista
-        (Enums._let_dato_de_enum) llega como ("dato", casilla, vacío): su
+        (Enums._let_dato_de_enum) llega como ("payload", casilla, vacío): su
         casilla en la unión queda vacía, y el valor se suelta sin ese dato."""
         if isinstance(src, tuple):
             _, slot, empty = src
@@ -1484,7 +1469,7 @@ class Ownership:
             if self._is_compound(ty.name) and not self._has_drop(ty):
                 continue  # nada que soltar (_has_drop)
             origin_c = names[name]
-            if origin_c == "anidado" or (self._is_nested(ty) and not origin_c.startswith("cond:")):
+            if origin_c == "nested" or (self._is_nested(ty) and not origin_c.startswith("cond:")):
                 # dueña de todo lo de adentro (_es_anidado): un valor anidado es siempre
                 # entero propio, así que también un temporal fresco que llega con "plain"
                 # se suelta entero

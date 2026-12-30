@@ -1,8 +1,8 @@
 """lib/game (reloj, entrada, hojas, animación, mapa, choques, cámara) contra una referencia en Python.
 
-    python3 tests/test_game_python.py            (SCAR_SEMILLA=n para otra)
+    python3 tests/test_game_python.py            (SCAR_TEST_SEED=n para otra)
 
-Python inventa los casos y los escribe en casos.json; tests/game_python.scar los corre con lib/game y
+Python inventa los casos y los escribe en cases.json; tests/game_python.scar los corre con lib/game y
 escribe un resultado por línea (lib/game usa lib/gui, que enlaza con SDL2: sin SDL2 instalado la prueba
 se omite). La referencia de Python calcula lo mismo de otra manera:
 
@@ -46,23 +46,23 @@ def signed32(u):
 # ---------------------------------------------------------------------------------------------
 
 def ref_clock(hz, maximum, dts):
-    acum = 0
+    acc = 0
     steps = []
     for dt in dts:
         dt = min(1000, max(0, dt))
-        acum += dt * hz
-        n = acum // 1000
+        acc += dt * hz
+        n = acc // 1000
         if n > maximum:
             n = maximum
-            acum %= 1000
+            acc %= 1000
         else:
-            acum -= n * 1000
+            acc -= n * 1000
         steps.append(n)
-    return ",".join(map(str, steps)) + " " + str(acum)
+    return ",".join(map(str, steps)) + " " + str(acc)
 
 
 def ref_hours(hz, ts):
-    acum = 0
+    acc = 0
     out = []
     last = None
     for t in ts:
@@ -73,13 +73,13 @@ def ref_hours(hz, ts):
             if dt < 0:
                 dt += 1 << 31
             dt = min(1000, max(0, dt))
-            acum += dt * hz
-            n = acum // 1000
+            acc += dt * hz
+            n = acc // 1000
             if n > 5:
                 n = 5
-                acum %= 1000
+                acc %= 1000
             else:
-                acum -= n * 1000
+                acc -= n * 1000
             out.append(n)
         last = t
     return ",".join(map(str, out))
@@ -103,7 +103,7 @@ def ref_anim(first, amount, ms, mode_, ts):
     return ",".join(map(str, frames)) + " " + ",".join(map(str, term)) + " " + str(dur)
 
 
-def ref_text(tam, s):
+def ref_text(size, s):
     lines_ = s.replace("\r", "").split("\n")
     if lines_ and lines_[-1] == "":
         lines_.pop()
@@ -125,11 +125,11 @@ def ref_text(tam, s):
 
 
 class Grid:
-    def __init__(self, cols, rows_, tam, cells, outside):
-        self.cols, self.rows_, self.tam, self.cells, self.outside = cols, rows_, tam, cells, outside
+    def __init__(self, cols, rows_, size, cells, outside):
+        self.cols, self.rows_, self.size, self.cells, self.outside = cols, rows_, size, cells, outside
 
     def overwrites(self, x, y, w, h):
-        t = self.tam
+        t = self.size
         if self.outside > 0 and (x < 0 or y < 0 or x + w > self.cols * t or y + h > self.rows_ * t):
             return True
         for f in range(self.rows_):
@@ -184,16 +184,16 @@ def within(v, view_, world):
     return max(0, min(v, world - view_))
 
 
-def toward(actual, goal, num, den):
-    d = goal - actual
+def toward(current, goal, num, den):
+    d = goal - current
     if d == 0:
-        return actual
+        return current
     step = c_div(d * num, den)
     if step == 0:
         step = 1 if d > 0 else -1
     if (d > 0 and step > d) or (d < 0 and step < d):
         step = d
-    return actual + step
+    return current + step
 
 
 def ref_camera(width, height, mw, mh, ops):
@@ -201,9 +201,9 @@ def ref_camera(width, height, mw, mh, ops):
     out = []
     for op in ops:
         type_, a, b = op[0], op[1], op[2]
-        if type_ == "mirar":
+        if type_ == "look":
             x, y = within(a, width, mw), within(b, height, mh)
-        elif type_ == "centrar":
+        elif type_ == "center":
             x, y = within(a - width // 2, width, mw), within(b - height // 2, height, mh)
         else:
             num, den = op[3], op[4]
@@ -279,8 +279,8 @@ def ref_sheet(img, iw, ih, cw, ch, dest, dw, dh, ops):
 
 
 def ref_drawing(m, img, iw, ih, cw, ch, vw, vh, cx, cy):
-    camx = within(cx, vw, m.cols * m.tam)
-    camy = within(cy, vh, m.rows_ * m.tam)
+    camx = within(cx, vw, m.cols * m.size)
+    camy = within(cy, vh, m.rows_ * m.size)
     d = [0xFF0A141E] * (vw * vh)
     cols, rows_ = iw // cw, ih // ch
     for f in range(m.rows_):
@@ -294,7 +294,7 @@ def ref_drawing(m, img, iw, ih, cw, ch, vw, vh, cx, cy):
             fx, fy = (k % cols) * cw, (k // cols) * ch
             for oy in range(ch):
                 for ox in range(cw):
-                    px, py = c * m.tam - camx + ox, f * m.tam - camy + oy
+                    px, py = c * m.size - camx + ox, f * m.size - camy + oy
                     if 0 <= px < vw and 0 <= py < vh:
                         d[py * vw + px] = shuffle(d[py * vw + px], img[(fy + oy) * iw + fx + ox])
     return f"{camx} {camy} {sum_(d)}"
@@ -314,28 +314,28 @@ def random_image(rng, w, h):
 
 
 def random_map(rng):
-    tam = rng.choice([1, 2, 4, 8, 16])
+    size = rng.choice([1, 2, 4, 8, 16])
     cols, rows_ = rng.randrange(2, 15), rng.randrange(2, 11)
     cells = [rng.choice([0, 0, 0, 0, 0, 1, 1, 2, 3, -1, -2]) for _ in range(cols * rows_)]
-    return {"tam": tam, "cols": cols, "filas": rows_, "celdas": cells, "fuera": rng.choice([0, 1, 1])}
+    return {"size": size, "cols": cols, "rows": rows_, "cells": cells, "outside": rng.choice([0, 1, 1])}
 
 
 def random_cases(rng):
-    cases = {"relojes": [], "horas": [], "anims": [], "textos": [], "mapas": [], "camaras": [], "entradas": [],
-             "hojas": [], "dibujos": []}
+    cases = {"clocks": [], "hours": [], "anims": [], "texts": [], "maps": [], "cameras": [], "inputs": [],
+             "sheets": [], "drawings": []}
     esp = {}
 
     for k in range(40):
         hz = rng.choice([1, 10, 30, 60, 60, 120, 144, 1000])
         maximum = rng.choice([1, 3, 5, 5, 8])
         dts = [rng.choice([0, 1, 8, 16, 17, 33, 100, 500, 1000, 5000, -5, rng.randrange(0, 70)]) for _ in range(rng.randrange(1, 40))]
-        cases["relojes"].append({"hz": hz, "maximo": maximum, "dts": dts})
+        cases["clocks"].append({"hz": hz, "maximum": maximum, "dts": dts})
         esp[("R", k)] = ref_clock(hz, maximum, dts)
     # ley: sin tope, los pasos dados son floor(ms * hz / 1000) (con ms y hz que no llegan al tope)
     for k in range(40, 60):
         hz = rng.choice([30, 60, 75, 144])
         dts = [rng.randrange(0, 1000 // hz * 5 + 1) for _ in range(rng.randrange(5, 60))]
-        cases["relojes"].append({"hz": hz, "maximo": 1000, "dts": dts})
+        cases["clocks"].append({"hz": hz, "maximum": 1000, "dts": dts})
         esp[("R", k)] = ref_clock(hz, 1000, dts)
         given = sum(int(x) for x in esp[("R", k)].split(" ")[0].split(","))
         assert given == sum(dts) * hz // 1000, "la ley del reloj no la cumple ni la referencia"
@@ -346,7 +346,7 @@ def random_cases(rng):
         for _ in range(rng.randrange(2, 30)):
             ts.append(t)
             t = (t + rng.choice([0, 5, 16, 17, 40, 300, 2000])) % (1 << 31)
-        cases["horas"].append({"hz": hz, "t": ts})
+        cases["hours"].append({"hz": hz, "t": ts})
         esp[("P", k)] = ref_hours(hz, ts)
 
     for k in range(60):
@@ -354,7 +354,7 @@ def random_cases(rng):
         first, ms, mode_ = rng.randrange(0, 20), rng.choice([1, 16, 100, 125]), rng.randrange(3)
         ts = [rng.choice([-5, 0, 1, ms - 1, ms, ms * amount - 1, ms * amount, ms * 3 * amount + 7, rng.randrange(0, 5000)])
               for _ in range(30)]
-        cases["anims"].append({"primero": first, "cantidad": amount, "ms": ms, "modo": mode_, "ts": ts})
+        cases["anims"].append({"first": first, "count": amount, "ms": ms, "mode": mode_, "ts": ts})
         esp[("A", k)] = ref_anim(first, amount, ms, mode_, ts)
 
     letters = "...........#####123456789abcdefghi  xz"
@@ -366,22 +366,22 @@ def random_cases(rng):
             s = "\n".join("".join(rng.choice(letters) for _ in range(rng.randrange(0, 12))) for _ in range(rng.randrange(1, 8)))
             if rng.random() < 0.5:
                 s += "\n"
-        tam = rng.choice([4, 8, 16])
-        cases["textos"].append({"tam": tam, "s": s})
-        esp[("T", k)] = ref_text(tam, s)
+        size = rng.choice([4, 8, 16])
+        cases["texts"].append({"size": size, "s": s})
+        esp[("T", k)] = ref_text(size, s)
 
     for k in range(40):
         mp = random_map(rng)
-        m = Grid(mp["cols"], mp["filas"], mp["tam"], mp["celdas"], mp["fuera"])
-        W, H = m.cols * m.tam, m.rows_ * m.tam
+        m = Grid(mp["cols"], mp["rows"], mp["size"], mp["cells"], mp["outside"])
+        W, H = m.cols * m.size, m.rows_ * m.size
         bodies = []
         q = 0
         while len(bodies) < 3:
-            w, h = rng.randrange(1, m.tam * 2 + 2), rng.randrange(1, m.tam * 2 + 2)
+            w, h = rng.randrange(1, m.size * 2 + 2), rng.randrange(1, m.size * 2 + 2)
             if m.outside:
                 x, y = rng.randrange(0, W), rng.randrange(0, H)
             else:
-                x, y = rng.randrange(-2 * m.tam, W + 2 * m.tam), rng.randrange(-2 * m.tam, H + 2 * m.tam)
+                x, y = rng.randrange(-2 * m.size, W + 2 * m.size), rng.randrange(-2 * m.size, H + 2 * m.size)
             if m.overwrites(x, y, w, h):
                 q += 1
                 if q > 200:
@@ -392,8 +392,8 @@ def random_cases(rng):
             movs = [[rng.choice([0, rng.randrange(-cap, cap + 1), rng.randrange(-4, 5)]),
                      rng.choice([0, rng.randrange(-cap, cap + 1), rng.randrange(-4, 5)])] for _ in range(30)]
             bodies.append({"x": x, "y": y, "w": w, "h": h, "movs": movs})
-        mp["cuerpos"] = bodies
-        cases["mapas"].append(mp)
+        mp["bodies"] = bodies
+        cases["maps"].append(mp)
         for qi, cu in enumerate(bodies):
             for j, line_ in enumerate(ref_body(m, cu["x"], cu["y"], cu["w"], cu["h"], cu["movs"])):
                 esp[("M", k, qi, j)] = line_
@@ -404,14 +404,14 @@ def random_cases(rng):
             rng.choice([height, height + rng.randrange(1, 300), max(1, height - rng.randrange(0, 6))])
         ops = []
         for _ in range(40):
-            t = rng.choice(["mirar", "centrar", "suavizar", "suavizar"])
+            t = rng.choice(["look", "center", "smooth", "smooth"])
             a, b = rng.randrange(-100, mw + 100), rng.randrange(-100, mh + 100)
-            if t == "suavizar":
+            if t == "smooth":
                 den = rng.choice([1, 2, 4, 8, 16])
                 ops.append([t, a, b, rng.randrange(0, 2 * den + 1), den])
             else:
                 ops.append([t, a, b])
-        cases["camaras"].append({"ancho": width, "alto": height, "mw": mw, "mh": mh, "ops": ops})
+        cases["cameras"].append({"width": width, "height": height, "mw": mw, "mh": mh, "ops": ops})
         for j, line_ in enumerate(ref_camera(width, height, mw, mh, ops)):
             esp[("C", k, j)] = line_
 
@@ -419,7 +419,7 @@ def random_cases(rng):
         codes = rng.sample([4, 7, 22, 26, 40, 41, 44, 79, 80, 81, 82], rng.randrange(2, 7))
         query_ = [rng.choice(codes), rng.choice(codes)] + [rng.choice(codes + [3, 99]) for _ in range(3)]
         steps = [[[rng.choice(codes + [5, 100]), rng.randrange(2)] for _ in range(rng.randrange(0, 4))] for _ in range(40)]
-        cases["entradas"].append({"codigos": codes, "consulta": query_, "pasos": steps})
+        cases["inputs"].append({"codes": codes, "query": query_, "steps": steps})
         for j, line_ in enumerate(ref_input(codes, steps, query_)):
             esp[("E", k, j)] = line_
 
@@ -432,22 +432,22 @@ def random_cases(rng):
         dest = random_image(rng, dw, dh)
         ops = [[rng.randrange(2), rng.randrange(-2, cols * rows_ + 2), rng.randrange(-8, dw + 8), rng.randrange(-8, dh + 8)]
                for _ in range(12)]
-        cases["hojas"].append({"cw": cw, "ch": ch, "img": {"w": iw, "h": ih, "px": img},
+        cases["sheets"].append({"cw": cw, "ch": ch, "img": {"w": iw, "h": ih, "px": img},
                                "dest": {"w": dw, "h": dh, "px": dest}, "ops": ops})
         esp[("H", k)] = ref_sheet(img, iw, ih, cw, ch, dest, dw, dh, ops)
 
     for k in range(25):
         mp = random_map(rng)
-        tam = mp["tam"]
-        cw = ch = rng.choice([tam, tam, max(1, tam - 1)])
+        size = mp["size"]
+        cw = ch = rng.choice([size, size, max(1, size - 1)])
         cols, rows_ = rng.randrange(1, 4), rng.randrange(1, 4)
         img = random_image(rng, cw * cols, ch * rows_)
         vw, vh = rng.randrange(4, 60), rng.randrange(4, 50)
-        cx = rng.randrange(-20, mp["cols"] * tam + 20)
-        cy = rng.randrange(-20, mp["filas"] * tam + 20)
+        cx = rng.randrange(-20, mp["cols"] * size + 20)
+        cy = rng.randrange(-20, mp["rows"] * size + 20)
         mp.update({"cw": cw, "ch": ch, "img": {"w": cw * cols, "h": ch * rows_, "px": img}, "vw": vw, "vh": vh, "cx": cx, "cy": cy})
-        cases["dibujos"].append(mp)
-        m = Grid(mp["cols"], mp["filas"], tam, mp["celdas"], mp["fuera"])
+        cases["drawings"].append(mp)
+        m = Grid(mp["cols"], mp["rows"], size, mp["cells"], mp["outside"])
         esp[("D", k)] = ref_drawing(m, img, cw * cols, ch * rows_, cw, ch, vw, vh, cx, cy)
     return cases, esp
 
@@ -474,10 +474,10 @@ def compare(esp, got):
 
 
 def main():
-    rng = random.Random(int(os.environ.get("SCAR_SEMILLA", "24")))
+    rng = random.Random(int(os.environ.get("SCAR_TEST_SEED", "24")))
     cases, esp = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w") as f:
+        with open(os.path.join(tmp, "cases.json"), "w") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "b")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/game_python.scar", "-o", binary],
@@ -508,7 +508,7 @@ def main():
             print(f"test_game_python: FALLA, la autocomprobación no notó un resultado estropeado ({tag_})")
             return 1
     print(f"OK: lib/game contra la referencia de Python: {len(esp)} resultados "
-          f"({len(cases['mapas'])} mapas con choques, {len(cases['camaras'])} cámaras, {len(cases['relojes'])} relojes)")
+          f"({len(cases['maps'])} mapas con choques, {len(cases['cameras'])} cámaras, {len(cases['clocks'])} relojes)")
     return 0
 
 

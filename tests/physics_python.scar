@@ -12,36 +12,36 @@ fn main() {
     for k in 0..12 {
         let gy = if k % 3 == 0 { 0.0 } else { 0.0 - 9.8 }
         let m = physics.world(0.0, gy)
-        print("MUNDO", k, gy)
+        print("WORLD", k, gy)
         # paredes fijas: piso, techo y costados
-        let paredes = [0.0, 0.0 - 0.5, 20.0, 1.0, 0.0, 10.5, 20.0, 1.0, 0.0 - 10.5, 5.0, 1.0, 12.0, 10.5, 5.0, 1.0, 12.0]
+        let walls = [0.0, 0.0 - 0.5, 20.0, 1.0, 0.0, 10.5, 20.0, 1.0, 0.0 - 10.5, 5.0, 1.0, 12.0, 10.5, 5.0, 1.0, 12.0]
         for w in 0..4 {
-            let c = physics.box(m, paredes.get(w * 4).unwrap_or(0.0), paredes.get(w * 4 + 1).unwrap_or(0.0),
-                                paredes.get(w * 4 + 2).unwrap_or(0.0), paredes.get(w * 4 + 3).unwrap_or(0.0), 0.0)
+            let c = physics.box(m, walls.get(w * 4).unwrap_or(0.0), walls.get(w * 4 + 1).unwrap_or(0.0),
+                                walls.get(w * 4 + 2).unwrap_or(0.0), walls.get(w * 4 + 3).unwrap_or(0.0), 0.0)
             let e = math.rng_range(g, 0.0, 1.0)
             let mu = math.rng_range(g, 0.0, 0.5)
             physics.set_restitution(m, c, e)
             physics.set_friction(m, c, mu)
-            print("CUERPO", k, 1, paredes.get(w * 4).unwrap_or(0.0), paredes.get(w * 4 + 1).unwrap_or(0.0),
-                  paredes.get(w * 4 + 2).unwrap_or(0.0), paredes.get(w * 4 + 3).unwrap_or(0.0), 0.0, e, mu, 0.0, 0.0)
+            print("BODY", k, 1, walls.get(w * 4).unwrap_or(0.0), walls.get(w * 4 + 1).unwrap_or(0.0),
+                  walls.get(w * 4 + 2).unwrap_or(0.0), walls.get(w * 4 + 3).unwrap_or(0.0), 0.0, e, mu, 0.0, 0.0)
         }
         let n = math.rng_int(g, 2, 7)
         for i in 0..n {
-            let forma = math.rng_int(g, 0, 1)
+            let shape = math.rng_int(g, 0, 1)
             let px = math.rng_range(g, 0.0 - 8.0, 8.0)
             let py = math.rng_range(g, 1.0, 8.0)
             let s1 = math.rng_range(g, 0.3, 1.5)
             let s2 = math.rng_range(g, 0.3, 1.5)
-            let masa = if math.rng_int(g, 0, 5) == 0 { 0.0 } else { math.rng_range(g, 0.5, 4.0) }
+            let mass = if math.rng_int(g, 0, 5) == 0 { 0.0 } else { math.rng_range(g, 0.5, 4.0) }
             let e = math.rng_range(g, 0.0, 1.0)
             let mu = math.rng_range(g, 0.0, 0.5)
             let vx = math.rng_range(g, 0.0 - 6.0, 6.0)
             let vy = math.rng_range(g, 0.0 - 6.0, 6.0)
-            let c = if forma == 0 { physics.circle(m, px, py, s1, masa) } else { physics.box(m, px, py, s1, s2, masa) }
+            let c = if shape == 0 { physics.circle(m, px, py, s1, mass) } else { physics.box(m, px, py, s1, s2, mass) }
             physics.set_restitution(m, c, e)
             physics.set_friction(m, c, mu)
             physics.set_velocity(m, c, vx, vy)
-            print("CUERPO", k, forma, px, py, s1, s2, masa, e, mu, vx, vy)
+            print("BODY", k, shape, px, py, s1, s2, mass, e, mu, vx, vy)
         }
         for p in 1..301 {
             physics.step(m, 1.0 / 60.0)
@@ -49,7 +49,7 @@ fn main() {
                 for c in 0..physics.bodies(m) {
                     print("EST", k, p, c, physics.x(m, c), physics.y(m, c), physics.vx(m, c), physics.vy(m, c))
                 }
-                print("CHOQUES", k, p, m.contacts)
+                print("COLLISIONS", k, p, m.contacts)
             }
         }
     }

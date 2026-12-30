@@ -127,7 +127,7 @@ def in_polygon(px, py, xs, ys):
 def draw(l, op):
     type_ = op[0]
     a = [int(v) for v in op[1:]]
-    if type_ == "linea":
+    if type_ == "line":
         x0, y0, x1, y1, c = a
         l.paint_set(bresenham(x0, y0, x1, y1), c)
     elif type_ == "rect":
@@ -136,21 +136,21 @@ def draw(l, op):
             border = [(xx, yy) for yy in range(y, y + h) for xx in range(x, x + w)
                      if xx in (x, x + w - 1) or yy in (y, y + h - 1)]
             l.paint_set(border, c)
-    elif type_ == "rect_lleno":
+    elif type_ == "filled_rect":
         x, y, w, h, c = a
         l.paint_set([(xx, yy) for yy in range(y, y + h) for xx in range(x, x + w)], c)
-    elif type_ == "circulo":
+    elif type_ == "circle":
         cx, cy, r, c = a
         l.paint_set(circle(cx, cy, r), c)
-    elif type_ == "circulo_lleno":
+    elif type_ == "filled_circle":
         cx, cy, r, c = a
         if r >= 0:
             l.paint_set([(x, y) for y in range(cy - r, cy + r + 1) for x in range(cx - r, cx + r + 1)
                                if (x - cx) ** 2 + (y - cy) ** 2 <= r * r], c)
-    elif type_ in ("poligono", "poligono_lleno"):
+    elif type_ in ("polygon", "filled_polygon"):
         c, n = a[0], a[1]
         xs, ys = a[2:2 + 2 * n:2], a[3:3 + 2 * n:2]
-        if type_ == "poligono":
+        if type_ == "polygon":
             points = []
             for i in range(n):
                 j = (i + 1) % n
@@ -159,7 +159,7 @@ def draw(l, op):
         elif n >= 3:
             l.paint_set([(x, y) for y in range(l.h) for x in range(l.w)
                                if in_polygon(x, y, xs, ys)], c)
-    elif type_ == "copiar":
+    elif type_ == "copy":
         sw, sh, c, x0, y0 = a
         for y in range(sh):
             for x in range(sw):

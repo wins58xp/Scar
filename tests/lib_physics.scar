@@ -36,56 +36,56 @@ fn main() -> i32 {
     physics.set_restitution(e, a, 1.0)
     physics.set_restitution(e, b, 1.0)
     physics.set_velocity(e, a, 3.0, 0.0)
-    let antes = physics.kinetic_energy(e)
+    let before = physics.kinetic_energy(e)
     for i in 0..200 {
         physics.step(e, 0.01)
     }
     testing.check_near(t, physics.vx(e, a), 0.0, 1e-12, "el que venía se para")
     testing.check_near(t, physics.vx(e, b), 3.0, 1e-12, "el otro sale con su velocidad")
-    testing.check_near(t, physics.kinetic_energy(e), antes, 1e-9, "la energía se conserva")
+    testing.check_near(t, physics.kinetic_energy(e), before, 1e-9, "la energía se conserva")
 
     testing.section(t, "en una caja, sin fricción")
     let c = physics.world(0.0, 0.0)
-    let paredes = [0.0, 0.0 - 5.5, 12.0, 1.0, 0.0, 5.5, 12.0, 1.0, 0.0 - 5.5, 0.0, 1.0, 12.0, 5.5, 0.0, 1.0, 12.0]
+    let walls = [0.0, 0.0 - 5.5, 12.0, 1.0, 0.0, 5.5, 12.0, 1.0, 0.0 - 5.5, 0.0, 1.0, 12.0, 5.5, 0.0, 1.0, 12.0]
     for w in 0..4 {
-        let pared = physics.box(c, paredes.get(w * 4).unwrap_or(0.0), paredes.get(w * 4 + 1).unwrap_or(0.0),
-                                paredes.get(w * 4 + 2).unwrap_or(0.0), paredes.get(w * 4 + 3).unwrap_or(0.0), 0.0)
-        physics.set_restitution(c, pared, 1.0)
+        let wall = physics.box(c, walls.get(w * 4).unwrap_or(0.0), walls.get(w * 4 + 1).unwrap_or(0.0),
+                                walls.get(w * 4 + 2).unwrap_or(0.0), walls.get(w * 4 + 3).unwrap_or(0.0), 0.0)
+        physics.set_restitution(c, wall, 1.0)
     }
-    let bola = physics.circle(c, 0.0, 0.0, 0.5, 1.0)
-    physics.set_restitution(c, bola, 1.0)
-    physics.set_velocity(c, bola, 7.0, 4.0)
+    let orb = physics.circle(c, 0.0, 0.0, 0.5, 1.0)
+    physics.set_restitution(c, orb, 1.0)
+    physics.set_velocity(c, orb, 7.0, 4.0)
     let e0 = physics.kinetic_energy(c)
-    let mut choques = 0
-    let mut adentro = true
+    let mut collisions = 0
+    let mut inside = true
     for i in 0..600 {
         physics.step(c, dt)
-        choques = choques + c.contacts
-        if abs(physics.x(c, bola)) > 5.0 or abs(physics.y(c, bola)) > 5.0 {
-            adentro = false
+        collisions = collisions + c.contacts
+        if abs(physics.x(c, orb)) > 5.0 or abs(physics.y(c, orb)) > 5.0 {
+            inside = false
         }
     }
-    testing.check(t, choques > 10, "rebota (" + to_str(choques) + " choques)")
-    testing.check(t, adentro, "y no se sale")
+    testing.check(t, collisions > 10, "rebota (" + to_str(collisions) + " choques)")
+    testing.check(t, inside, "y no se sale")
     testing.check_near(t, physics.kinetic_energy(c), e0, 1e-9, "la energía no cambia")
     testing.check_eq_f64(t, physics.x(c, 0), 0.0, "las paredes no se mueven")
 
     testing.section(t, "sin rebote y con fricción")
     let s = physics.world(0.0, 0.0 - 9.8)
-    let piso = physics.box(s, 0.0, 0.0 - 0.5, 40.0, 1.0, 0.0)
-    let pelota = physics.circle(s, 0.0 - 5.0, 3.0, 0.5, 1.0)
-    let bloque = physics.box(s, 5.0, 0.5, 1.0, 1.0, 1.0)
-    physics.set_friction(s, piso, 0.5)
-    physics.set_friction(s, bloque, 0.5)
-    physics.set_velocity(s, bloque, 4.0, 0.0)
+    let floor_level = physics.box(s, 0.0, 0.0 - 0.5, 40.0, 1.0, 0.0)
+    let ball = physics.circle(s, 0.0 - 5.0, 3.0, 0.5, 1.0)
+    let block = physics.box(s, 5.0, 0.5, 1.0, 1.0, 1.0)
+    physics.set_friction(s, floor_level, 0.5)
+    physics.set_friction(s, block, 0.5)
+    physics.set_velocity(s, block, 4.0, 0.0)
     for i in 0..300 {
         physics.step(s, dt)
     }
-    testing.check_near(t, physics.y(s, pelota), 0.5, 0.02, "la pelota queda en el piso")
-    testing.check_near(t, physics.vy(s, pelota), 0.0, 0.2, "quieta")
-    testing.check_near(t, physics.vx(s, bloque), 0.0, 1e-9, "la fricción frena el bloque")
-    testing.check(t, physics.x(s, bloque) > 5.5 and physics.x(s, bloque) < 9.0, "después de deslizar un poco")
-    testing.check(t, physics.touching(s, piso, bloque) or physics.y(s, bloque) < 0.52, "apoyado en el piso")
+    testing.check_near(t, physics.y(s, ball), 0.5, 0.02, "la pelota queda en el piso")
+    testing.check_near(t, physics.vy(s, ball), 0.0, 0.2, "quieta")
+    testing.check_near(t, physics.vx(s, block), 0.0, 1e-9, "la fricción frena el bloque")
+    testing.check(t, physics.x(s, block) > 5.5 and physics.x(s, block) < 9.0, "después de deslizar un poco")
+    testing.check(t, physics.touching(s, floor_level, block) or physics.y(s, block) < 0.52, "apoyado en el piso")
 
     return testing.finish(t)
 }

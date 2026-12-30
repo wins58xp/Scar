@@ -1,0 +1,7 @@
+# espera: 'total_sum': 'T' requiere el bound 'Numeric', se dio
+fn total_sum<T: Numeric>(a: T, b: T) -> T {
+    return a + b
+}
+fn main() {
+    print(total_sum("a", "b"))
+}

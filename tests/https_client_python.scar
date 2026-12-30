@@ -1,5 +1,5 @@
 # lib/https contra un servidor HTTPS de Python: lo corre tests/test_https_python.py.
-# Lee "casos.json" (las URLs y los archivos de certificados) y escribe una línea por escenario,
+# Lee "cases.json" (las URLs y los archivos de certificados) y escribe una línea por escenario,
 # "N detalle". Los cuerpos binarios van en hexadecimal.
 
 use "json"
@@ -11,55 +11,55 @@ fn t(d: json.Doc, k: str) -> str {
     return json.get_str(d, k)
 }
 
-fn resumen(r: web.Response) -> str {
+fn summary(r: web.Response) -> str {
     return to_str(r.status) + " " + r.reason
 }
 
-fn texto_de(r: web.Response) -> Result<str> {
+fn text_of(r: web.Response) -> Result<str> {
     return https.body_text(r)
 }
 
 fn s1(d: json.Doc) -> Result<i32> {
     let o = web.options()
-    web.header(o, "X-Prueba", "hola mundo")
+    web.header(o, "X-Test", "hola mundo")
     let r = https.get_with(t(d, "base") + "/eco?a=1&b=dos%20tres", o)?
     let doc = https.json_of(r)?
-    print("1 " + resumen(r) + " | " + web.header_of(r, "Content-Type") + " | " + json.get_str(doc, "metodo") + " " + json.get_str(doc, "ruta") + " " + json.get_str(doc, "x_prueba") + " | " + web.header_of(r, "x-servidor"))
+    print("1 " + summary(r) + " | " + web.header_of(r, "Content-Type") + " | " + json.get_str(doc, "method") + " " + json.get_str(doc, "path") + " " + json.get_str(doc, "x_test") + " | " + web.header_of(r, "x-server"))
     return Ok(0)
 }
 
 fn s2(d: json.Doc) -> Result<i32> {
     let doc = json.new_object()
-    json.set_str(doc, 0, "nombre", "añejo ñandú")
+    json.set_str(doc, 0, "name", "añejo ñandú")
     json.set_int(doc, 0, "n", 42)
     let r = https.post_json(t(d, "base") + "/eco", doc, web.options())?
-    let eco = https.json_of(r)?
-    print("2 " + resumen(r) + " | " + json.get_str(eco, "metodo") + " " + json.get_str(eco, "tipo") + " " + json.get_str(eco, "cuerpo"))
+    let echo = https.json_of(r)?
+    print("2 " + summary(r) + " | " + json.get_str(echo, "method") + " " + json.get_str(echo, "kind") + " " + json.get_str(echo, "body"))
     return Ok(0)
 }
 
 fn s3(d: json.Doc) -> Result<i32> {
-    let cuerpo = encoding.empty()
+    let body = encoding.empty()
     for rep in 0..3 {
         for b in 0..256 {
-            encoding.push(cuerpo, b)
+            encoding.push(body, b)
         }
     }
-    let r = https.request("POST", t(d, "base") + "/binario", web.options(), cuerpo)?
-    print("3 " + resumen(r) + " " + to_str(r.body.v.len()) + " " + web.header_of(r, "Content-Type") + " " + encoding.hex(r.body))
+    let r = https.request("POST", t(d, "base") + "/binario", web.options(), body)?
+    print("3 " + summary(r) + " " + to_str(r.body.v.len()) + " " + web.header_of(r, "Content-Type") + " " + encoding.hex(r.body))
     return Ok(0)
 }
 
-fn redir(d: json.Doc, metodo: str, ruta: str, cuerpo: str, max: i32) -> Result<str> {
+fn redir(d: json.Doc, method: str, path: str, body: str, max: i32) -> Result<str> {
     let o = web.options()
     o.max_redirects = max
-    let r = https.request(metodo, t(d, "base") + ruta, o, encoding.encode(cuerpo))?
-    let mut eco = ""
+    let r = https.request(method, t(d, "base") + path, o, encoding.encode(body))?
+    let mut echo = ""
     if r.status == 200 {
         let doc = https.json_of(r)?
-        eco = json.get_str(doc, "metodo") + " " + json.get_str(doc, "ruta") + " [" + json.get_str(doc, "cuerpo") + "]"
+        echo = json.get_str(doc, "method") + " " + json.get_str(doc, "path") + " [" + json.get_str(doc, "body") + "]"
     }
-    return Ok(resumen(r) + " | " + eco + " | loc=" + web.header_of(r, "Location") + " | " + r.url)
+    return Ok(summary(r) + " | " + echo + " | loc=" + web.header_of(r, "Location") + " | " + r.url)
 }
 
 fn s4(d: json.Doc) -> Result<i32> {
@@ -92,22 +92,22 @@ fn s4h(d: json.Doc) -> Result<i32> {
 
 fn s5(d: json.Doc) -> Result<i32> {
     let r = https.get(t(d, "base") + "/trozos")?
-    let tr = texto_de(r)?
-    print("5 " + resumen(r) + " " + tr + " " + to_str(r.body.v.len()))
+    let tr = text_of(r)?
+    print("5 " + summary(r) + " " + tr + " " + to_str(r.body.v.len()))
     let g = https.get(t(d, "base") + "/gzip")?
-    let tg = texto_de(g)?
-    print("6 " + resumen(g) + " " + tg)
+    let tg = text_of(g)?
+    print("6 " + summary(g) + " " + tg)
     return Ok(0)
 }
 
 fn s7(d: json.Doc) -> Result<i32> {
     let r = https.get(t(d, "base") + "/nada")?
-    let tn = texto_de(r)?
-    print("7 " + resumen(r) + " " + tn + " " + to_str(https.is_success(r)))
+    let tn = text_of(r)?
+    print("7 " + summary(r) + " " + tn + " " + to_str(https.is_success(r)))
     let h = https.request("HEAD", t(d, "base") + "/eco", web.options(), encoding.empty())?
-    print("9 " + resumen(h) + " " + to_str(h.body.v.len()) + " cl=" + web.header_of(h, "Content-Length"))
+    print("9 " + summary(h) + " " + to_str(h.body.v.len()) + " cl=" + web.header_of(h, "Content-Length"))
     let v = https.get(t(d, "base") + "/vacio")?
-    print("11 " + resumen(v) + " " + to_str(v.body.v.len()))
+    print("11 " + summary(v) + " " + to_str(v.body.v.len()))
     return Ok(0)
 }
 
@@ -115,31 +115,31 @@ fn s8(d: json.Doc) -> Result<i32> {
     let o = web.options()
     o.retries = 3
     o.backoff = 0.01
-    let r = https.get_with(t(d, "base") + "/inestable", o)?
-    let ti = texto_de(r)?
-    print("8a " + resumen(r) + " " + ti)
+    let r = https.get_with(t(d, "base") + "/unstable", o)?
+    let ti = text_of(r)?
+    print("8a " + summary(r) + " " + ti)
     let o2 = web.options()
     o2.retries = 3
     o2.backoff = 0.01
-    let p = https.request("POST", t(d, "base") + "/inestable_post", o2, encoding.encode("x"))?
-    print("8b " + resumen(p))
+    let p = https.request("POST", t(d, "base") + "/unstable_post", o2, encoding.encode("x"))?
+    print("8b " + summary(p))
     let o3 = web.options()
-    let n = https.get_with(t(d, "base") + "/inestable_sin", o3)?
-    print("8c " + resumen(n))
+    let n = https.get_with(t(d, "base") + "/unstable_without", o3)?
+    print("8c " + summary(n))
     return Ok(0)
 }
 
 fn s10(d: json.Doc) -> Result<i32> {
     let r = https.get(t(d, "base") + "/grande")?
-    let mut suma = 0
+    let mut total_sum = 0
     for i in 0..r.body.v.len() {
-        suma = (suma * 31 + r.body.v.get(i).unwrap_or(0)) % 1000003
+        total_sum = (total_sum * 31 + r.body.v.get(i).unwrap_or(0)) % 1000003
     }
-    print("10 " + resumen(r) + " " + to_str(r.body.v.len()) + " " + to_str(suma))
+    print("10 " + summary(r) + " " + to_str(r.body.v.len()) + " " + to_str(total_sum))
     return Ok(0)
 }
 
-fn malo(d: json.Doc, n: str, url: str, ca: str) {
+fn bad(d: json.Doc, n: str, url: str, ca: str) {
     let r = https.request_with_ca("GET", url, web.options(), encoding.empty(), ca)
     if r.is_err() {
         let e = r.err()
@@ -157,19 +157,19 @@ fn malo(d: json.Doc, n: str, url: str, ca: str) {
 }
 
 fn s12(d: json.Doc) {
-    malo(d, "12a", t(d, "base") + "/eco", t(d, "ca_otro"))
-    malo(d, "12b", t(d, "base_otro") + "/eco", t(d, "ca_otro"))
-    malo(d, "12c", t(d, "base") + "/eco", "/no/existe/ca.pem")
-    malo(d, "12d", t(d, "base") + "/eco", "")
+    bad(d, "12a", t(d, "base") + "/eco", t(d, "other_ca"))
+    bad(d, "12b", t(d, "other_base") + "/eco", t(d, "other_ca"))
+    bad(d, "12c", t(d, "base") + "/eco", "/no/existe/ca.pem")
+    bad(d, "12d", t(d, "base") + "/eco", "")
 }
 
 fn s13(d: json.Doc) -> Result<i32> {
-    let r = https.get(t(d, "plano") + "/eco?via=web")?
+    let r = https.get(t(d, "plain") + "/eco?via=web")?
     let doc = https.json_of(r)?
-    print("13 " + resumen(r) + " " + json.get_str(doc, "ruta"))
+    print("13 " + summary(r) + " " + json.get_str(doc, "path"))
     let h = https.get(t(d, "base") + "/a_http")?
     let doc2 = https.json_of(h)?
-    print("14 " + resumen(h) + " " + json.get_str(doc2, "ruta") + " " + h.url)
+    print("14 " + summary(h) + " " + json.get_str(doc2, "path") + " " + h.url)
     return Ok(0)
 }
 
@@ -177,7 +177,7 @@ fn s15(d: json.Doc) {
     let o = web.options()
     o.retries = 2
     o.backoff = 0.01
-    let r = https.get_with(t(d, "cerrado") + "/", o)
+    let r = https.get_with(t(d, "closed") + "/", o)
     if r.is_err() {
         let e = r.err()
         let mut k = "otro"
@@ -211,12 +211,12 @@ fn s17(d: json.Doc) -> Result<i32> {
             s = s + n + "=" + web.value_at(r.headers, i) + ";"
         }
     }
-    print("17 " + resumen(r) + " " + s)
+    print("17 " + summary(r) + " " + s)
     return Ok(0)
 }
 
-fn correr() -> Result<i32> {
-    let d = json.read_file("casos.json")?
+fn run() -> Result<i32> {
+    let d = json.read_file("cases.json")?
     s1(d)?
     s2(d)?
     s3(d)?
@@ -234,7 +234,7 @@ fn correr() -> Result<i32> {
 }
 
 fn main() -> i32 {
-    let r = correr()
+    let r = run()
     if r.is_err() {
         print("ERROR " + r.err())
         return 1

@@ -16,32 +16,32 @@
 
 use "audio"
 
-extern "C" fn scar_sdl_sonar(muestras: Vec<f64>, canales: i32, tasa: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_sonando() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_callar() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_play(samples: Vec<f64>, channels: i32, rate: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_sounding() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_mute() -> i32 from "scarsdl"
 
 # Pone el sonido en la cola del parlante. true si quedó sonando.
 fn play(s: audio.Sound) -> bool {
-    return scar_sdl_sonar(s.data, s.channels, s.rate) == 0
+    return scar_sdl_play(s.data, s.channels, s.rate) == 0
 }
 
 # Cuántas muestras quedan por sonar (de todos los canales; 0 si terminó).
 fn pending() -> i32 {
-    return scar_sdl_sonando()
+    return scar_sdl_sounding()
 }
 
 fn playing() -> bool {
-    return scar_sdl_sonando() > 0
+    return scar_sdl_sounding() > 0
 }
 
 # Espera a que termine lo que está en la cola.
 fn wait() {
-    while scar_sdl_sonando() > 0 {
+    while scar_sdl_sounding() > 0 {
         sleep(0.01)
     }
 }
 
 # Corta lo que está sonando.
 fn stop() {
-    scar_sdl_callar()
+    scar_sdl_mute()
 }

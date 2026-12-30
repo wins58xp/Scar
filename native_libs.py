@@ -1,7 +1,7 @@
 """Las librerías de C que trae SCAR (ventanas y sonido, HTTPS, lanzar
 procesos) y los mensajes cuando falta una librería o el compilador.
 
-`instalar.sh` compila las de SCAR en native/lib/ de esta carpeta, sin sudo.
+`install.sh` compila las de SCAR en native/lib/ de esta carpeta, sin sudo.
 El compilador las busca ahí (-L y -rpath, así el binario las encuentra al
 correr) y el intérprete también, antes que en el sistema. Una librería
 instalada a mano en el sistema (/usr/local/lib) sigue funcionando igual.
@@ -71,13 +71,13 @@ def link_flags(libs):
 def explain_missing(lib):
     """Una línea: qué librería falta y cómo conseguirla."""
     if lib in OWN_LIBS:
-        _, (para_en, para_es), before = OWN_LIBS[lib]
+        _, (use_en, use_es), before = OWN_LIBS[lib]
         steps_en = f"install {before} and " if before else ""
         steps_es = f"instala {before} y " if before else ""
-        return (tr(f"{MISSING_EN} lib{lib}, the SCAR one for {para_en}: {steps_en}run "
-                f"./instalar.sh in the SCAR folder, which builds it",
-            f"{MISSING_ES} lib{lib}, la de SCAR para {para_es}: {steps_es}corre "
-                f"./instalar.sh en la carpeta de SCAR, que la compila"))
+        return (tr(f"{MISSING_EN} lib{lib}, the SCAR one for {use_en}: {steps_en}run "
+                f"./install.sh in the SCAR folder, which builds it",
+            f"{MISSING_ES} lib{lib}, la de SCAR para {use_es}: {steps_es}corre "
+                f"./install.sh en la carpeta de SCAR, que la compila"))
     return (tr(f"{MISSING_EN} lib{lib} (the one `from \"{lib}\"` asks for): install it, or put "
             f"the folder where it is in LIBRARY_PATH and LD_LIBRARY_PATH",
         f"{MISSING_ES} lib{lib} (la que pide `from \"{lib}\"`): instálala, o pon "

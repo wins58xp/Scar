@@ -12,7 +12,7 @@ viene, con `from`:
 
 ```scar
 extern "C" fn hypot(x: f64, y: f64) -> f64 from "m"
-extern "C" fn getenv(nombre: str) -> Result<str>
+extern "C" fn getenv(name: str) -> Result<str>
 
 fn main() {
     print(hypot(3.0, 4.0))
@@ -52,22 +52,22 @@ devuelve en cada llamada. Se declara con `extern type`, y `own` marca la
 función que **se queda** con el handle (la que lo cierra):
 
 ```scar
-extern type GzArchivo
+extern type GzFile
 
-extern "C" fn gzopen(ruta: str, modo: str) -> Result<GzArchivo> from "z"
-extern "C" fn gzwrite(f: GzArchivo, datos: str, largo: i32) -> i32 from "z"
-extern "C" fn gzclose(f: own GzArchivo) -> i32 from "z"
+extern "C" fn gzopen(path: str, mode: str) -> Result<GzFile> from "z"
+extern "C" fn gzwrite(f: GzFile, data: str, length: i32) -> i32 from "z"
+extern "C" fn gzclose(f: own GzFile) -> i32 from "z"
 
-fn comprimir(ruta: str) -> Result<i32> {
-    let f = gzopen(ruta, "wb")?
+fn compress(path: str) -> Result<i32> {
+    let f = gzopen(path, "wb")?
     gzwrite(f, "hola mundo\n", 11)
     gzclose(f)
     return Ok(0)
 }
 
 fn main() {
-    print(comprimir("/tmp/scar_libro_14.gz"))
-    print(comprimir("/no/existe/x.gz").is_err())
+    print(compress("/tmp/scar_libro_14.gz"))
+    print(compress("/no/existe/x.gz").is_err())
 }
 ```
 
@@ -100,13 +100,13 @@ void duplicar(int32_t *d, int64_t n) {
 ```
 
 ```scar-nocheck
-extern "C" fn sumar(v: Vec<i32>) -> i64 from "vec"
-extern "C" fn duplicar(v: Vec<i32>) from "vec"
+extern "C" fn add_up(v: Vec<i32>) -> i64 from "vec"
+extern "C" fn duplicate(v: Vec<i32>) from "vec"
 
 fn main() {
     let v = [1, 2, 3, 4, 5]
-    print(sumar(v))
-    duplicar(v)
+    print(add_up(v))
+    duplicate(v)
     print(v)
 }
 ```
@@ -147,11 +147,11 @@ lenguaje, compilando el programa como librería compartida.
 `calculations.scar`:
 
 ```scar
-export fn saludo(nombre: str) -> str {
-    return "hola, " + nombre + "!"
+export fn greeting(name: str) -> str {
+    return "hola, " + name + "!"
 }
 
-export fn dividir(a: i32, b: i32) -> i32 {
+export fn divide(a: i32, b: i32) -> i32 {
     if b == 0 {
         panic("división por cero: " + to_str(a) + " / 0")
     }
@@ -186,7 +186,7 @@ lib.scar_free_str(p)
 Las reglas:
 
 - Cruzan los números, `bool`, `str`, un struct con campos numéricos y un `Vec`
-  de números (como `{ datos, n }`). Adentro de la función vale todo el
+  de números (como `{ data, n }`). Adentro de la función vale todo el
   lenguaje.
 - Un `str` que devuelve la librería es de quien llama, que lo suelta con
   `scar_free_str` (y un `Vec`, con `scar_free_vec`).

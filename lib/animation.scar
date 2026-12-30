@@ -18,8 +18,8 @@
 #   lineal; entrada_/salida_/entrada_salida_ cuad, cubica y cuarta; suave (smoothstep) y
 #   mas_suave (smootherstep); rebote (salida) y entrada_rebote; retroceso (entrada, salida y
 #   entrada_salida: se echan un poco hacia atrás o se pasan antes de llegar).
-# Tween: de `desde` a `hasta` en `duracion` ms con una curva. Con ping_pong(tw, true) llega, y
-# vuelve, y sigue; con repeat(tw, true) llega y empieza de nuevo. Sin eso, se queda en `hasta`.
+# Tween: de `start_at` a `until` en `duration` ms con una curva. Con ping_pong(tw, true) llega, y
+# vuelve, y sigue; con repeat(tw, true) llega y empieza de nuevo. Sin eso, se queda en `until`.
 
 struct Tween {
     start: f64
@@ -108,7 +108,7 @@ fn _pot(x: f64, n: i32) -> f64 {
     return r
 }
 
-fn _salida_rebote(t: f64) -> f64 {
+fn _bounce_output(t: f64) -> f64 {
     let n = 7.5625
     let d = 2.75
     if t < 1.0 / d {
@@ -127,15 +127,15 @@ fn _salida_rebote(t: f64) -> f64 {
 }
 
 # Entrada con forma t^n, salida espejada y entrada-salida de las dos mitades, para n = 2, 3 o 4.
-fn _entrada(t: f64, n: i32) -> f64 {
+fn _input(t: f64, n: i32) -> f64 {
     return _pot(t, n)
 }
 
-fn _salida(t: f64, n: i32) -> f64 {
+fn _output(t: f64, n: i32) -> f64 {
     return 1.0 - _pot(1.0 - t, n)
 }
 
-fn _entrada_salida(t: f64, n: i32) -> f64 {
+fn _output_input(t: f64, n: i32) -> f64 {
     if t < 0.5 {
         return _pot(2.0, n - 1) * _pot(t, n)
     }
@@ -143,7 +143,7 @@ fn _entrada_salida(t: f64, n: i32) -> f64 {
 }
 
 # ease(t, curva) -> f64: la curva evaluada en t (t se recorta a [0, 1]).
-fn ease(t0: f64, curva: i32) -> f64 {
+fn ease(t0: f64, curve: i32) -> f64 {
     let mut t = t0
     if t < 0.0 {
         t = 0.0
@@ -154,53 +154,53 @@ fn ease(t0: f64, curva: i32) -> f64 {
     let c1 = 1.70158
     let c2 = c1 * 1.525
     let c3 = c1 + 1.0
-    if curva == 1 {
-        return _entrada(t, 2)
+    if curve == 1 {
+        return _input(t, 2)
     }
-    if curva == 2 {
-        return _salida(t, 2)
+    if curve == 2 {
+        return _output(t, 2)
     }
-    if curva == 3 {
-        return _entrada_salida(t, 2)
+    if curve == 3 {
+        return _output_input(t, 2)
     }
-    if curva == 4 {
-        return _entrada(t, 3)
+    if curve == 4 {
+        return _input(t, 3)
     }
-    if curva == 5 {
-        return _salida(t, 3)
+    if curve == 5 {
+        return _output(t, 3)
     }
-    if curva == 6 {
-        return _entrada_salida(t, 3)
+    if curve == 6 {
+        return _output_input(t, 3)
     }
-    if curva == 7 {
-        return _entrada(t, 4)
+    if curve == 7 {
+        return _input(t, 4)
     }
-    if curva == 8 {
-        return _salida(t, 4)
+    if curve == 8 {
+        return _output(t, 4)
     }
-    if curva == 9 {
-        return _entrada_salida(t, 4)
+    if curve == 9 {
+        return _output_input(t, 4)
     }
-    if curva == 10 {
+    if curve == 10 {
         return t * t * (3.0 - 2.0 * t)
     }
-    if curva == 11 {
+    if curve == 11 {
         return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
     }
-    if curva == 12 {
-        return _salida_rebote(t)
+    if curve == 12 {
+        return _bounce_output(t)
     }
-    if curva == 13 {
-        return 1.0 - _salida_rebote(1.0 - t)
+    if curve == 13 {
+        return 1.0 - _bounce_output(1.0 - t)
     }
-    if curva == 14 {
+    if curve == 14 {
         return c3 * t * t * t - c1 * t * t
     }
-    if curva == 15 {
+    if curve == 15 {
         let u = t - 1.0
         return 1.0 + c3 * u * u * u + c1 * u * u
     }
-    if curva == 16 {
+    if curve == 16 {
         if t < 0.5 {
             let u = 2.0 * t
             return (u * u * ((c2 + 1.0) * u - c2)) / 2.0
@@ -212,12 +212,12 @@ fn ease(t0: f64, curva: i32) -> f64 {
 }
 
 # interpolate(a, b, t, curva) -> f64: de a (t = 0) a b (t = 1) por la curva.
-fn interpolate(a: f64, b: f64, t: f64, curva: i32) -> f64 {
-    return a + (b - a) * ease(t, curva)
+fn interpolate(a: f64, b: f64, t: f64, curve: i32) -> f64 {
+    return a + (b - a) * ease(t, curve)
 }
 
-fn tween(desde: f64, hasta: f64, duracion: i32, curva: i32) -> Tween {
-    return Tween { start: desde, end: hasta, duration: max(duracion, 1), curve: curva, t: 0, repeats: false, ping_pong: false, laps: 0 }
+fn tween(start_at: f64, until: f64, duration: i32, curve: i32) -> Tween {
+    return Tween { start: start_at, end: until, duration: max(duration, 1), curve: curve, t: 0, repeats: false, ping_pong: false, laps: 0 }
 }
 
 # repeat(tw, si): al llegar al final empieza de nuevo.

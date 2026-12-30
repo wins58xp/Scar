@@ -1,0 +1,12 @@
+# Camina a la derecha, salta (apreta y suelta espacio) mientras camina, sigue, se da vuelta y vuelve.
+# abajo/arriba mantienen apretada una tecla (79 flecha der, 80 izq, 44 espacio).
+# Cada cuadro son 12 pasos de lógica (ver el programa).
+1 down 79
+3 down 44
+4 up 44
+7 down 44
+8 up 44
+9 up 79
+10 down 80
+12 down 44
+13 up 44

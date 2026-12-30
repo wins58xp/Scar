@@ -36,7 +36,7 @@ def run_file(path, program_args=(), verbose=False):
     if verbose:
         print(tr("  no type errors\n", "  sin errores de tipo\n"))
 
-    interp = Interpreter(verbose=True, program_args=program_args, trazas=verbose)
+    interp = Interpreter(verbose=True, program_args=program_args, traces=verbose)
     try:
         interp.load(program)
     except ScarRuntimeError as e:

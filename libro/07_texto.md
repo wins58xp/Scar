@@ -30,17 +30,17 @@ segunda
 creciendo:
 
 ```scar
-fn saludo(nombre: str) -> str {
-    return "hola, " + nombre + "!"
+fn greeting(name: str) -> str {
+    return "hola, " + name + "!"
 }
 
 fn main() {
-    print(saludo("mundo"))
-    let mut barra = "["
+    print(greeting("mundo"))
+    let mut bar = "["
     for i in 0..5 {
-        barra = barra + "#"
+        bar = bar + "#"
     }
-    print(barra + "]")
+    print(bar + "]")
 }
 ```
 
@@ -55,8 +55,8 @@ hola, mundo!
 ```scar
 fn main() {
     let n = 42
-    let precio = 19.5
-    print("n = " + to_str(n) + ", precio = " + to_str(precio) + ", listo: " + to_str(true))
+    let price = 19.5
+    print("n = " + to_str(n) + ", precio = " + to_str(price) + ", listo: " + to_str(true))
 }
 ```
 
@@ -152,9 +152,9 @@ mostrar un número con decimales fijos, está la librería `text`. Se trae con
 use "text"
 
 fn main() {
-    let linea = "  manzana,pera,uva  "
-    let frutas = text.split(text.trim(linea), ",")
-    print(frutas, frutas.len())
+    let line = "  manzana,pera,uva  "
+    let fruits = text.split(text.trim(line), ",")
+    print(fruits, fruits.len())
     print(text.upper("ñandú"), text.replace("a-b-c", "-", "+"))
     print(text.find("hola mundo", "mundo"), text.to_fixed(3.14159, 2))
     print(text.join(["a", "b", "c"], " / "))
@@ -172,9 +172,9 @@ La lista completa está en el apéndice B.
 
 ## 7.6 Ejercicios
 
-1. Escribe `fn invertir(s: str) -> str` usando `s[i]` y `+`.
+1. Escribe `fn reverse(s: str) -> str` usando `s[i]` y `+`.
 2. Cuenta cuántas vocales tiene un texto.
-3. Escribe `fn es_palindromo(s: str) -> bool` (prueba con `"reconocer"`).
+3. Escribe `fn is_palindrome(s: str) -> bool` (prueba con `"reconocer"`).
 4. Lee una lista de números separados por coma (`"4,8,15,16,23,42"`) con
    `text.split` e `int`, y suma los que se puedan leer.
 

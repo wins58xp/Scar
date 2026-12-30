@@ -5,7 +5,7 @@
 //   scar_tb_wdl(white, black, kings, queens, rooks, bishops, knights, pawns,
 //               en_passant, turn) -> i32  0 loses, 1 loses (50 moves), 2 draw,
 //                                       3 wins (50 moves), 4 wins; -1 unknown
-//   scar_tb_raiz(... , half_moves, en_passant, turn) -> i32
+//   scar_tb_root(... , half_moves, en_passant, turn) -> i32
 //       the best move: from | to << 6 | promotion << 12 | wdl << 16, or -1
 //
 // Squares: a1 = 0 ... h8 = 63 (u64 bitboards). turn: 0 white, 1 black.
@@ -18,27 +18,27 @@
 #include <string.h>
 
 // It may be called from several regions at once: it loads only once per folder.
-static pthread_mutex_t scar_tb_cerrojo = PTHREAD_MUTEX_INITIALIZER;
-static char scar_tb_ruta[4096];
+static pthread_mutex_t scar_tb_lock = PTHREAD_MUTEX_INITIALIZER;
+static char scar_tb_path[4096];
 
-int scar_tb_init(const char *ruta) {
-    pthread_mutex_lock(&scar_tb_cerrojo);
-    if (strcmp(ruta, scar_tb_ruta) != 0) {
-        if (!tb_init(ruta)) {
-            scar_tb_ruta[0] = 0;
-            pthread_mutex_unlock(&scar_tb_cerrojo);
+int scar_tb_init(const char *path) {
+    pthread_mutex_lock(&scar_tb_lock);
+    if (strcmp(path, scar_tb_path) != 0) {
+        if (!tb_init(path)) {
+            scar_tb_path[0] = 0;
+            pthread_mutex_unlock(&scar_tb_lock);
             return 0;
         }
-        strncpy(scar_tb_ruta, ruta, sizeof scar_tb_ruta - 1);
+        strncpy(scar_tb_path, path, sizeof scar_tb_path - 1);
     }
     int n = (int)TB_LARGEST;
-    pthread_mutex_unlock(&scar_tb_cerrojo);
+    pthread_mutex_unlock(&scar_tb_lock);
     return n;
 }
 
 // Fathom does not check the position (with something odd, it aborts): one king on each side,
 // not adjacent, and no pawns on the first or last rank.
-static int scar_tb_valida(uint64_t b, uint64_t n, uint64_t k, uint64_t p) {
+static int scar_tb_is_valid(uint64_t b, uint64_t n, uint64_t k, uint64_t p) {
     if ((b & n) != 0) return 0;
     uint64_t kb = k & b, kn = k & n;
     if (kb == 0 || kn == 0 || (kb & (kb - 1)) != 0 || (kn & (kn - 1)) != 0) return 0;
@@ -51,17 +51,17 @@ static int scar_tb_valida(uint64_t b, uint64_t n, uint64_t k, uint64_t p) {
 }
 
 int scar_tb_wdl(uint64_t b, uint64_t n, uint64_t k, uint64_t q, uint64_t r, uint64_t a, uint64_t c, uint64_t p,
-                int al_paso, int turno) {
-    if (TB_LARGEST == 0 || !scar_tb_valida(b, n, k, p)) return -1;
-    unsigned x = tb_probe_wdl(b, n, k, q, r, a, c, p, 0, 0, (unsigned)al_paso, turno == 0);
+                int en_passant, int turn) {
+    if (TB_LARGEST == 0 || !scar_tb_is_valid(b, n, k, p)) return -1;
+    unsigned x = tb_probe_wdl(b, n, k, q, r, a, c, p, 0, 0, (unsigned)en_passant, turn == 0);
     if (x == TB_RESULT_FAILED) return -1;
     return (int)x;
 }
 
-int scar_tb_raiz(uint64_t b, uint64_t n, uint64_t k, uint64_t q, uint64_t r, uint64_t a, uint64_t c, uint64_t p,
-                 int medio, int al_paso, int turno) {
-    if (TB_LARGEST == 0 || !scar_tb_valida(b, n, k, p)) return -1;
-    unsigned x = tb_probe_root(b, n, k, q, r, a, c, p, (unsigned)medio, 0, (unsigned)al_paso, turno == 0, NULL);
+int scar_tb_root(uint64_t b, uint64_t n, uint64_t k, uint64_t q, uint64_t r, uint64_t a, uint64_t c, uint64_t p,
+                 int middle, int en_passant, int turn) {
+    if (TB_LARGEST == 0 || !scar_tb_is_valid(b, n, k, p)) return -1;
+    unsigned x = tb_probe_root(b, n, k, q, r, a, c, p, (unsigned)middle, 0, (unsigned)en_passant, turn == 0, NULL);
     if (x == TB_RESULT_FAILED || x == TB_RESULT_CHECKMATE || x == TB_RESULT_STALEMATE) return -1;
     return (int)(TB_GET_FROM(x) | (TB_GET_TO(x) << 6) | (TB_GET_PROMOTES(x) << 12) | (TB_GET_WDL(x) << 16));
 }

@@ -15,11 +15,11 @@ use "canvas"
 use "text"
 use "engine3d"
 
-fn pintados(l: canvas.Canvas, fondo: i32) -> i32 {
+fn painted(l: canvas.Canvas, background: i32) -> i32 {
     let mut n = 0
     for y in 0..canvas.height(l) {
         for x in 0..canvas.width(l) {
-            if canvas.get(l, x, y) != fondo {
+            if canvas.get(l, x, y) != background {
                 n = n + 1
             }
         }
@@ -29,7 +29,7 @@ fn pintados(l: canvas.Canvas, fondo: i32) -> i32 {
 
 fn main() -> i32 {
     let t = testing.new("motor3d")
-    let fondo = canvas.black()
+    let background = canvas.black()
 
     testing.section(t, "mallas")
     let c = engine3d.cube(2.0)
@@ -54,63 +54,63 @@ fn main() -> i32 {
     testing.check(t, engine3d.from_obj("# nada\n").is_err(), ".obj sin caras")
 
     testing.section(t, "dibujar")
-    let r = engine3d.new(32, 24, fondo)
+    let r = engine3d.new(32, 24, background)
     let cam = engine3d.camera(math.v3(3.0, 2.5, 3.5), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), 0.9, 0.1, 20.0)
-    let luz = engine3d.light(math.v3(0.0, 0.0 - 1.0, 0.0), 0.2, 0.8)
-    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, luz, canvas.color(200, 200, 200), engine3d.flat())
-    let n = pintados(r.surface, fondo)
+    let lamp = engine3d.light(math.v3(0.0, 0.0 - 1.0, 0.0), 0.2, 0.8)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, lamp, canvas.color(200, 200, 200), engine3d.flat())
+    let n = painted(r.surface, background)
     testing.check(t, n > 100 and n < 32 * 24, "el cubo se ve (" + to_str(n) + " píxeles)")
-    testing.check(t, canvas.get(r.surface, 16, 12) != fondo, "en el centro")
-    testing.check_eq_i32(t, canvas.get(r.surface, 0, 0), fondo, "y no en la esquina")
+    testing.check(t, canvas.get(r.surface, 16, 12) != background, "en el centro")
+    testing.check_eq_i32(t, canvas.get(r.surface, 0, 0), background, "y no en la esquina")
     # la cara de arriba (luz de frente) más clara que las de los costados (solo ambiente)
-    let mut mas_claro = 0
-    let mut mas_oscuro = 255
+    let mut light_more = 0
+    let mut dark_more = 255
     for y in 0..24 {
         for x in 0..32 {
             let p = canvas.get(r.surface, x, y)
-            if p != fondo {
-                mas_claro = max(mas_claro, canvas.channel_r(p))
-                mas_oscuro = min(mas_oscuro, canvas.channel_r(p))
+            if p != background {
+                light_more = max(light_more, canvas.channel_r(p))
+                dark_more = min(dark_more, canvas.channel_r(p))
             }
         }
     }
-    testing.check_eq_i32(t, mas_claro, 200, "arriba: luz entera (200)")
-    testing.check_eq_i32(t, mas_oscuro, 40, "los costados: solo el ambiente (200 · 0,2)")
+    testing.check_eq_i32(t, light_more, 200, "arriba: luz entera (200)")
+    testing.check_eq_i32(t, dark_more, 40, "los costados: solo el ambiente (200 · 0,2)")
 
     testing.section(t, "z-buffer")
-    engine3d.clear(r, fondo)
-    let cerca = math.m4_translation(0.0, 0.0, 1.5)
-    let lejos = math.m4_translation(0.0, 0.0, 0.0 - 1.5)
-    engine3d.draw(r, engine3d.sphere(0.8, 10, 6), cerca, cam, luz, canvas.red(), engine3d.gouraud())
-    engine3d.draw(r, engine3d.cube(1.6), lejos, cam, luz, canvas.blue(), engine3d.flat())
-    let mut rojos = 0
-    let mut azules = 0
+    engine3d.clear(r, background)
+    let near = math.m4_translation(0.0, 0.0, 1.5)
+    let far = math.m4_translation(0.0, 0.0, 0.0 - 1.5)
+    engine3d.draw(r, engine3d.sphere(0.8, 10, 6), near, cam, lamp, canvas.red(), engine3d.gouraud())
+    engine3d.draw(r, engine3d.cube(1.6), far, cam, lamp, canvas.blue(), engine3d.flat())
+    let mut red = 0
+    let mut blue = 0
     for y in 0..24 {
         for x in 0..32 {
             let p = canvas.get(r.surface, x, y)
             if canvas.channel_r(p) > 0 and canvas.channel_b(p) == 0 {
-                rojos = rojos + 1
+                red = red + 1
             }
             if canvas.channel_b(p) > 0 and canvas.channel_r(p) == 0 {
-                azules = azules + 1
+                blue = blue + 1
             }
         }
     }
-    testing.check(t, rojos > 0 and azules > 0, "se ven los dos")
-    let centro_cerca = canvas.get(r.surface, 16, 13)
-    testing.check(t, canvas.channel_r(centro_cerca) > 0 or rojos > azules / 4,
+    testing.check(t, red > 0 and blue > 0, "se ven los dos")
+    let near_center = canvas.get(r.surface, 16, 13)
+    testing.check(t, canvas.channel_r(near_center) > 0 or red > blue / 4,
                    "lo cercano queda adelante aunque se dibuje antes")
 
     testing.section(t, "alambre y recorte")
-    engine3d.clear(r, fondo)
-    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, luz, canvas.green(), engine3d.wireframe())
-    let solo_bordes = pintados(r.surface, fondo)
-    testing.check(t, solo_bordes > 20 and solo_bordes < n, "alambre: solo los bordes")
-    engine3d.clear(r, fondo)
-    let cam_cerca = engine3d.camera(math.v3(3.0, 2.5, 3.5), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), 0.9, 4.6, 20.0)
-    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam_cerca, luz, canvas.white(), engine3d.flat())
-    let cortado = pintados(r.surface, fondo)
-    testing.check(t, cortado > 0 and cortado < n, "el plano cercano corta el cubo (" + to_str(cortado) + " píxeles)")
+    engine3d.clear(r, background)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), cam, lamp, canvas.green(), engine3d.wireframe())
+    let only_edges = painted(r.surface, background)
+    testing.check(t, only_edges > 20 and only_edges < n, "alambre: solo los bordes")
+    engine3d.clear(r, background)
+    let near_cam = engine3d.camera(math.v3(3.0, 2.5, 3.5), math.v3(0.0, 0.0, 0.0), math.v3(0.0, 1.0, 0.0), 0.9, 4.6, 20.0)
+    engine3d.draw(r, engine3d.cube(2.0), math.m4_identity(), near_cam, lamp, canvas.white(), engine3d.flat())
+    let cut = painted(r.surface, background)
+    testing.check(t, cut > 0 and cut < n, "el plano cercano corta el cubo (" + to_str(cut) + " píxeles)")
 
     return testing.finish(t)
 }

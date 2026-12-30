@@ -13,9 +13,9 @@
 # Escrita entera en SCAR sobre lib/colors (los colores son
 # los mismos i32 de color y lienzo). Cada función devuelve un texto con las secuencias de
 # escape (ESC [ ... m) puestas y quitadas alrededor: el texto de antes y el de después
-# no se tiñen. Las terminales modernas entienden 24 bits (`fg`, `bg`, `pintar`); para las
-# viejas están la paleta de 256 colores (`a_256`, `pintar_256`) y la de 16 (`a_16`,
-# `pintar_16`). `quitar` deja el texto limpio, para guardarlo en un archivo o medirlo.
+# no se tiñen. Las terminales modernas entienden 24 bits (`fg`, `bg`, `paint`); para las
+# viejas están la paleta de 256 colores (`a_256`, `paint_256`) y la de 16 (`a_16`,
+# `paint_16`). `remove` deja el texto limpio, para guardarlo en un archivo o medirlo.
 # Probada contra una referencia aparte en Python.
 
 use "colors"
@@ -28,8 +28,8 @@ fn esc() -> str {
     return chr(27)
 }
 
-fn _csi(parametros: str, final: str) -> str {
-    return chr(27) + "[" + parametros + final
+fn _csi(params: str, final: str) -> str {
+    return chr(27) + "[" + params + final
 }
 
 # Vuelve todo a lo normal.
@@ -121,7 +121,7 @@ fn rgb_from_16(i: i32) -> i32 {
     return colors.rgb(255, 255, 255)
 }
 
-fn _nivel(i: i32) -> i32 {
+fn _level(i: i32) -> i32 {
     if i == 0 {
         return 0
     }
@@ -140,20 +140,20 @@ fn rgb_from_256(i: i32) -> i32 {
         return colors.rgb(g, g, g)
     }
     let c = k - 16
-    return colors.rgb(_nivel(c / 36), _nivel((c / 6) % 6), _nivel(c % 6))
+    return colors.rgb(_level(c / 36), _level((c / 6) % 6), _level(c % 6))
 }
 
-fn _nivel_cercano(v: i32) -> i32 {
-    let mut mejor = 0
+fn _near_level(v: i32) -> i32 {
+    let mut best = 0
     let mut dmin = 1000
     for i in 0..6 {
-        let d = abs(v - _nivel(i))
+        let d = abs(v - _level(i))
         if d < dmin {
             dmin = d
-            mejor = i
+            best = i
         }
     }
-    return mejor
+    return best
 }
 
 fn _dist2(a: i32, b: i32) -> i32 {
@@ -166,38 +166,38 @@ fn _dist2(a: i32, b: i32) -> i32 {
 # El número (16 a 255) de la paleta de 256 que más se parece al color: el mejor entre
 # el cubo y la rampa de grises, por distancia en RGB (a igual distancia, el cubo).
 fn to_256(c: i32) -> i32 {
-    let r = _nivel_cercano(colors.red(c))
-    let g = _nivel_cercano(colors.green(c))
-    let b = _nivel_cercano(colors.blue(c))
-    let cubo = 16 + 36 * r + 6 * g + b
-    let mut gris = 232
+    let r = _near_level(colors.red(c))
+    let g = _near_level(colors.green(c))
+    let b = _near_level(colors.blue(c))
+    let cube = 16 + 36 * r + 6 * g + b
+    let mut gray = 232
     let mut dg = 1000000
     for i in 232..256 {
         let d = _dist2(c, rgb_from_256(i))
         if d < dg {
             dg = d
-            gris = i
+            gray = i
         }
     }
-    if _dist2(c, rgb_from_256(gris)) < _dist2(c, rgb_from_256(cubo)) {
-        return gris
+    if _dist2(c, rgb_from_256(gray)) < _dist2(c, rgb_from_256(cube)) {
+        return gray
     }
-    return cubo
+    return cube
 }
 
 # El número (0 a 15) de la paleta de 16 que más se parece al color (a igual distancia,
 # el de número más bajo).
 fn to_16(c: i32) -> i32 {
-    let mut mejor = 0
+    let mut best = 0
     let mut dmin = 1000000
     for i in 0..16 {
         let d = _dist2(c, rgb_from_16(i))
         if d < dmin {
             dmin = d
-            mejor = i
+            best = i
         }
     }
-    return mejor
+    return best
 }
 
 # ---------- texto con color y estilo ----------
@@ -264,19 +264,19 @@ fn gradient_text(s: str, a: i32, b: i32) -> str {
     return r + _csi("39", "m")
 }
 
-# Una barra de progreso de `ancho` casillas llena hasta `fraccion` (0 a 1), con el color
+# Una barra de progreso de `width` casillas llena hasta `fraction` (0 a 1), con el color
 # pasando de `a` a `b` a lo largo de todo el ancho; lo que falta es una trama gris.
-fn bar(fraccion: f64, ancho: i32, a: i32, b: i32) -> str {
-    let w = max(1, ancho)
-    let llenas = to_i32(floor(max(0.0, min(1.0, fraccion)) * to_f64(w)))
+fn bar(fraction: f64, width: i32, a: i32, b: i32) -> str {
+    let w = max(1, width)
+    let full = to_i32(floor(max(0.0, min(1.0, fraction)) * to_f64(w)))
     let mut r = ""
-    for i in 0..llenas {
+    for i in 0..full {
         let t = if w > 1 { to_f64(i) / to_f64(w - 1) } else { 0.0 }
         r = r + fg(colors.mix_oklab(a, b, t)) + chr(9608)
     }
-    if llenas < w {
+    if full < w {
         r = r + fg(colors.rgb(90, 90, 90))
-        for i in llenas..w {
+        for i in full..w {
             r = r + chr(9617)
         }
     }
@@ -295,20 +295,20 @@ fn strip(s: str) -> str {
         let ch = s[i]
         if ord(ch) == 27 and i + 1 < n and s[i + 1] == "[" {
             let mut j = i + 2
-            let mut fin = false
-            let mut valida = true
-            while j < n and fin == false and valida {
+            let mut end = false
+            let mut is_valid = true
+            while j < n and end == false and is_valid {
                 let k = ord(s[j])
                 if k >= 64 and k <= 126 {
-                    fin = true
+                    end = true
                 } else {
                     if k < 32 or k > 63 {
-                        valida = false
+                        is_valid = false
                     }
                 }
                 j = j + 1
             }
-            if fin {
+            if end {
                 i = j
             } else {
                 r = r + ch
@@ -327,12 +327,12 @@ fn visible_len(s: str) -> i32 {
     return strip(s).len()
 }
 
-# Rellena con espacios a la derecha hasta `ancho` caracteres visibles (para alinear
+# Rellena con espacios a la derecha hasta `width` caracteres visibles (para alinear
 # columnas de texto con color).
-fn pad_right(s: str, ancho: i32) -> str {
-    let falta = ancho - visible_len(s)
-    if falta <= 0 {
+fn pad_right(s: str, width: i32) -> str {
+    let missing = width - visible_len(s)
+    if missing <= 0 {
         return s
     }
-    return s + text.repeat(" ", falta)
+    return s + text.repeat(" ", missing)
 }

@@ -102,6 +102,7 @@ class State:
         self.needs_math_f32 = False  # exp, ln, sin y cos de f32 (native/runtime/math_f32.c)
         self.needs_exp_ln = False  # exp/ln: scar_exp y scar_ln (native/runtime/exp_ln.c)
         self.needs_now = False   # now(): scar_now(), propio (no depende de si hay tasks)
+        self.needs_cpu_count = False   # cpu_count(): scar_cpu_count (cpu_count.c)
         self.needs_core = False   # pin_core(k): scar_pin_core (core.c)
         self.needs_fmt_f64 = False   # %g de C no agrega ".0"; Python sí (str(5.0) == "5.0")
         self.needs_fmt_f32 = False   # scar_fmt_f32: un f32 con sus cifras (0.1, no 0.10000000149011612)
@@ -117,9 +118,13 @@ class State:
         self._gpu_writes = None  # qué GpuVec escribe cada gpu fn (gpu_fn.written_params), al primer launch
         self._gpu_shaders = {}   # gpu fn que se lanza -> su Shader, o por qué no corre en la tarjeta
         self._lends = []        # los `lend` abiertos: el nombre en C de cada uno
+        self._piece_starts = {}  # id de un pedazo de `lend mut` -> el temporal con su `a` (_gen_spawn_slices)
+        self._lend_names = {}   # el serial de un `lend` -> su nombre en C (para sus pedazos)
         self._gpu_divs = 0      # cuántas / y % de i32 hay en las gpu fn (_gpu_div_c)
         self._gpu_bodies = {}   # gpu fn que se lanza -> su lazo en C (_gpu_body, gpu_launch.c)
         self._gpu_now = False   # se genera una gpu fn: cada sentencia anota su línea
+        self._frame_now = False  # la fn tiene su ScarFrame (tls.c): cada sentencia deja su línea
+        self._frame_lines = []   # (línea, si es un loop) de las sentencias que se generan, de afuera adentro
 
     def _init_emission(self):
         """Lo que el programa usa (tasks, canales, builtins: los needs_*) y lo que

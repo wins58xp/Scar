@@ -3,7 +3,7 @@
     python3 tests/test_ansi_python.py
 
 Python inventa colores y textos al azar (con secuencias de escape ya puestas, bien y mal
-terminadas, y con ñ, tildes y emojis) y los escribe en casos.json. tests/ansi_python.scar
+terminadas, y con ñ, tildes y emojis) y los escribe en cases.json. tests/ansi_python.scar
 los procesa con lib/ansi y Python arma por su cuenta lo esperado:
 
   - las secuencias de 24 bits, de 256 y de 16 colores, letra por letra, y los estilos
@@ -97,27 +97,27 @@ def hexa(rgb):
 
 
 def random_cases(rng):
-    c = dict(colores=[], textos=[], degradados=[], barras=[])
+    c = {"colors": [], "texts": [], "gradients": [], "bars": []}
     borders = [[0, 0, 0], [255, 255, 255], [128, 128, 128], [255, 0, 0], [0, 255, 0], [0, 0, 255], [75, 75, 75], [115, 115, 115],
               [95, 135, 175], [8, 8, 8], [7, 7, 7], [238, 238, 238], [248, 248, 248], [13, 13, 13], [18, 18, 18], [47, 47, 47], [127, 127, 127]]
-    c["colores"] = borders + [[rng.randrange(256) for _ in range(3)] for _ in range(150)]
-    c["colores"] += [[0, 0, 12], [0, 1, 11], [1, 1, 10], [3, 2, 7], [0, 2, 10]]  # a igual distancia del cubo y de los grises
+    c["colors"] = borders + [[rng.randrange(256) for _ in range(3)] for _ in range(150)]
+    c["colors"] += [[0, 0, 12], [0, 1, 11], [1, 1, 10], [3, 2, 7], [0, 2, 10]]  # a igual distancia del cubo y de los grises
     for v in (75, 115, 155, 195, 235, 3, 13, 23):  # justo en el medio entre dos niveles
-        c["colores"].append([v, v, v])
-        c["colores"].append([v, 0, 255])
-    c["textos"] = ["", "hola", "año ñandú", "emoji 😀 y más", "  con espacios  ", "x", ESC + "[31mrojo" + ESC + "[0m", ESC + "[38;2;1;2;3mx" + ESC + "[39m",
+        c["colors"].append([v, v, v])
+        c["colors"].append([v, 0, 255])
+    c["texts"] = ["", "hola", "año ñandú", "emoji 😀 y más", "  con espacios  ", "x", ESC + "[31mrojo" + ESC + "[0m", ESC + "[38;2;1;2;3mx" + ESC + "[39m",
                    "a" + ESC + "[1;4mb" + ESC + "[0mc", ESC + "[12", ESC, "fin" + ESC + "[", ESC + "[m", ESC + "[2Kborra", ESC + "[1\x7fmdel", ESC + "[1 qcursor", ESC + "[?25l",
                    ESC + "[38;5;200mcolor" + ESC + "[0m" + ESC + "[1mnegrita" + ESC + "[22m", "ESC[31m sin escape real", "tab\ty", "12345678901234567890"]
     for _ in range(30):
         alphabet = "abc ñé😀" + ESC + "[0123;m"
-        c["textos"].append("".join(rng.choice(alphabet) for _ in range(rng.randint(0, 20))))
+        c["texts"].append("".join(rng.choice(alphabet) for _ in range(rng.randint(0, 20))))
     for s in ["a", "hola mundo", "de punta a punta", "ñandú 😀", "x y", "    ", ""]:
-        c["degradados"].append(dict(s=s, a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
+        c["gradients"].append(dict(s=s, a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
     for _ in range(10):
-        c["degradados"].append(dict(s="".join(rng.choice("abcd ") for _ in range(rng.randint(1, 30))), a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
+        c["gradients"].append(dict(s="".join(rng.choice("abcd ") for _ in range(rng.randint(1, 30))), a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
     for f in (0.0, 1.0, 0.5, 0.333, 0.999, -1.0, 2.0, 0.01):
         for w in (1, 2, 10, 30):
-            c["barras"].append(dict(f=f, w=w, a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
+            c["bars"].append(dict(f=f, w=w, a=[rng.randrange(256) for _ in range(3)], b=[rng.randrange(256) for _ in range(3)]))
     return c
 
 
@@ -157,7 +157,7 @@ def main():
     rng = random.Random(28)
     cases = random_cases(rng)
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
             json.dump(cases, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/ansi_python.scar", "-o", binary],
@@ -183,7 +183,7 @@ def main():
             errors_.append(f"{tag_} {k}: salió {g!r:.100} y se esperaba {expected_!r:.100}")
 
     t256 = xterm256()
-    for k, c in enumerate(cases["colores"]):
+    for k, c in enumerate(cases["colors"]):
         r_, g_, b_ = c
         equal("FG", k, f"{ESC}[38;2;{r_};{g_};{b_}m")
         equal("BG", k, f"{ESC}[48;2;{r_};{g_};{b_}m")
@@ -196,7 +196,7 @@ def main():
         equal("P256", k, f"{ESC}[38;5;{i256}mx{ESC}[39m")
         equal("P16", k, f"{ESC}[{30 + i16 if i16 < 8 else 90 + i16 - 8}mx{ESC}[39m")
 
-    for k, t in enumerate(cases["textos"]):
+    for k, t in enumerate(cases["texts"]):
         for tag_, a, z in (("NEG", 1, 22), ("TEN", 2, 22), ("CUR", 3, 23), ("SUB", 4, 24), ("INV", 7, 27), ("TAC", 9, 29)):
             equal(tag_, k, f"{ESC}[{a}m{t}{ESC}[{z}m")
         equal("QUITAR", k, remove(t))
@@ -221,7 +221,7 @@ def main():
                 errors_.append(f"{tag_} {k}: canal {q} salió {obtained[q]} y se esperaba {sorted(acceptable(expected_f[q]))}")
                 return
 
-    for k, c in enumerate(cases["degradados"]):
+    for k, c in enumerate(cases["gradients"]):
         s, a, b = c["s"], c["a"], c["b"]
         g = got.get(("DEG", k))
         if g is None or not g.endswith(f"{ESC}[39m"):
@@ -243,24 +243,24 @@ def main():
             else:
                 color_ok("DEG", k, col, esp)
 
-    for k, c in enumerate(cases["barras"]):
+    for k, c in enumerate(cases["bars"]):
         f, w, a, b = c["f"], c["w"], c["a"], c["b"]
-        g = got.get(("BARRA", k))
+        g = got.get(("BAR", k))
         full = math.floor(max(0.0, min(1.0, f)) * w)
         toks = tokens(g or "")
         if g is None or [ch for _, ch in toks] != ["█"] * full + ["░"] * (w - full):
-            errors_.append(f"BARRA {k}: salió {g!r:.100} con f={f} w={w}")
+            errors_.append(f"BAR {k}: salió {g!r:.100} con f={f} w={w}")
             continue
         oa, ob = a_oklab(a), a_oklab(b)
         for i in range(full):
             t = i / (w - 1) if w > 1 else 0.0
-            color_ok("BARRA", k, toks[i][0], from_oklab(*(oa[q] + (ob[q] - oa[q]) * t for q in range(3))))
+            color_ok("BAR", k, toks[i][0], from_oklab(*(oa[q] + (ob[q] - oa[q]) * t for q in range(3))))
         for i in range(full, w):
             comparisons += 1
             if toks[i][0] != (90, 90, 90):
-                errors_.append(f"BARRA {k}: la casilla vacía {i} tiene el color {toks[i][0]}")
+                errors_.append(f"BAR {k}: la casilla vacía {i} tiene el color {toks[i][0]}")
         if not (g or "").endswith(f"{ESC}[39m"):
-            errors_.append(f"BARRA {k}: no restablece el color")
+            errors_.append(f"BAR {k}: no restablece el color")
 
     if errors_:
         print("\n".join(errors_[:20]))

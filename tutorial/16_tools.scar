@@ -6,7 +6,7 @@
 use "testing"
 use "text"
 
-fn es_primo(n: i32) -> bool {
+fn is_prime(n: i32) -> bool {
     if n < 2 {
         return false
     }
@@ -20,7 +20,7 @@ fn es_primo(n: i32) -> bool {
     return true
 }
 
-fn invertir(s: str) -> str {
+fn invert(s: str) -> str {
     let mut r = ""
     let mut i = len(s) - 1
     while i >= 0 {
@@ -34,14 +34,14 @@ fn main() -> i32 {
     let t = testing.new("capítulo 16")
 
     testing.section(t, "primos")
-    testing.check(t, es_primo(2), "2 es primo")
-    testing.check(t, es_primo(97), "97 es primo")
-    testing.check(t, not es_primo(1), "1 no es primo")
-    testing.check(t, not es_primo(91), "91 = 7 * 13")
+    testing.check(t, is_prime(2), "2 es primo")
+    testing.check(t, is_prime(97), "97 es primo")
+    testing.check(t, not is_prime(1), "1 no es primo")
+    testing.check(t, not is_prime(91), "91 = 7 * 13")
 
     testing.section(t, "textos")
-    testing.check_eq_str(t, invertir("ñandú"), "údnañ", "invertir con tildes")
-    testing.check_eq_str(t, invertir(""), "", "invertir el texto vacío")
+    testing.check_eq_str(t, invert("ñandú"), "údnañ", "invertir con tildes")
+    testing.check_eq_str(t, invert(""), "", "invertir el texto vacío")
     testing.check_eq_str(t, text.upper("año"), "AÑO", "mayúsculas")
     testing.check_eq_i32(t, len("murciélago"), 10, "largo en caracteres")
 

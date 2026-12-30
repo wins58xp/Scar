@@ -17,7 +17,7 @@ fn hex(p: i32) -> str {
     return r
 }
 
-fn volcar(l: canvas.Canvas) -> str {
+fn dump(l: canvas.Canvas) -> str {
     let mut v: Vec<str> = vec_new()
     for y in 0..canvas.height(l) {
         for x in 0..canvas.width(l) {
@@ -36,11 +36,11 @@ fn main() -> i32 {
             return 2
         }
     }
-    let mut indice = ""
+    let mut index = ""
     match file_open(dir + "/indice.txt", "r") {
         Ok(f) => {
             match f.read_all() {
-                Ok(s) => { indice = s + "" }
+                Ok(s) => { index = s + "" }
                 Err(e) => {}
             }
             f.close()
@@ -50,36 +50,36 @@ fn main() -> i32 {
             return 2
         }
     }
-    let nombres = text.lines(indice)
-    for i in 0..nombres.len() {
-        let mut nombre = ""
-        match nombres.get(i) {
-            Some(x) => { nombre = x + "" }
+    let names = text.lines(index)
+    for i in 0..names.len() {
+        let mut name = ""
+        match names.get(i) {
+            Some(x) => { name = x + "" }
             None => {}
         }
-        match image.load_png(dir + "/" + nombre) {
-            Ok(l) => { print("LEE", nombre, canvas.width(l), canvas.height(l), volcar(l)) }
-            Err(e) => { print("ERR", nombre, e) }
+        match image.load_png(dir + "/" + name) {
+            Ok(l) => { print("READ", name, canvas.width(l), canvas.height(l), dump(l)) }
+            Err(e) => { print("ERR", name, e) }
         }
     }
 
-    let opaca = canvas.new(37, 21, canvas.color(12, 34, 56))
-    canvas.fill_rect(opaca, 2, 2, 15, 9, canvas.color(200, 30, 60))
-    canvas.fill_circle(opaca, 22, 11, 8, canvas.color_alpha(20, 220, 90, 140))
-    canvas.line(opaca, 0, 20, 36, 0, canvas.white())
-    canvas.draw_text(opaca, 3, 12, "PNG ñ", canvas.yellow())
-    let con_alfa = canvas.new(19, 11, canvas.transparent())
-    canvas.fill_circle(con_alfa, 9, 5, 5, canvas.color_alpha(255, 0, 0, 128))
-    canvas.fill_rect(con_alfa, 0, 0, 4, 11, canvas.blue())
-    match image.save_png(opaca, dir + "/scar_opaca.png") {
+    let opaque = canvas.new(37, 21, canvas.color(12, 34, 56))
+    canvas.fill_rect(opaque, 2, 2, 15, 9, canvas.color(200, 30, 60))
+    canvas.fill_circle(opaque, 22, 11, 8, canvas.color_alpha(20, 220, 90, 140))
+    canvas.line(opaque, 0, 20, 36, 0, canvas.white())
+    canvas.draw_text(opaque, 3, 12, "PNG ñ", canvas.yellow())
+    let with_alpha = canvas.new(19, 11, canvas.transparent())
+    canvas.fill_circle(with_alpha, 9, 5, 5, canvas.color_alpha(255, 0, 0, 128))
+    canvas.fill_rect(with_alpha, 0, 0, 4, 11, canvas.blue())
+    match image.save_png(opaque, dir + "/scar_opaca.png") {
         Ok(n) => { print("GUARDA scar_opaca.png", n) }
         Err(e) => { print("ERRG scar_opaca.png", e) }
     }
-    match image.save_png(con_alfa, dir + "/scar_alfa.png") {
+    match image.save_png(with_alpha, dir + "/scar_alfa.png") {
         Ok(n) => { print("GUARDA scar_alfa.png", n) }
         Err(e) => { print("ERRG scar_alfa.png", e) }
     }
-    print("ESCENA scar_opaca.png", canvas.width(opaca), canvas.height(opaca), volcar(opaca))
-    print("ESCENA scar_alfa.png", canvas.width(con_alfa), canvas.height(con_alfa), volcar(con_alfa))
+    print("SCENE scar_opaca.png", canvas.width(opaque), canvas.height(opaque), dump(opaque))
+    print("SCENE scar_alfa.png", canvas.width(with_alpha), canvas.height(with_alpha), dump(with_alpha))
     return 0
 }

@@ -99,33 +99,33 @@ fn transparent() -> i32 {
 
 # c pintado encima de fondo ("over" con alfa sin premultiplicar, redondeado):
 # con c opaco da c, con c transparente da fondo.
-fn blend(fondo: i32, c: i32) -> i32 {
+fn blend(background: i32, c: i32) -> i32 {
     let sa = channel_a(c)
     if sa == 255 {
         return c
     }
     if sa == 0 {
-        return fondo
+        return background
     }
-    let da = channel_a(fondo)
-    let resto = da * (255 - sa)          # alfa del fondo que se ve, por 255
-    let oa = sa * 255 + resto            # alfa de salida, por 255
-    let r = (channel_r(c) * sa * 255 + channel_r(fondo) * resto + oa / 2) / oa
-    let g = (channel_g(c) * sa * 255 + channel_g(fondo) * resto + oa / 2) / oa
-    let b = (channel_b(c) * sa * 255 + channel_b(fondo) * resto + oa / 2) / oa
+    let da = channel_a(background)
+    let rest = da * (255 - sa)          # alfa del fondo que se ve, por 255
+    let oa = sa * 255 + rest            # alfa de salida, por 255
+    let r = (channel_r(c) * sa * 255 + channel_r(background) * rest + oa / 2) / oa
+    let g = (channel_g(c) * sa * 255 + channel_g(background) * rest + oa / 2) / oa
+    let b = (channel_b(c) * sa * 255 + channel_b(background) * rest + oa / 2) / oa
     return color_alpha(r, g, b, (oa + 127) / 255)
 }
 
 # ---- el lienzo -----------------------------------------------------------------
 
 # Un lienzo de ancho x alto, pintado entero de fondo.
-fn new(ancho: i32, alto: i32, fondo: i32) -> Canvas {
-    if ancho <= 0 or alto <= 0 {
+fn new(width: i32, height: i32, background: i32) -> Canvas {
+    if width <= 0 or height <= 0 {
         panic("canvas.new: el ancho y el alto tienen que ser positivos")
     }
-    let l = Canvas { width: ancho, height: alto, pixels: vec_new(ancho * alto), font: _fuente() }
-    for i in 0..ancho * alto {
-        l.pixels.push(fondo)
+    let l = Canvas { width: width, height: height, pixels: vec_new(width * height), font: _source() }
+    for i in 0..width * height {
+        l.pixels.push(background)
     }
     return l
 }
@@ -187,7 +187,7 @@ fn checksum(l: Canvas) -> i64 {
 # ---- líneas y rectángulos --------------------------------------------------------
 
 # Una fila de x0 a x1 (incluidos) en y.
-fn _fila(l: Canvas, x0: i32, x1: i32, y: i32, c: i32) {
+fn _row(l: Canvas, x0: i32, x1: i32, y: i32, c: i32) {
     if y < 0 or y >= l.height {
         return
     }
@@ -211,10 +211,10 @@ struct Marks {
 
 # La línea de (x0, y0) a (x1, y1), con los dos extremos (Bresenham).
 fn line(l: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, c: i32) {
-    _linea(l, x0, y0, x1, y1, c, Marks { m: vec_new(), active: false })
+    _line(l, x0, y0, x1, y1, c, Marks { m: vec_new(), active: false })
 }
 
-fn _linea(l: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, c: i32, marcas: Marks) {
+fn _line(l: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, c: i32, marks: Marks) {
     let dx = abs(x1 - x0)
     let dy = 0 - abs(y1 - y0)
     let sx = if x0 < x1 { 1 } else { 0 - 1 }
@@ -223,10 +223,10 @@ fn _linea(l: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, c: i32, marcas: Marks) 
     let mut x = x0
     let mut y = y0
     while true {
-        if not marcas.active {
+        if not marks.active {
             paint(l, x, y, c)
-        } else if in_bounds(l, x, y) and marcas.m.get(y * l.width + x).unwrap_or(0) == 0 {
-            marcas.m.set(y * l.width + x, 1)
+        } else if in_bounds(l, x, y) and marks.m.get(y * l.width + x).unwrap_or(0) == 0 {
+            marks.m.set(y * l.width + x, 1)
             paint(l, x, y, c)
         }
         if x == x1 and y == y1 {
@@ -249,9 +249,9 @@ fn rect(l: Canvas, x: i32, y: i32, w: i32, h: i32, c: i32) {
     if w <= 0 or h <= 0 {
         return
     }
-    _fila(l, x, x + w - 1, y, c)
+    _row(l, x, x + w - 1, y, c)
     if h > 1 {
-        _fila(l, x, x + w - 1, y + h - 1, c)
+        _row(l, x, x + w - 1, y + h - 1, c)
     }
     let mut yy = y + 1
     while yy < y + h - 1 {
@@ -269,7 +269,7 @@ fn fill_rect(l: Canvas, x: i32, y: i32, w: i32, h: i32, c: i32) {
     let b = min(y + h, l.height)
     let mut yy = a
     while yy < b {
-        _fila(l, x, x + w - 1, yy, c)
+        _row(l, x, x + w - 1, yy, c)
         yy = yy + 1
     }
 }
@@ -320,7 +320,7 @@ fn circle(l: Canvas, cx: i32, cy: i32, r: i32, c: i32) {
 }
 
 # La raíz cuadrada entera (la más grande k con k² <= n).
-fn _raiz(n: i32) -> i32 {
+fn _root(n: i32) -> i32 {
     let mut k = to_i32(sqrt(to_f64(n)))
     while k * k > n {
         k = k - 1
@@ -338,8 +338,8 @@ fn fill_circle(l: Canvas, cx: i32, cy: i32, r: i32, c: i32) {
     }
     let mut dy = 0 - r
     while dy <= r {
-        let dx = _raiz(r * r - dy * dy)
-        _fila(l, cx - dx, cx + dx, cy + dy, c)
+        let dx = _root(r * r - dy * dy)
+        _row(l, cx - dx, cx + dx, cy + dy, c)
         dy = dy + 1
     }
 }
@@ -357,16 +357,16 @@ fn polygon(l: Canvas, xs: Vec<i32>, ys: Vec<i32>, c: i32) {
         paint(l, xs.get(0).unwrap_or(0), ys.get(0).unwrap_or(0), c)
         return
     }
-    let marcas = Marks { m: vec_new(), active: channel_a(c) != 255 }
-    if marcas.active {
+    let marks = Marks { m: vec_new(), active: channel_a(c) != 255 }
+    if marks.active {
         for i in 0..l.width * l.height {
-            marcas.m.push(0)
+            marks.m.push(0)
         }
     }
     for i in 0..n {
         let j = (i + 1) % n
-        _linea(l, xs.get(i).unwrap_or(0), ys.get(i).unwrap_or(0),
-               xs.get(j).unwrap_or(0), ys.get(j).unwrap_or(0), c, marcas)
+        _line(l, xs.get(i).unwrap_or(0), ys.get(i).unwrap_or(0),
+               xs.get(j).unwrap_or(0), ys.get(j).unwrap_or(0), c, marks)
     }
 }
 
@@ -383,14 +383,14 @@ fn fill_polygon(l: Canvas, xs: Vec<i32>, ys: Vec<i32>, c: i32) {
         ymin = min(ymin, y)
         ymax = max(ymax, y)
     }
-    let desde = max(ymin, 0)
-    let hasta = min(ymax, l.height)
-    let mut cortes: Vec<f64> = vec_new()
-    let mut y = desde
-    while y < hasta {
+    let start_at = max(ymin, 0)
+    let until = min(ymax, l.height)
+    let mut cut_points: Vec<f64> = vec_new()
+    let mut y = start_at
+    while y < until {
         let yc = to_f64(y) + 0.5
-        while cortes.len() > 0 {
-            cortes.pop()
+        while cut_points.len() > 0 {
+            cut_points.pop()
         }
         for i in 0..n {
             let j = (i + 1) % n
@@ -399,28 +399,28 @@ fn fill_polygon(l: Canvas, xs: Vec<i32>, ys: Vec<i32>, c: i32) {
             if (ya <= yc and yc < yb) or (yb <= yc and yc < ya) {
                 let xa = to_f64(xs.get(i).unwrap_or(0))
                 let xb = to_f64(xs.get(j).unwrap_or(0))
-                cortes.push(xa + (yc - ya) * (xb - xa) / (yb - ya))
+                cut_points.push(xa + (yc - ya) * (xb - xa) / (yb - ya))
             }
         }
         # ordenar (son pocos: inserción)
-        let m = cortes.len()
+        let m = cut_points.len()
         for a in 1..m {
-            let v = cortes.get(a).unwrap_or(0.0)
+            let v = cut_points.get(a).unwrap_or(0.0)
             let mut b = a - 1
-            while b >= 0 and cortes.get(b).unwrap_or(0.0) > v {
-                cortes.set(b + 1, cortes.get(b).unwrap_or(0.0))
+            while b >= 0 and cut_points.get(b).unwrap_or(0.0) > v {
+                cut_points.set(b + 1, cut_points.get(b).unwrap_or(0.0))
                 b = b - 1
             }
-            cortes.set(b + 1, v)
+            cut_points.set(b + 1, v)
         }
         # de a pares: van los x con centro en [xa, xb)
         let mut k = 0
         while k + 1 < m {
-            let xa = cortes.get(k).unwrap_or(0.0)
-            let xb = cortes.get(k + 1).unwrap_or(0.0)
+            let xa = cut_points.get(k).unwrap_or(0.0)
+            let xb = cut_points.get(k + 1).unwrap_or(0.0)
             let x0 = to_i32(0.0 - floor(0.5 - xa))         # ceil(xa - 0.5)
             let x1 = to_i32(0.0 - floor(0.5 - xb)) - 1
-            _fila(l, x0, x1, y, c)
+            _row(l, x0, x1, y, c)
             k = k + 2
         }
         y = y + 1
@@ -438,10 +438,10 @@ fn fill_triangle(l: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32
 # ---- copiar ---------------------------------------------------------------------
 
 # Pinta todo el lienzo origen encima de destino, con su esquina en (x, y).
-fn blit(destino: Canvas, origen: Canvas, x: i32, y: i32) {
-    for oy in 0..origen.height {
-        for ox in 0..origen.width {
-            paint(destino, x + ox, y + oy, origen.pixels.get(oy * origen.width + ox).unwrap_or(0))
+fn blit(dest: Canvas, origin: Canvas, x: i32, y: i32) {
+    for oy in 0..origin.height {
+        for ox in 0..origin.width {
+            paint(dest, x + ox, y + oy, origin.pixels.get(oy * origin.width + ox).unwrap_or(0))
         }
     }
 }
@@ -449,7 +449,7 @@ fn blit(destino: Canvas, origen: Canvas, x: i32, y: i32) {
 # ---- texto ---------------------------------------------------------------------
 
 # Dónde empieza en la fuente el carácter de código k (-1 si no está).
-fn _glifo(k: i32) -> i32 {
+fn _glyph(k: i32) -> i32 {
     if k >= 32 and k <= 126 {
         return (k - 32) * 8
     }
@@ -462,8 +462,8 @@ fn _glifo(k: i32) -> i32 {
 # Escribe s con la fuente de 8x8 (cada carácter ocupa 8 x 8 píxeles por
 # escala) desde (x, y), la esquina de arriba a la izquierda. Solo pinta los
 # puntos de cada letra: el fondo queda. "\n" sigue en la línea de abajo.
-fn draw_text_scaled(l: Canvas, x: i32, y: i32, s: str, c: i32, escala: i32) {
-    let e = max(escala, 1)
+fn draw_text_scaled(l: Canvas, x: i32, y: i32, s: str, c: i32, scale: i32) {
+    let e = max(scale, 1)
     let mut cx = x
     let mut cy = y
     for i in 0..len(s) {
@@ -472,18 +472,18 @@ fn draw_text_scaled(l: Canvas, x: i32, y: i32, s: str, c: i32, escala: i32) {
             cx = x
             cy = cy + 8 * e
         } else {
-            let mut g = _glifo(ord(ch))
+            let mut g = _glyph(ord(ch))
             if g < 0 {
-                g = _glifo(63)       # '?'
+                g = _glyph(63)       # '?'
             }
-            for fila in 0..8 {
-                let bits = l.font.get(g + fila).unwrap_or(0)
+            for row in 0..8 {
+                let bits = l.font.get(g + row).unwrap_or(0)
                 for col in 0..8 {
                     if (bits >> col) & 1 == 1 {
                         if e == 1 {
-                            paint(l, cx + col, cy + fila, c)
+                            paint(l, cx + col, cy + row, c)
                         } else {
-                            fill_rect(l, cx + col * e, cy + fila * e, e, e, c)
+                            fill_rect(l, cx + col * e, cy + row * e, e, e, c)
                         }
                     }
                 }
@@ -498,25 +498,25 @@ fn draw_text(l: Canvas, x: i32, y: i32, s: str, c: i32) {
 }
 
 # Cuánto mide s escrito con texto_escala: el ancho de la línea más larga.
-fn text_width(s: str, escala: i32) -> i32 {
-    let e = max(escala, 1)
-    let mut mayor = 0
-    let mut actual = 0
+fn text_width(s: str, scale: i32) -> i32 {
+    let e = max(scale, 1)
+    let mut greatest = 0
+    let mut current = 0
     for i in 0..len(s) {
         if s[i] == "\n" {
-            actual = 0
+            current = 0
         } else {
-            actual = actual + 1
-            mayor = max(mayor, actual)
+            current = current + 1
+            greatest = max(greatest, current)
         }
     }
-    return mayor * 8 * e
+    return greatest * 8 * e
 }
 
 # La fuente: 8 filas por carácter, el bit 0 es el punto de la izquierda.
 # U+0020-U+007E y U+00A0-U+00FF, de font8x8 (Daniel Hepper, dominio público,
 # a partir de las fuentes VGA de IBM).
-fn _fuente() -> Vec<i32> {
+fn _source() -> Vec<i32> {
     return [
         0, 0, 0, 0, 0, 0, 0, 0,   # U+0020 espacio
         24, 60, 60, 24, 24, 0, 24, 0,   # U+0021 !

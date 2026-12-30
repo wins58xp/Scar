@@ -1,0 +1,8 @@
+# espera: tipo desconocido: 'Optoin'
+# espera: ¿quisiste decir 'Option'?
+fn find() -> Option<Optoin<i32>> {
+    return None
+}
+fn main() {
+    print(find().is_none())
+}

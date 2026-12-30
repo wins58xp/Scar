@@ -3,7 +3,7 @@
     python3 tests/test_plot_python.py
 
 Python inventa gráficos al azar (líneas con huecos, puntos, barras agrupadas
-con valores negativos, histogramas) y los escribe en casos.json.
+con valores negativos, histogramas) y los escribe en cases.json.
 tests/plot_python.scar los arma con lib/plot, escribe el diseño de cada
 uno y guarda su PNG. Acá se comprueba, por cuenta de Python:
 
@@ -52,13 +52,13 @@ def ref_ticks(minimum, maximum, target=6):
             d = 1.0
         lo -= d
         hi += d
-    paso0 = (hi - lo) / max(target, 1)
+    step0 = (hi - lo) / max(target, 1)
     e = 0
-    while pot10(e + 1) <= paso0:
+    while pot10(e + 1) <= step0:
         e += 1
-    while pot10(e) > paso0:
+    while pot10(e) > step0:
         e -= 1
-    frac = paso0 / pot10(e)
+    frac = step0 / pot10(e)
     pretty = 1.0 if frac <= 1 else 2.0 if frac <= 2 else 5.0 if frac <= 5 else 10.0
     step = pretty * pot10(e) if e >= 0 else pretty / pot10(-e)
     k0 = math.floor(lo / step)
@@ -111,7 +111,7 @@ def round_(v):
 
 def ref_layout(case):
     series = case["series"]
-    categorical = any(s["kind"] == "barras" for s in series)
+    categorical = any(s["kind"] == "bars" for s in series)
     xlo = xhi = None
     ylo = yhi = None
     hist_only = True
@@ -119,16 +119,16 @@ def ref_layout(case):
     for s in series:
         if s["kind"] == "hist":
             with_zero = True
-            c = ref_counts(s["datos"], s["cajas"])
+            c = ref_counts(s["data"], s["bins"])
             for v in c:
                 ylo = v if ylo is None else min(ylo, v)
                 yhi = v if yhi is None else max(yhi, v)
-            b = ref_borders(s["datos"], s["cajas"])
+            b = ref_borders(s["data"], s["bins"])
             a, z = b[0], b[-1]
             xlo = a if xlo is None else min(xlo, a)
             xhi = z if xhi is None else max(xhi, z)
         else:
-            if s["kind"] == "barras":
+            if s["kind"] == "bars":
                 with_zero = True
             else:
                 hist_only = False
@@ -136,7 +136,7 @@ def ref_layout(case):
                 if y is not None:
                     ylo = y if ylo is None else min(ylo, y)
                     yhi = y if yhi is None else max(yhi, y)
-                if s["kind"] != "barras":
+                if s["kind"] != "bars":
                     x = s["xs"][i]
                     xlo = x if xlo is None else min(xlo, x)
                     xhi = x if xhi is None else max(xhi, x)
@@ -149,7 +149,7 @@ def ref_layout(case):
     yt = ref_ticks(float(ylo), float(yhi))
     ymin, ymax = yt[0], yt[-1]
     if categorical:
-        ncat = max([len(case["cats"])] + [len(s["ys"]) for s in series if s["kind"] == "barras"])
+        ncat = max([len(case["cats"])] + [len(s["ys"]) for s in series if s["kind"] == "bars"])
         xt, xmin, xmax = [], 0.0, float(max(ncat, 1))
     elif hist_only:
         xmin, xmax = float(xlo), float(xhi)
@@ -159,7 +159,7 @@ def ref_layout(case):
         xmin, xmax = xt[0], xt[-1]
     ye = ref_labels(yt)
     x0 = 8 * max([len(e) for e in ye] + [0]) + 14
-    sup = 8 + (24 if case["titulo"] else 0) + (12 if case["ey"] else 0)
+    sup = 8 + (24 if case["title"] else 0) + (12 if case["ey"] else 0)
     inf = 24 + (14 if case["ex"] else 0)
     return dict(x0=x0, y0=sup, x1=case["w"] - 15, y1=case["h"] - 1 - inf, xmin=xmin, xmax=xmax,
                 ymin=ymin, ymax=ymax, xt=xt, yt=yt, cat=categorical, xl=ref_labels(xt) if xt else [], yl=ye)
@@ -187,27 +187,27 @@ def decimal(rng, lo, hi, d=1):
 
 def random_case(rng):
     w, h = rng.randint(260, 700), rng.randint(200, 460)
-    base = dict(w=w, h=h, titulo=text_(rng, 14) if rng.random() < 0.8 else "",
-                ex=text_(rng) if rng.random() < 0.6 else "", ey=text_(rng) if rng.random() < 0.6 else "", cats=[])
-    type_ = rng.choice(["lineas", "lineas", "barras", "barras", "hist", "hist", "mixto"])
+    base = {"w": w, "h": h, "title": text_(rng, 14) if rng.random() < 0.8 else "",
+                "ex": text_(rng) if rng.random() < 0.6 else "", "ey": text_(rng) if rng.random() < 0.6 else "", "cats": []}
+    type_ = rng.choice(["lines", "lines", "bars", "bars", "hist", "hist", "mixed"])
     series = []
-    if type_ in ("lineas", "mixto"):
+    if type_ in ("lines", "mixed"):
         for _ in range(rng.randint(1, 3)):
             n = rng.randint(2, 14)
             xs = sorted(decimal(rng, -50, 200, 2) for _ in range(n))
             ys = [decimal(rng, -30, 80, 2) if rng.random() > 0.12 else None for _ in range(n)]
-            series.append(dict(kind=rng.choice(["linea", "puntos"]), nombre=text_(rng) if rng.random() < 0.85 else "",
-                               xs=xs, ys=ys, color=color(rng)))
-        if type_ == "mixto":
-            series.append(dict(kind="hist", nombre=text_(rng), datos=[decimal(rng, 0, 100) for _ in range(40)],
-                               cajas=rng.randint(2, 9), color=color(rng)))
-    elif type_ == "barras":
+            series.append({"kind": rng.choice(["line", "points"]), "name": text_(rng) if rng.random() < 0.85 else "",
+                               "xs": xs, "ys": ys, "color": color(rng)})
+        if type_ == "mixed":
+            series.append({"kind": "hist", "name": text_(rng), "data": [decimal(rng, 0, 100) for _ in range(40)],
+                               "bins": rng.randint(2, 9), "color": color(rng)})
+    elif type_ == "bars":
         ncat = rng.randint(1, 6)
         base["cats"] = [text_(rng, 6) for _ in range(ncat)]
         sign = rng.random() < 0.4
         for _ in range(rng.randint(1, 3)):
-            series.append(dict(kind="barras", nombre=text_(rng) if rng.random() < 0.85 else "",
-                               ys=[decimal(rng, -20 if sign else 1, 90, 1) for _ in range(ncat)], color=color(rng)))
+            series.append({"kind": "bars", "name": text_(rng) if rng.random() < 0.85 else "",
+                               "ys": [decimal(rng, -20 if sign else 1, 90, 1) for _ in range(ncat)], "color": color(rng)})
     else:
         for _ in range(rng.randint(1, 2)):
             n = rng.randint(5, 120)
@@ -215,15 +215,15 @@ def random_case(rng):
                 data_ = [decimal(rng, 5, 5)] * n
             else:
                 data_ = [decimal(rng, -10, 400, rng.choice([0, 1, 2])) for _ in range(n)]
-            series.append(dict(kind="hist", nombre=text_(rng) if rng.random() < 0.85 else "", datos=data_,
-                               cajas=rng.randint(1, 15), color=color(rng)))
+            series.append({"kind": "hist", "name": text_(rng) if rng.random() < 0.85 else "", "data": data_,
+                               "bins": rng.randint(1, 15), "color": color(rng)})
     base["series"] = series
     return base
 
 
 def hollow_case(rng):
-    return dict(w=420, h=300, titulo="Hueco", ex="x", ey="y", cats=[],
-                series=[dict(kind="linea", nombre="", xs=[1, 2, 3, 4, 5], ys=[1, 2, None, 4, 5], color=[200, 30, 30])])
+    return {"w": 420, "h": 300, "title": "Gap", "ex": "x", "ey": "y", "cats": [],
+                "series": [{"kind": "line", "name": "", "xs": [1, 2, 3, 4, 5], "ys": [1, 2, None, 4, 5], "color": [200, 30, 30]}]}
 
 
 # ---------- píxeles ----------
@@ -295,12 +295,12 @@ def check_case(k, case, block, png, errors_):
     cu_got = [b[1] for b in blocks if b[0] == "H"]
     bo_got = [b[1] for b in blocks if b[0] == "B"]
     for s, cg, bg in zip(hist, cu_got, bo_got):
-        esp = ref_counts(s["datos"], s["cajas"])
+        esp = ref_counts(s["data"], s["bins"])
         if [int(v) for v in cg] != esp:
             bad(f"cuentas {cg} y numpy da {esp}")
-        if sum(esp) != len(s["datos"]):
+        if sum(esp) != len(s["data"]):
             bad("las cuentas no suman los datos")
-        eb = ref_borders(s["datos"], s["cajas"])
+        eb = ref_borders(s["data"], s["bins"])
         if len(bg) != len(eb) or any(abs(float(a) - b) > 1e-9 * max(1.0, abs(b)) for a, b in zip(bg, eb)):
             bad(f"bordes {bg} y se esperaba {eb}")
 
@@ -332,7 +332,7 @@ def check_case(k, case, block, png, errors_):
         if not any(at(x0 - 2, pym(t) + dy) == BLACK for dy in (-1, 0, 1)):
             bad(f"falta la marca de y en {t}")
     if d["cat"]:
-        ncat = max([len(case["cats"])] + [len(s["ys"]) for s in case["series"] if s["kind"] == "barras"])
+        ncat = max([len(case["cats"])] + [len(s["ys"]) for s in case["series"] if s["kind"] == "bars"])
         slot = (x1 - x0) / max(ncat, 1)
         for i in range(len(case["cats"])):
             cx = x0 + round_((i + 0.5) * slot)
@@ -344,21 +344,21 @@ def check_case(k, case, block, png, errors_):
                 bad(f"falta la marca de x en {t}")
 
     # leyenda
-    named = [s for s in case["series"] if s["nombre"]]
+    named = [s for s in case["series"] if s["name"]]
     legend = None
     if named:
-        w = 8 * max(len(s["nombre"]) for s in named) + 28
+        w = 8 * max(len(s["name"]) for s in named) + 28
         h = 14 * len(named) + 4
         lx, ly = x1 - w - 6, y0 + 6
         legend = (lx, ly, w, h)
         for i, s in enumerate(named):
             if at(lx + 11, ly + 9 + 14 * i) != tuple(s["color"]):
-                bad(f"falta el cuadrito de la leyenda de {s['nombre']}")
+                bad(f"falta el cuadrito de la leyenda de {s['name']}")
 
     def in_legend(x, y):
         return legend is not None and legend[0] - 1 <= x <= legend[0] + legend[2] and legend[1] - 1 <= y <= legend[1] + legend[3]
 
-    if case["titulo"]:
+    if case["title"]:
         if not any(at(x, y) != WHITE for y in range(8, 24) for x in range(0, W, 1)):
             bad("falta el título")
 
@@ -371,12 +371,12 @@ def check_case(k, case, block, png, errors_):
                     return True
         return False
 
-    nbar = sum(1 for s in case["series"] if s["kind"] == "barras")
+    nbar = sum(1 for s in case["series"] if s["kind"] == "bars")
     kbar = 0
     for si, s in enumerate(case["series"]):
         c = tuple(s["color"])
         later = set(colors[si:])
-        if s["kind"] == "linea":
+        if s["kind"] == "line":
             n = len(s["xs"])
             for i in range(n - 1):
                 if s["ys"][i] is None or s["ys"][i + 1] is None:
@@ -388,9 +388,9 @@ def check_case(k, case, block, png, errors_):
                     if in_legend(X, Y):
                         continue
                     if not there_is(X, Y, later):
-                        bad(f"la línea de {s['nombre']!r} no pasa por ({X}, {Y}) en el tramo {i}")
+                        bad(f"la línea de {s['name']!r} no pasa por ({X}, {Y}) en el tramo {i}")
                         break
-        elif s["kind"] == "puntos":
+        elif s["kind"] == "points":
             for x, y in zip(s["xs"], s["ys"]):
                 if y is None:
                     continue
@@ -398,9 +398,9 @@ def check_case(k, case, block, png, errors_):
                 if in_legend(X, Y):
                     continue
                 if not there_is(X, Y, later):
-                    bad(f"falta el punto ({X}, {Y}) de {s['nombre']!r}")
-        elif s["kind"] == "barras":
-            ncat = max([len(case["cats"])] + [len(q["ys"]) for q in case["series"] if q["kind"] == "barras"])
+                    bad(f"falta el punto ({X}, {Y}) de {s['name']!r}")
+        elif s["kind"] == "bars":
+            ncat = max([len(case["cats"])] + [len(q["ys"]) for q in case["series"] if q["kind"] == "bars"])
             slot = (x1 - x0) / max(ncat, 1)
             width_b = slot * 0.8 / max(nbar, 1)
             base = pym(0.0)
@@ -413,13 +413,13 @@ def check_case(k, case, block, png, errors_):
                     continue
                 cx, cy = (xl + xr) // 2, (lo_ + hi_) // 2
                 if not in_legend(cx, cy) and not there_is(cx, cy, later, 0):
-                    bad(f"la barra {i} de {s['nombre']!r} no tiene su color en ({cx}, {cy})")
+                    bad(f"la barra {i} de {s['name']!r} no tiene su color en ({cx}, {cy})")
                 if not in_legend(cx, lo_ - 3) and at(cx, lo_ - 3) == c:
-                    bad(f"la barra {i} de {s['nombre']!r} sobrepasa su altura")
+                    bad(f"la barra {i} de {s['name']!r} sobrepasa su altura")
             kbar += 1
         elif s["kind"] == "hist":
-            b = ref_borders(s["datos"], s["cajas"])
-            cu = ref_counts(s["datos"], s["cajas"])
+            b = ref_borders(s["data"], s["bins"])
+            cu = ref_counts(s["data"], s["bins"])
             base = pym(0.0)
             for j, cnt in enumerate(cu):
                 xl, xr = pxm(b[j]), pxm(b[j + 1])
@@ -433,7 +433,7 @@ def check_case(k, case, block, png, errors_):
                 if not in_legend(cx, top - 3) and at(cx, top - 3) == c:
                     bad(f"la caja {j} sobrepasa su altura")
 
-    if case["titulo"] == "Hueco":
+    if case["title"] == "Gap":
         c = (200, 30, 30)
         X = pxm(3)
         if any(at(X, y) == c for y in range(y0 + 1, y1)):
@@ -451,8 +451,8 @@ def main():
     rng = random.Random(17)
     cases = [random_case(rng) for _ in range(120)] + [hollow_case(rng)]
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.json"), "w", encoding="utf-8") as f:
-            json.dump(dict(casos=cases), f)
+        with open(os.path.join(tmp, "cases.json"), "w", encoding="utf-8") as f:
+            json.dump({"cases": cases}, f)
         binary = os.path.join(tmp, "c")
         b = subprocess.run([sys.executable, "cli.py", "build", "tests/plot_python.scar", "-o", binary],
                            cwd=ROOT_DIR, capture_output=True, text=True)
@@ -465,13 +465,13 @@ def main():
             print(r.stdout[-2000:] + r.stderr)
             print("test_plot_python: FALLA, el programa terminó con", r.returncode)
             return 1
-        blocks, actual = [], None
+        blocks, current = [], None
         for line_ in r.stdout.splitlines():
-            if line_.startswith("CASO"):
-                actual = []
-                blocks.append(actual)
-            elif actual is not None:
-                actual.append(line_)
+            if line_.startswith("CASE"):
+                current = []
+                blocks.append(current)
+            elif current is not None:
+                current.append(line_)
         errors_ = []
         if len(blocks) != len(cases):
             errors_.append(f"se esperaban {len(cases)} gráficos y salieron {len(blocks)}")

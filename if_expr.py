@@ -4,9 +4,9 @@
 checker (que dio el tipo del valor en `IfExpr.tipo_if` y todos los errores),
 a código de siempre:
 
-    let mut si_1: T = <un valor cualquiera de T>
-    if c { ..; si_1 = a } else { ..; si_1 = b }
-    let x = si_1
+    let mut if_1: T = <un valor cualquiera de T>
+    if c { ..; if_1 = a } else { ..; if_1 = b }
+    let x = if_1
 
 y el checker vuelve a correr sobre el programa bajado (type_checker.check).
 El intérprete y el codegen nunca ven un IfExpr: reciben un if normal y una
@@ -29,10 +29,10 @@ import copy
 
 from parser import (is_variant,
     ArrayLit, AssignStmt, BinOp, Block, BoolLit, BreakStmt, Call, EnumDecl, EnumPayload, EnumTag,
-    EnumNew, ExprStmt, FieldAccess, FnDecl,
+    EnumNew, ExprStmt, FieldAccess, FnDecl, NoValue,
     ForStmt, Ident, IfExpr, IfStmt, IndexExpr, LetStmt, MethodCall, Node, NumLit,
     PrintExpr, ReturnStmt, StrLit, StructDecl, StructLit, TryExpr, UnaryOp, WhileStmt,
-    is_panic_stmt, child_nodes,
+    is_panic_stmt, child_nodes, _NON_CHILD_ATTRS,
 )
 import prelude
 from enum_match import default_value
@@ -64,7 +64,7 @@ def has_if(n):
     stack = [n]
     while stack:
         x = stack.pop()
-        if isinstance(x, (IfExpr, TryExpr)):
+        if isinstance(x, (IfExpr, TryExpr)) or (isinstance(x, IndexExpr) and getattr(x, "temp_obj", False)):
             return True
         if isinstance(x, (Node, list, tuple, dict)):
             stack.extend(h for h in child_nodes(x) if isinstance(h, (Node, list, tuple, dict)))
@@ -130,7 +130,7 @@ class _IfLowering:
     def _fresh_name(self):
         while True:
             self.n += 1
-            name = f"si_{self.n}"
+            name = f"if_{self.n}"
             if name not in self.used:
                 self.used.add(name)
                 return name
@@ -165,7 +165,7 @@ class _IfLowering:
                 if tmp is None:
                     return [st]
                 decl, name = tmp
-                chain = self._chain(st.expr, ("asignar", _pos(Ident(name), st)))
+                chain = self._chain(st.expr, ("assign", _pos(Ident(name), st)))
                 st.expr = _pos(Ident(name), st.expr)
                 return [decl] + chain + [st]
             before = []
@@ -173,7 +173,7 @@ class _IfLowering:
             return before + [st]
         if isinstance(st, AssignStmt):
             if isinstance(st.expr, IfExpr):
-                return self._chain(st.expr, ("asignar", st.target))
+                return self._chain(st.expr, ("assign", st.target))
             before = []
             st.expr = self._drop(st.expr, before)
             return before + [st]
@@ -226,15 +226,14 @@ class _IfLowering:
         return [st]
 
     def _temp(self, e):
-        """`let mut si_N: T = <defecto>` para el valor de `e`."""
+        """`let mut if_N: T = <defecto>` para el valor de `e`."""
         kind = getattr(e, "if_type", None)
         d = self._default_value(kind, e)
+        if d is None and kind is not None:
+            # una Gpu, un File, una Task...: no hay un valor cualquiera que escribir, y no hace falta:
+            # cada rama le da uno o se va de la fn
+            d = _pos(NoValue(copy.deepcopy(kind)), e)
         if d is None:
-            self.error_list.append(IfExprError(
-                tr(f"an if that gives a {kind!r} cannot be used as a value yet: write "
-                f"a normal if that does its work in each branch",
-                    f"un if que da un {kind!r} todavía no se puede usar como valor: escribe "
-                f"un if normal que haga lo suyo en cada rama"), e))
             return None
         name = self._fresh_name()
         decl = _pos(LetStmt(name, d, True, copy.deepcopy(kind)), e)
@@ -243,7 +242,7 @@ class _IfLowering:
 
     def _chain(self, e, shape):
         """El IfStmt (y lo que va antes, si la condición tiene algo que sacar)
-        que hace en cada rama lo que dice `forma`: ("asignar", lugar) o
+        que hace en cada rama lo que dice `forma`: ("assign", lugar) o
         ("return",)."""
         before = []
         cond = self._drop(e.cond, before)
@@ -276,13 +275,26 @@ class _IfLowering:
         primero (en el orden en que corría adentro de la expresión)."""
         if isinstance(e, TryExpr):
             return self._drop_try(e, before)
+        if isinstance(e, IndexExpr) and getattr(e, "temp_obj", False):
+            # el elemento de un Vec recién hecho: el Vec va a una variable justo antes (la suelta al
+            # cerrar su bloque), y el índice se lee después, como antes
+            obj = self._drop(e.obj, before)
+            name = self._fresh_name()
+            kind = getattr(e.obj, "seen_type", None)
+            decl = _pos(LetStmt(name, obj, False, copy.deepcopy(kind) if kind is not None else None), e.obj)
+            decl.hidden = True
+            before.append(decl)
+            e.obj = _pos(Ident(name), e.obj)
+            e.temp_obj = False
+            e.index = self._drop(e.index, before)
+            return e
         if isinstance(e, IfExpr):
             tmp = self._temp(e)
             if tmp is None:
                 return e
             decl, name = tmp
             before.append(decl)
-            before.extend(self._chain(e, ("asignar", _pos(Ident(name), e))))
+            before.extend(self._chain(e, ("assign", _pos(Ident(name), e))))
             return _pos(Ident(name), e)
         if not has_if(e):
             return e
@@ -422,12 +434,92 @@ class _IfLowering:
 
 
 def any_if_expr(program):
-    return has_if(program)
+    """Si hay algo que bajar: un if que da un valor, un `?`, o el elemento de un Vec recién hecho
+    (`[10, 20, 30][i]`, `two()[1]`), que se marca acá (temp_obj) para que el checker lo deje pasar."""
+    found = False
+    stack = [program]
+    while stack:
+        x = stack.pop()
+        if (isinstance(x, IndexExpr) and not _is_place_expr(x.obj) and not isinstance(x.obj, StrLit)
+                # array_new() toma su tipo de donde va: solo, sin un lugar, no tiene uno (y lo dice el checker)
+                and not (isinstance(x.obj, Call) and getattr(x.obj.callee, "name", None) == "array_new")):
+            x.temp_obj = True
+            found = True
+        if isinstance(x, (IfExpr, TryExpr)):
+            found = True
+        if isinstance(x, (Node, list, tuple, dict)):
+            stack.extend(h for h in child_nodes(x) if isinstance(h, (Node, list, tuple, dict)))
+    return found
 
 
-def lower_continue(program):
+def _is_place_expr(e):
+    from parser import Parser
+    return Parser._is_place(e)
+
+
+def _lend_through_branches(node):
+    """`f(x, if c { a } else { b })` donde f solo lee ese parámetro (el checker marcó el if con
+    lends_to_call): la llamada va a cada rama, `if c { f(x, a) } else { f(x, b) }`, y así el if presta
+    lo que da en vez de moverlo a un temporal. Los otros argumentos son lugares o literales
+    (escribirlos en cada rama no cambia nada). Una llamada que no da nada, sola en su sentencia,
+    queda como un if normal; la que da un valor, como un if que da ese valor."""
+    for key, value in list(vars(node).items()) if isinstance(node, Node) else ():
+        if key in _NON_CHILD_ATTRS:
+            continue
+        if isinstance(value, list):
+            for k, item in enumerate(value):
+                value[k] = _lend_call(item)
+                if isinstance(value[k], (Node, list)):
+                    _lend_through_branches(value[k])
+        elif isinstance(value, Node):
+            fresh = _lend_call(value)
+            setattr(node, key, fresh)
+            _lend_through_branches(fresh)
+
+
+def _lend_call(node):
+    stmt = node if isinstance(node, ExprStmt) else None
+    call = stmt.expr if stmt is not None else node
+    if not isinstance(call, Call):
+        return node
+    j = next((k for k, a in enumerate(call.args)
+              if isinstance(a, IfExpr) and getattr(a, "lends_to_call", None) is call), None)
+    if j is None:
+        return node
+    kind = getattr(call, "seen_type", None)
+    void = kind is None or kind == T_VOID
+    if void and stmt is None:
+        return node      # (una llamada sin valor adentro de una expresión no pasa el checker)
+
+    def spread(if_e):
+        def branch(block):
+            last = block.stmts[-1]
+            if is_panic_stmt(last) or not isinstance(last, ExprStmt):
+                return block
+            value = last.expr
+            if isinstance(value, IfExpr):
+                inner = spread(value)
+                new_last = _pos(ExprStmt(inner), last) if not void else inner
+            else:
+                args = [copy.deepcopy(a) if k != j else value for k, a in enumerate(call.args)]
+                fresh = _pos(copy.copy(call), call)
+                fresh.args = args
+                new_last = _pos(ExprStmt(fresh), last)
+            return _pos(Block(list(block.stmts[:-1]) + [new_last]), block)
+        if void:
+            return _pos(IfStmt(if_e.cond, branch(if_e.then_block), branch(if_e.else_block)), if_e)
+        fresh = _pos(IfExpr(if_e.cond, branch(if_e.then_block), branch(if_e.else_block)), if_e)
+        fresh.if_type = kind
+        fresh.seen_type = kind
+        return fresh
+    out = spread(call.args[j])
+    return out if (void or stmt is None) else _pos(ExprStmt(out), stmt)
+
+
+def lower_if_expr(program):
     """Baja todos los IfExpr del programa (en el lugar). Devuelve la lista de
     errores (un if cuyo tipo no tiene un valor por defecto que escribir)."""
+    _lend_through_branches(program)
     b = _IfLowering(program)
     b.run_pass(program)
     return b.error_list

@@ -1,0 +1,17 @@
+# espera: como en una fn recursiva
+struct Node {
+    w: Vec<f64>
+    sub: Vec<Node>
+}
+fn deep(c: Node, n: i32) -> Vec<f64> {
+    if n == 0 {
+        return c.w[0..1]
+    }
+    return deep(c.sub[0], n - 1)
+}
+fn main() {
+    let leaf = Node { w: [1.0, 2.0], sub: [] }
+    let root = Node { w: [3.0], sub: [leaf] }
+    let p = deep(root, 1)
+    print(p)
+}

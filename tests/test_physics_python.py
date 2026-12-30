@@ -163,10 +163,10 @@ def main():
     bad_list, n, worst, collisions = [], 0, 0.0, 0
     for line_ in r.stdout.splitlines():
         p = line_.split()
-        if p[0] == "MUNDO":
+        if p[0] == "WORLD":
             worlds[int(p[1])] = World(float(p[2]))
             advance[int(p[1])] = 0
-        elif p[0] == "CUERPO":
+        elif p[0] == "BODY":
             k = int(p[1])
             worlds[k].add_(int(p[2]), *(float(v) for v in p[3:12]))
         elif p[0] == "EST":
@@ -182,7 +182,7 @@ def main():
                 worst = max(worst, d)
                 if d > 1e-9:
                     bad_list.append(f"mundo {k}, paso {pas}, cuerpo {c}, {name_}: SCAR {v!r}, Python {cu[name_]!r}")
-        elif p[0] == "CHOQUES":
+        elif p[0] == "COLLISIONS":
             k = int(p[1])
             collisions += int(p[3])
             if int(p[3]) != worlds[k].collisions:

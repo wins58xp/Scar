@@ -2,26 +2,26 @@
 #
 #   scar run tutorial/04_functions_and_structs.scar
 
-struct Producto {
-    nombre: str
-    precio: i64
+struct Product {
+    name: str
+    price: i64
     stock: i32
 }
 
 # las operaciones sobre un tipo son funciones que lo reciben prestado
-fn vender(p: Producto, cantidad: i32) -> bool {
-    if cantidad > p.stock {
+fn sell(p: Product, quantity: i32) -> bool {
+    if quantity > p.stock {
         return false
     }
-    p.stock = p.stock - cantidad
+    p.stock = p.stock - quantity
     return true
 }
 
-fn valor_en_bodega(p: Producto) -> i64 {
-    return p.precio * p.stock
+fn value_in_warehouse(p: Product) -> i64 {
+    return p.price * p.stock
 }
 
-fn es_primo(n: i32) -> bool {
+fn is_prime(n: i32) -> bool {
     if n < 2 {
         return false
     }
@@ -36,21 +36,21 @@ fn es_primo(n: i32) -> bool {
 }
 
 fn main() {
-    let cafe = Producto { nombre: "café", precio: 4500, stock: 10 }
-    print(cafe.nombre, "vale", valor_en_bodega(cafe), "en bodega")
+    let coffee = Product { name: "café", price: 4500, stock: 10 }
+    print(coffee.name, "vale", value_in_warehouse(coffee), "en bodega")
 
-    if vender(cafe, 3) {
-        print("vendí 3; quedan", cafe.stock)
+    if sell(coffee, 3) {
+        print("vendí 3; quedan", coffee.stock)
     }
-    if not vender(cafe, 20) {
-        print("no hay 20; siguen", cafe.stock)
+    if not sell(coffee, 20) {
+        print("no hay 20; siguen", coffee.stock)
     }
 
-    let mut primos = ""
+    let mut primes = ""
     for n in 1..30 {
-        if es_primo(n) {
-            primos = primos + to_str(n) + " "
+        if is_prime(n) {
+            primes = primes + to_str(n) + " "
         }
     }
-    print("primos menores que 30:", primos)
+    print("primos menores que 30:", primes)
 }

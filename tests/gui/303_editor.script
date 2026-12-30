@@ -1,0 +1,18 @@
+# Un clic al final de "total = total + i", escribe, Enter con sangría, deshacer, selección con
+# Mayús, copiar y pegar con Ctrl, y una llave que se alinea sola.
+1 click 400 160
+2 type  # listo
+4 key 40
+5 type if total > 3 {
+6 key 40
+7 type }
+9 key 29
+10 mods 1
+11 key 82
+12 key 82
+13 mods 0
+14 mods 2
+15 key 6
+16 key 25
+17 key 25
+18 mods 0

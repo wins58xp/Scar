@@ -87,27 +87,27 @@ fn _normal(m: Mesh, i: i32) -> math.Vec3 {
     return math.v3(m.nx.get(i).unwrap_or(0.0), m.ny.get(i).unwrap_or(0.0), m.nz.get(i).unwrap_or(0.0))
 }
 
-# Un cubo de lado `lado` centrado en el origen: 24 vértices (4 por cara, con la
+# Un cubo de lado `side` centrado en el origen: 24 vértices (4 por cara, con la
 # normal de la cara) y 12 triángulos.
-fn cube(lado: f64) -> Mesh {
+fn cube(side: f64) -> Mesh {
     let m = mesh()
-    let h = lado / 2.0
+    let h = side / 2.0
     # cada cara: la normal y dos ejes (u, v) con u x v = normal
-    let caras = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0 - 1.0, 0.0, 1.0, 0.0,
+    let faces = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0 - 1.0, 0.0, 1.0, 0.0,
                  0.0 - 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0,
                  0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0 - 1.0,
                  0.0, 0.0 - 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
                  0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
                  0.0, 0.0, 0.0 - 1.0, 0.0 - 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     for f in 0..6 {
-        let n = math.v3(caras.get(f * 9).unwrap_or(0.0), caras.get(f * 9 + 1).unwrap_or(0.0), caras.get(f * 9 + 2).unwrap_or(0.0))
-        let u = math.v3(caras.get(f * 9 + 3).unwrap_or(0.0), caras.get(f * 9 + 4).unwrap_or(0.0), caras.get(f * 9 + 5).unwrap_or(0.0))
-        let v = math.v3(caras.get(f * 9 + 6).unwrap_or(0.0), caras.get(f * 9 + 7).unwrap_or(0.0), caras.get(f * 9 + 8).unwrap_or(0.0))
+        let n = math.v3(faces.get(f * 9).unwrap_or(0.0), faces.get(f * 9 + 1).unwrap_or(0.0), faces.get(f * 9 + 2).unwrap_or(0.0))
+        let u = math.v3(faces.get(f * 9 + 3).unwrap_or(0.0), faces.get(f * 9 + 4).unwrap_or(0.0), faces.get(f * 9 + 5).unwrap_or(0.0))
+        let v = math.v3(faces.get(f * 9 + 6).unwrap_or(0.0), faces.get(f * 9 + 7).unwrap_or(0.0), faces.get(f * 9 + 8).unwrap_or(0.0))
         let base = vertices(m)
-        let signos = [0.0 - 1.0, 0.0 - 1.0, 1.0, 0.0 - 1.0, 1.0, 1.0, 0.0 - 1.0, 1.0]
+        let signs = [0.0 - 1.0, 0.0 - 1.0, 1.0, 0.0 - 1.0, 1.0, 1.0, 0.0 - 1.0, 1.0]
         for k in 0..4 {
-            let su = signos.get(k * 2).unwrap_or(0.0)
-            let sv = signos.get(k * 2 + 1).unwrap_or(0.0)
+            let su = signs.get(k * 2).unwrap_or(0.0)
+            let sv = signs.get(k * 2 + 1).unwrap_or(0.0)
             let p = math.v3_add(math.v3_scale(n, h), math.v3_add(math.v3_scale(u, su * h), math.v3_scale(v, sv * h)))
             vertex(m, p.x, p.y, p.z, n.x, n.y, n.z)
         }
@@ -117,17 +117,17 @@ fn cube(lado: f64) -> Mesh {
     return m
 }
 
-# Una esfera de radio `radio` centrada en el origen, con `segmentos` cortes
-# alrededor y `anillos` de polo a polo; la normal de cada vértice apunta hacia
+# Una esfera de radio `radio` centrada en el origen, con `segments` cortes
+# alrededor y `rings` de polo a polo; la normal de cada vértice apunta hacia
 # afuera.
-fn sphere(radio: f64, segmentos: i32, anillos: i32) -> Mesh {
+fn sphere(radio: f64, segments: i32, rings: i32) -> Mesh {
     let m = mesh()
-    let seg = max(segmentos, 3)
-    let ani = max(anillos, 2)
+    let secs = max(segments, 3)
+    let ani = max(rings, 2)
     for a in 0..ani + 1 {
         let theta = math.pi() * to_f64(a) / to_f64(ani)
-        for s in 0..seg + 1 {
-            let phi = 2.0 * math.pi() * to_f64(s) / to_f64(seg)
+        for s in 0..secs + 1 {
+            let phi = 2.0 * math.pi() * to_f64(s) / to_f64(secs)
             let nx = sin(theta) * cos(phi)
             let ny = cos(theta)
             let nz = 0.0 - sin(theta) * sin(phi)
@@ -135,9 +135,9 @@ fn sphere(radio: f64, segmentos: i32, anillos: i32) -> Mesh {
         }
     }
     for a in 0..ani {
-        for s in 0..seg {
-            let i0 = a * (seg + 1) + s
-            let i1 = i0 + seg + 1
+        for s in 0..secs {
+            let i0 = a * (secs + 1) + s
+            let i1 = i0 + secs + 1
             if a > 0 {
                 triangle(m, i0, i1, i0 + 1)
             }
@@ -162,13 +162,13 @@ fn compute_normals(m: Mesh) {
         let a = m.faces.get(t * 3).unwrap_or(0)
         let b = m.faces.get(t * 3 + 1).unwrap_or(0)
         let c = m.faces.get(t * 3 + 2).unwrap_or(0)
-        let cara = math.v3_cross(math.v3_sub(_pos(m, b), _pos(m, a)), math.v3_sub(_pos(m, c), _pos(m, a)))
-        let lista = [a, b, c]
+        let face = math.v3_cross(math.v3_sub(_pos(m, b), _pos(m, a)), math.v3_sub(_pos(m, c), _pos(m, a)))
+        let list = [a, b, c]
         for k in 0..3 {
-            let i = lista.get(k).unwrap_or(0)
-            m.nx.set(i, m.nx.get(i).unwrap_or(0.0) + cara.x)
-            m.ny.set(i, m.ny.get(i).unwrap_or(0.0) + cara.y)
-            m.nz.set(i, m.nz.get(i).unwrap_or(0.0) + cara.z)
+            let i = list.get(k).unwrap_or(0)
+            m.nx.set(i, m.nx.get(i).unwrap_or(0.0) + face.x)
+            m.ny.set(i, m.ny.get(i).unwrap_or(0.0) + face.y)
+            m.nz.set(i, m.nz.get(i).unwrap_or(0.0) + face.z)
         }
     }
     for i in 0..n {
@@ -182,14 +182,14 @@ fn compute_normals(m: Mesh) {
 # ---- .obj -------------------------------------------------------------------------
 
 # El índice de un .obj (desde 1; negativo cuenta desde el final) a uno desde 0.
-fn _indice_obj(t: str, cuantos: i32) -> i32 {
+fn _obj_index(t: str, count: i32) -> i32 {
     let mut r = 0 - 1
     match int(t) {
         Ok(k) => {
-            if k > 0 and k <= cuantos {
+            if k > 0 and k <= count {
                 r = k - 1
-            } else if k < 0 and 0 - k <= cuantos {
-                r = cuantos + k
+            } else if k < 0 and 0 - k <= count {
+                r = count + k
             }
         }
         Err(e) => {}
@@ -201,19 +201,19 @@ fn _indice_obj(t: str, cuantos: i32) -> i32 {
 # (f) de tres o más vértices, con índices como 3, 3/1, 3//2 o 3/1/2 (las
 # texturas se ignoran). Si alguna cara no trae normales, se calculan
 # (calcular_normales). Lo demás (o, g, s, usemtl...) se ignora.
-fn from_obj(fuente: str) -> Result<Mesh> {
+fn from_obj(source: str) -> Result<Mesh> {
     let pos = mesh()
     let nor = mesh()
     let m = mesh()
-    let mut sin_normales = false
-    let lineas = text.lines(fuente)
-    for li in 0..lineas.len() {
-        let mut linea = ""
-        match lineas.get(li) {
-            Some(x) => { linea = x + "" }
+    let mut no_normals = false
+    let lines = text.lines(source)
+    for li in 0..lines.len() {
+        let mut line = ""
+        match lines.get(li) {
+            Some(x) => { line = x + "" }
             None => {}
         }
-        let p = text.split_whitespace(linea)
+        let p = text.split_whitespace(line)
         if p.len() > 0 {
             let mut cab = ""
             match p.get(0) {
@@ -255,31 +255,31 @@ fn from_obj(fuente: str) -> Result<Mesh> {
                         Some(x) => { tok = x + "" }
                         None => {}
                     }
-                    let partes = text.split(tok, "/")
+                    let parts = text.split(tok, "/")
                     let mut sp = ""
                     let mut sn = ""
-                    match partes.get(0) {
+                    match parts.get(0) {
                         Some(x) => { sp = x + "" }
                         None => {}
                     }
-                    match partes.get(2) {
+                    match parts.get(2) {
                         Some(x) => { sn = x + "" }
                         None => {}
                     }
-                    let ip = _indice_obj(sp, vertices(pos))
+                    let ip = _obj_index(sp, vertices(pos))
                     if ip < 0 {
                         return Err("motor3d: línea " + to_str(li + 1) + " del .obj: vértice '" + tok + "' inválido")
                     }
                     let q = _pos(pos, ip)
                     if len(sn) > 0 {
-                        let inn = _indice_obj(sn, vertices(nor))
+                        let inn = _obj_index(sn, vertices(nor))
                         if inn < 0 {
                             return Err("motor3d: línea " + to_str(li + 1) + " del .obj: normal '" + tok + "' inválida")
                         }
                         let nn = math.v3_normalize(_pos(nor, inn))
                         idx.push(vertex(m, q.x, q.y, q.z, nn.x, nn.y, nn.z))
                     } else {
-                        sin_normales = true
+                        no_normals = true
                         idx.push(vertex(m, q.x, q.y, q.z, 0.0, 0.0, 0.0))
                     }
                 }
@@ -293,15 +293,15 @@ fn from_obj(fuente: str) -> Result<Mesh> {
     if triangles(m) == 0 {
         return Err("motor3d: el .obj no tiene caras")
     }
-    if sin_normales {
-        _normales_suaves(m, pos)
+    if no_normals {
+        _normal_smooth(m, pos)
     }
     return Ok(m)
 }
 
 # Normales para los vértices de un .obj sin vn: el promedio de las caras que
 # usan cada posición (la malla repite la posición en cada cara que la usa).
-fn _normales_suaves(m: Mesh, pos: Mesh) {
+fn _normal_smooth(m: Mesh, pos: Mesh) {
     compute_normals(m)
     # sumar las normales de los vértices que comparten posición (búsqueda
     # lineal: los .obj de prueba son chicos)
@@ -345,10 +345,10 @@ struct Camera {
     far: f64
 }
 
-# Una cámara en `ojo` que mira a `centro` (como gluLookAt), con un campo de
-# visión vertical `fovy` (radianes) y los planos de recorte `cerca` y `lejos`.
-fn camera(ojo: math.Vec3, centro: math.Vec3, arriba: math.Vec3, fovy: f64, cerca: f64, lejos: f64) -> Camera {
-    return Camera { eye: ojo, center: centro, up: arriba, fovy: fovy, near: cerca, far: lejos }
+# Una cámara en `eye` que mira a `center` (como gluLookAt), con un campo de
+# visión vertical `fovy` (radianes) y los planos de recorte `near` y `far`.
+fn camera(eye: math.Vec3, center: math.Vec3, above: math.Vec3, fovy: f64, near: f64, far: f64) -> Camera {
+    return Camera { eye: eye, center: center, up: above, fovy: fovy, near: near, far: far }
 }
 
 struct Light {
@@ -359,8 +359,8 @@ struct Light {
 
 # Una luz direccional: `dir` es hacia donde va la luz (no hace falta que sea
 # unitaria).
-fn light(dir: math.Vec3, ambiente: f64, difusa: f64) -> Light {
-    return Light { dir: math.v3_normalize(dir), ambient: ambiente, diffuse: difusa }
+fn light(dir: math.Vec3, ambient: f64, diffuse: f64) -> Light {
+    return Light { dir: math.v3_normalize(dir), ambient: ambient, diffuse: diffuse }
 }
 
 # Cómo se pinta: plano (una luz por cara), gouraud (luz por vértice,
@@ -383,17 +383,17 @@ struct Target {
     z: Vec<f64>
 }
 
-fn new(ancho: i32, alto: i32, fondo: i32) -> Target {
-    let d = Target { surface: canvas.new(ancho, alto, fondo), z: vec_new(ancho * alto) }
-    for i in 0..ancho * alto {
+fn new(width: i32, height: i32, background: i32) -> Target {
+    let d = Target { surface: canvas.new(width, height, background), z: vec_new(width * height) }
+    for i in 0..width * height {
         d.z.push(2.0)
     }
     return d
 }
 
 # Todo de un color, y el z-buffer vacío.
-fn clear(d: Target, fondo: i32) {
-    canvas.clear(d.surface, fondo)
+fn clear(d: Target, background: i32) {
+    canvas.clear(d.surface, background)
     for i in 0..d.z.len() {
         d.z.set(i, 2.0)
     }
@@ -401,7 +401,7 @@ fn clear(d: Target, fondo: i32) {
 
 # ---- dibujar --------------------------------------------------------------------
 
-fn _intensidad(l: Light, n: math.Vec3) -> f64 {
+fn _intensity(l: Light, n: math.Vec3) -> f64 {
     let d = math.v3_dot(n, l.dir)
     return l.ambient + l.diffuse * max(0.0, 0.0 - d)
 }
@@ -421,11 +421,11 @@ struct Polygon {
     i: Vec<f64>
 }
 
-fn _poligono() -> Polygon {
+fn _polygon() -> Polygon {
     return Polygon { x: vec_new(), y: vec_new(), z: vec_new(), w: vec_new(), i: vec_new() }
 }
 
-fn _agregar(p: Polygon, x: f64, y: f64, z: f64, w: f64, i: f64) {
+fn _add(p: Polygon, x: f64, y: f64, z: f64, w: f64, i: f64) {
     p.x.push(x)
     p.y.push(y)
     p.z.push(z)
@@ -433,7 +433,7 @@ fn _agregar(p: Polygon, x: f64, y: f64, z: f64, w: f64, i: f64) {
     p.i.push(i)
 }
 
-fn _vaciar(p: Polygon) {
+fn _empty(p: Polygon) {
     while p.x.len() > 0 {
         p.x.pop()
         p.y.pop()
@@ -445,8 +445,8 @@ fn _vaciar(p: Polygon) {
 
 # Recorta el polígono de entrada contra el plano cercano (z >= -w) y deja el
 # resultado en salida (Sutherland-Hodgman).
-fn _recortar_cerca(e: Polygon, s: Polygon) {
-    _vaciar(s)
+fn _clip_near(e: Polygon, s: Polygon) {
+    _empty(s)
     let n = e.x.len()
     for k in 0..n {
         let j = (k + 1) % n
@@ -457,30 +457,30 @@ fn _recortar_cerca(e: Polygon, s: Polygon) {
         let da = za + wa
         let db = zb + wb
         if da >= 0.0 {
-            _agregar(s, e.x.get(k).unwrap_or(0.0), e.y.get(k).unwrap_or(0.0), za, wa, e.i.get(k).unwrap_or(0.0))
+            _add(s, e.x.get(k).unwrap_or(0.0), e.y.get(k).unwrap_or(0.0), za, wa, e.i.get(k).unwrap_or(0.0))
         }
         if (da >= 0.0) != (db >= 0.0) {
             let t = da / (da - db)
             let xa = e.x.get(k).unwrap_or(0.0)
             let ya = e.y.get(k).unwrap_or(0.0)
             let ia = e.i.get(k).unwrap_or(0.0)
-            _agregar(s, xa + (e.x.get(j).unwrap_or(0.0) - xa) * t, ya + (e.y.get(j).unwrap_or(0.0) - ya) * t,
+            _add(s, xa + (e.x.get(j).unwrap_or(0.0) - xa) * t, ya + (e.y.get(j).unwrap_or(0.0) - ya) * t,
                      za + (zb - za) * t, wa + (wb - wa) * t, ia + (e.i.get(j).unwrap_or(0.0) - ia) * t)
         }
     }
 }
 
-fn _borde(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
+fn _edge(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax)
 }
 
 # Rasteriza un triángulo ya en pantalla (x, y en píxeles, z en [-1, 1]).
-fn _triangulo_pantalla(d: Target, x0: f64, y0: f64, z0: f64, i0: f64, x1: f64, y1: f64, z1: f64, i1: f64,
-                       x2: f64, y2: f64, z2: f64, i2: f64, c: i32, con_luz: bool) {
+fn _screen_triangle(d: Target, x0: f64, y0: f64, z0: f64, i0: f64, x1: f64, y1: f64, z1: f64, i1: f64,
+                       x2: f64, y2: f64, z2: f64, i2: f64, c: i32, with_light: bool) {
     # en pantalla la y crece hacia abajo: un triángulo de frente (antihorario
     # en el mundo) queda horario, con área negativa; uno de espaldas o sin
     # área no se dibuja
-    let area = 0.0 - _borde(x0, y0, x1, y1, x2, y2)
+    let area = 0.0 - _edge(x0, y0, x1, y1, x2, y2)
     if area <= 0.0 {
         return
     }
@@ -496,15 +496,15 @@ fn _triangulo_pantalla(d: Target, x0: f64, y0: f64, z0: f64, i0: f64, x1: f64, y
         let mut x = xmin
         while x <= xmax {
             let px = to_f64(x) + 0.5
-            let b0 = 0.0 - _borde(x1, y1, x2, y2, px, py)
-            let b1 = 0.0 - _borde(x2, y2, x0, y0, px, py)
-            let b2 = 0.0 - _borde(x0, y0, x1, y1, px, py)
+            let b0 = 0.0 - _edge(x1, y1, x2, y2, px, py)
+            let b1 = 0.0 - _edge(x2, y2, x0, y0, px, py)
+            let b2 = 0.0 - _edge(x0, y0, x1, y1, px, py)
             if b0 >= 0.0 and b1 >= 0.0 and b2 >= 0.0 {
                 let z = (b0 * z0 + b1 * z1 + b2 * z2) / area
                 let k = y * w + x
                 if z >= 0.0 - 1.0 and z <= 1.0 and z < d.z.get(k).unwrap_or(2.0) {
                     d.z.set(k, z)
-                    let color = if con_luz { _color(c, (b0 * i0 + b1 * i1 + b2 * i2) / area) } else { c }
+                    let color = if with_light { _color(c, (b0 * i0 + b1 * i1 + b2 * i2) / area) } else { c }
                     canvas.set(d.surface, x, y, color)
                 }
             }
@@ -514,15 +514,15 @@ fn _triangulo_pantalla(d: Target, x0: f64, y0: f64, z0: f64, i0: f64, x1: f64, y
     }
 }
 
-# Dibuja la malla `m`, transformada por la matriz de modelo `modelo`, vista
+# Dibuja la malla `m`, transformada por la matriz de modelo `model`, vista
 # por la cámara `cam` y con la luz `l`, del color `c`, en el modo dado
 # (flat(), gouraud() o wireframe()).
-fn draw(d: Target, m: Mesh, modelo: math.Mat4, cam: Camera, l: Light, c: i32, modo: i32) {
+fn draw(d: Target, m: Mesh, model: math.Mat4, cam: Camera, l: Light, c: i32, mode: i32) {
     let w = canvas.width(d.surface)
     let h = canvas.height(d.surface)
     let proy = math.m4_perspective(cam.fovy, to_f64(w) / to_f64(h), cam.near, cam.far)
-    let vista = math.m4_look_at(cam.eye, cam.center, cam.up)
-    let mvp = math.m4_mul(proy, math.m4_mul(vista, modelo))
+    let view = math.m4_look_at(cam.eye, cam.center, cam.up)
+    let mvp = math.m4_mul(proy, math.m4_mul(view, model))
     let n = vertices(m)
     # cada vértice: en recorte (x, y, z, w), en el mundo (para la luz de una
     # cara) y su intensidad (Gouraud)
@@ -541,52 +541,52 @@ fn draw(d: Target, m: Mesh, modelo: math.Mat4, cam: Camera, l: Light, c: i32, mo
         cy.push(r.y)
         cz.push(r.z)
         cw.push(r.w)
-        let q = math.m4_point(modelo, p)
+        let q = math.m4_point(model, p)
         mx.push(q.x)
         my.push(q.y)
         mz.push(q.z)
-        if modo == gouraud() {
-            vi.push(_intensidad(l, math.v3_normalize(math.m4_direction(modelo, _normal(m, i)))))
+        if mode == gouraud() {
+            vi.push(_intensity(l, math.v3_normalize(math.m4_direction(model, _normal(m, i)))))
         } else {
             vi.push(0.0)
         }
     }
-    let ent = _poligono()
-    let sal = _poligono()
+    let ent = _polygon()
+    let output = _polygon()
     for t in 0..triangles(m) {
         let a = m.faces.get(t * 3).unwrap_or(0)
         let b = m.faces.get(t * 3 + 1).unwrap_or(0)
         let cc = m.faces.get(t * 3 + 2).unwrap_or(0)
         let mut ic = 0.0
-        if modo == flat() {
+        if mode == flat() {
             let pa = math.v3(mx.get(a).unwrap_or(0.0), my.get(a).unwrap_or(0.0), mz.get(a).unwrap_or(0.0))
             let pb = math.v3(mx.get(b).unwrap_or(0.0), my.get(b).unwrap_or(0.0), mz.get(b).unwrap_or(0.0))
             let pc = math.v3(mx.get(cc).unwrap_or(0.0), my.get(cc).unwrap_or(0.0), mz.get(cc).unwrap_or(0.0))
-            ic = _intensidad(l, math.v3_normalize(math.v3_cross(math.v3_sub(pb, pa), math.v3_sub(pc, pa))))
+            ic = _intensity(l, math.v3_normalize(math.v3_cross(math.v3_sub(pb, pa), math.v3_sub(pc, pa))))
         }
-        _vaciar(ent)
-        let lista = [a, b, cc]
+        _empty(ent)
+        let list = [a, b, cc]
         for k in 0..3 {
-            let v = lista.get(k).unwrap_or(0)
-            let iv = if modo == flat() { ic } else { vi.get(v).unwrap_or(0.0) }
-            _agregar(ent, cx.get(v).unwrap_or(0.0), cy.get(v).unwrap_or(0.0), cz.get(v).unwrap_or(0.0),
+            let v = list.get(k).unwrap_or(0)
+            let iv = if mode == flat() { ic } else { vi.get(v).unwrap_or(0.0) }
+            _add(ent, cx.get(v).unwrap_or(0.0), cy.get(v).unwrap_or(0.0), cz.get(v).unwrap_or(0.0),
                      cw.get(v).unwrap_or(0.0), iv)
         }
-        _recortar_cerca(ent, sal)
-        let nv = sal.x.len()
+        _clip_near(ent, output)
+        let nv = output.x.len()
         if nv >= 3 {
             # a pantalla: x de 0 a ancho, y de 0 (arriba) a alto
             let sx: Vec<f64> = vec_new(nv)
             let sy: Vec<f64> = vec_new(nv)
             let sz: Vec<f64> = vec_new(nv)
             for k in 0..nv {
-                let ww = sal.w.get(k).unwrap_or(1.0)
-                sx.push((sal.x.get(k).unwrap_or(0.0) / ww + 1.0) * 0.5 * to_f64(w))
-                sy.push((1.0 - sal.y.get(k).unwrap_or(0.0) / ww) * 0.5 * to_f64(h))
-                sz.push(sal.z.get(k).unwrap_or(0.0) / ww)
+                let ww = output.w.get(k).unwrap_or(1.0)
+                sx.push((output.x.get(k).unwrap_or(0.0) / ww + 1.0) * 0.5 * to_f64(w))
+                sy.push((1.0 - output.y.get(k).unwrap_or(0.0) / ww) * 0.5 * to_f64(h))
+                sz.push(output.z.get(k).unwrap_or(0.0) / ww)
             }
-            if modo == wireframe() {
-                if _borde(sx.get(0).unwrap_or(0.0), sy.get(0).unwrap_or(0.0), sx.get(1).unwrap_or(0.0), sy.get(1).unwrap_or(0.0),
+            if mode == wireframe() {
+                if _edge(sx.get(0).unwrap_or(0.0), sy.get(0).unwrap_or(0.0), sx.get(1).unwrap_or(0.0), sy.get(1).unwrap_or(0.0),
                           sx.get(2).unwrap_or(0.0), sy.get(2).unwrap_or(0.0)) < 0.0 {
                     for k in 0..nv {
                         let j = (k + 1) % nv
@@ -596,12 +596,12 @@ fn draw(d: Target, m: Mesh, modelo: math.Mat4, cam: Camera, l: Light, c: i32, mo
                 }
             } else {
                 for k in 1..nv - 1 {
-                    _triangulo_pantalla(d, sx.get(0).unwrap_or(0.0), sy.get(0).unwrap_or(0.0), sz.get(0).unwrap_or(0.0),
-                                        sal.i.get(0).unwrap_or(0.0),
+                    _screen_triangle(d, sx.get(0).unwrap_or(0.0), sy.get(0).unwrap_or(0.0), sz.get(0).unwrap_or(0.0),
+                                        output.i.get(0).unwrap_or(0.0),
                                         sx.get(k).unwrap_or(0.0), sy.get(k).unwrap_or(0.0), sz.get(k).unwrap_or(0.0),
-                                        sal.i.get(k).unwrap_or(0.0),
+                                        output.i.get(k).unwrap_or(0.0),
                                         sx.get(k + 1).unwrap_or(0.0), sy.get(k + 1).unwrap_or(0.0), sz.get(k + 1).unwrap_or(0.0),
-                                        sal.i.get(k + 1).unwrap_or(0.0), c, true)
+                                        output.i.get(k + 1).unwrap_or(0.0), c, true)
                 }
             }
         }

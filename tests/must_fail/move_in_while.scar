@@ -1,0 +1,13 @@
+# espera: se mueve acá, adentro del loop
+struct P {
+    n: i32
+}
+fn main() {
+    let p = P { n: 1 }
+    let list: Vec<P> = vec_new()
+    let mut i = 0
+    while i < 3 {
+        list.push(p)
+        i = i + 1
+    }
+}

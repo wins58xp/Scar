@@ -67,7 +67,7 @@ def main():
         cases.append((",", text_))
 
     with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "casos.txt"), "w", encoding="utf-8", newline="\n") as f:
+        with open(os.path.join(tmp, "cases.txt"), "w", encoding="utf-8", newline="\n") as f:
             for d, t in cases:
                 f.write(LETTER[d] + " " + hexa(t) + "\n")
         binary = os.path.join(tmp, "c")

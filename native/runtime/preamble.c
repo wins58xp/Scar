@@ -103,6 +103,12 @@ static inline __attribute__((unused)) int scar_lang_es(void) {
     }
     return v;
 }
+// scar build --fast: without the checks of integer overflow nor of indices (nor the
+// panic's chain of calls, tls.c); --wrap: only without the integer one (they wrap around).
+#ifdef SCAR_FAST
+#define SCAR_NO_INT_CHECK
+#define SCAR_NO_INDEX_CHECK
+#endif
 #define SCAR_TR(en, es) (scar_lang_es() ? (es) : (en))
 
 /* An environment variable by its English name. The previous Spanish one

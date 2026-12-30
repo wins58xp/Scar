@@ -31,42 +31,42 @@
 #
 # Dibuja con native/scarsdl.c (SDL2): el texto usa una fuente propia ya
 # rasterizada, no hace falta nada más instalado. Sin pantalla (la CI):
-# SDL_VIDEODRIVER=dummy, SCAR_SDL_MAX_FRAMES=N y SCAR_SDL_GUION=archivo con los
+# SDL_VIDEODRIVER=dummy, SCAR_SDL_MAX_FRAMES=N y SCAR_SDL_SCRIPT=archivo con los
 # clics y lo que se escribe en cada cuadro (ver scarsdl.c).
 #
 # Lo que empieza con `_` es interno del módulo.
 
 extern lib "scarsdl" in_process
 
-extern "C" fn scar_sdl_abrir(ancho: i32, alto: i32, titulo: str) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_cerrar() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_eventos() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_open(width: i32, height: i32, title: str) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_close() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_events() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_clear() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_set_clear_color(r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_present() -> i32 from "scarsdl"
 extern "C" fn scar_sdl_delay(ms: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_draw_rect_color(x: i32, y: i32, w: i32, h: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_borde(x: i32, y: i32, w: i32, h: i32, grosor: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_linea(x1: i32, y1: i32, x2: i32, y2: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_circulo(x: i32, y: i32, radio: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_text(x: i32, y: i32, s: str, tam: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_text_width(s: str, tam: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_text_height(tam: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_raton_x() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_raton_y() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_raton_abajo() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_raton_clic() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_raton_soltado() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_tecla(scancode: i32) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_escrito() -> str from "scarsdl"
+extern "C" fn scar_sdl_edge(x: i32, y: i32, w: i32, h: i32, thickness: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_line(x1: i32, y1: i32, x2: i32, y2: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_circle(x: i32, y: i32, radio: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text(x: i32, y: i32, s: str, size: i32, r: i32, g: i32, b: i32, a: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text_width(s: str, size: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_text_height(size: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_pointer_x() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_pointer_y() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_mouse_down() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_mouse_click() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_mouse_released() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_key(scancode: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_written() -> str from "scarsdl"
 extern "C" fn scar_sdl_mods() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_portapapeles() -> str from "scarsdl"
+extern "C" fn scar_sdl_clipboard() -> str from "scarsdl"
 extern "C" fn scar_sdl_copy(t: str) -> i32 from "scarsdl"
-extern "C" fn scar_sdl_rueda() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_recorte(x: i32, y: i32, w: i32, h: i32) -> i32 from "scarsdl"
+extern "C" fn scar_sdl_wheel() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_crop(x: i32, y: i32, w: i32, h: i32) -> i32 from "scarsdl"
 extern "C" fn scar_sdl_no_clip() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_ancho() -> i32 from "scarsdl"
-extern "C" fn scar_sdl_alto() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_width() -> i32 from "scarsdl"
+extern "C" fn scar_sdl_height() -> i32 from "scarsdl"
 
 # El estado de la interfaz: lo crea gui.window y se pasa a cada pieza.
 struct Ui {
@@ -134,11 +134,11 @@ struct List {
 # llenarse, la nueva reemplaza a la más vieja), cada una con una marca (lo
 # marcado se pinta de otro color: un disparo, una alarma).
 #   centrada = true:  alrededor de cero, con la escala del mayor |valor| visible
-#                     (una onda sísmica, un audio). Con `maximo` > 0, la
+#                     (una onda sísmica, un audio). Con `max_value` > 0, la
 #                     escala queda fija en ese valor (para que una onda que
 #                     se va llenando no cambie de tamaño).
-#   centrada = false: barras desde abajo, de 0 a `maximo` (lo de arriba se
-#                     recorta); `umbral` > 0 dibuja una línea en ese valor y lo
+#   centrada = false: barras desde abajo, de 0 a `max_value` (lo de arriba se
+#                     recorta); `threshold` > 0 dibuja una línea en ese valor y lo
 #                     que la pasa va en rojo (un nivel, una razón STA/LTA).
 struct Wave {
     cap: i32
@@ -187,28 +187,28 @@ struct Area {
 }
 
 # ---- tamaños -------------------------------------------------------------------
-fn _margen() -> i32 {
+fn _margin() -> i32 {
     return 16
 }
 
-fn _espacio() -> i32 {
+fn _space() -> i32 {
     return 10
 }
 
-fn _tam() -> i32 {
+fn _size() -> i32 {
     return 16
 }
 
-fn _tam_titulo() -> i32 {
+fn _title_size() -> i32 {
     return 28
 }
 
-fn _tam_chico() -> i32 {
+fn _small_size() -> i32 {
     return 13
 }
 
-fn _alto_pieza() -> i32 {
-    return scar_sdl_text_height(_tam()) + 14
+fn _piece_height() -> i32 {
+    return scar_sdl_text_height(_size()) + 14
 }
 
 # ---- colores -------------------------------------------------------------------
@@ -225,7 +225,7 @@ fn _b(c: i32) -> i32 {
 }
 
 # c mezclado con blanco (t > 0) o con negro (t < 0), t en centésimos
-fn _aclarar(c: i32, t: i32) -> i32 {
+fn _lighten(c: i32, t: i32) -> i32 {
     let mut r = _r(c)
     let mut g = _g(c)
     let mut b = _b(c)
@@ -249,11 +249,11 @@ fn color(r: i32, g: i32, b: i32) -> i32 {
 # gui.lighten(c, t) -> i32: c mezclado con blanco (t de 1 a 100) o con negro
 # (t de -1 a -100).
 fn lighten(c: i32, t: i32) -> i32 {
-    return _aclarar(c, max(-100, min(100, t)))
+    return _lighten(c, max(-100, min(100, t)))
 }
 
 # a mezclado con b: t centésimos de b
-fn _mezclar(a: i32, b: i32, t: i32) -> i32 {
+fn _mix(a: i32, b: i32, t: i32) -> i32 {
     let r = _r(a) + (_r(b) - _r(a)) * t / 100
     let g = _g(a) + (_g(b) - _g(a)) * t / 100
     let bl = _b(a) + (_b(b) - _b(a)) * t / 100
@@ -264,27 +264,27 @@ fn _rect(x: i32, y: i32, w: i32, h: i32, c: i32) {
     scar_sdl_draw_rect_color(x, y, w, h, _r(c), _g(c), _b(c), 255)
 }
 
-fn _borde(x: i32, y: i32, w: i32, h: i32, grosor: i32, c: i32) {
-    scar_sdl_borde(x, y, w, h, grosor, _r(c), _g(c), _b(c), 255)
+fn _edge(x: i32, y: i32, w: i32, h: i32, thickness: i32, c: i32) {
+    scar_sdl_edge(x, y, w, h, thickness, _r(c), _g(c), _b(c), 255)
 }
 
-fn _escribir(x: i32, y: i32, s: str, tam: i32, c: i32) -> i32 {
-    return scar_sdl_text(x, y, s, tam, _r(c), _g(c), _b(c), 255)
+fn _write(x: i32, y: i32, s: str, size: i32, c: i32) -> i32 {
+    return scar_sdl_text(x, y, s, size, _r(c), _g(c), _b(c), 255)
 }
 
 # ---- ventana y cuadros ---------------------------------------------------------
 
 # gui.window(titulo, ancho, alto): abre la ventana. Si no se puede (no hay
 # pantalla ni SDL2), es un panic con el motivo.
-fn window(titulo: str, ancho: i32, alto: i32) -> Ui {
-    if scar_sdl_abrir(ancho, alto, titulo) != 0 {
+fn window(title: str, width: i32, height: i32) -> Ui {
+    if scar_sdl_open(width, height, title) != 0 {
         panic("gui.window: no se pudo abrir la ventana (¿hay SDL2 y una pantalla?)")
     }
     let ui = Ui {
-        width: ancho, height: alto, opened: true, frame: 0,
-        x: _margen(), y: _margen(), in_row: false, row_x: 0, row_height: 0,
+        width: width, height: height, opened: true, frame: 0,
+        x: _margin(), y: _margin(), in_row: false, row_x: 0, row_height: 0,
         in_column: false, col_x: 0, col_width: 0, col_y0: 0, col_bottom: 0, clipped: false,
-        px: 0, py: 0, id: 0, active: -1, closed_tab: -1, modal: false, focus: -1, padding: _margen(), confirm_close: false, close_requested: false,
+        px: 0, py: 0, id: 0, active: -1, closed_tab: -1, modal: false, focus: -1, padding: _margin(), confirm_close: false, close_requested: false,
         c_bg: 0, c_panel: 0, c_text: 0, c_dim: 0, c_accent: 0, c_on_accent: 0, c_border: 0,
         c_ok: 0, c_warn: 0, c_bad: 0
     }
@@ -339,16 +339,16 @@ fn is_open(ui: Ui) -> bool {
     # apretado. Va antes de leer lo nuevo: si se borrara después, un clic
     # de verdad (apretar en un cuadro y soltar en otro) se perdía, porque al
     # empezar el cuadro del soltar la pieza ya no figuraba como apretada.
-    if scar_sdl_raton_soltado() == 1 {
+    if scar_sdl_mouse_released() == 1 {
         ui.active = -1
     }
-    let ev = scar_sdl_eventos()
+    let ev = scar_sdl_events()
     if ev == 2 and ui.confirm_close {
         # la persona apretó la X: el programa decide (gui.close_requested, gui.close)
         ui.close_requested = true
     } else {
         if ev != 0 {
-            scar_sdl_cerrar()
+            scar_sdl_close()
             ui.opened = false
             return false
         }
@@ -356,8 +356,8 @@ fn is_open(ui: Ui) -> bool {
     ui.frame = ui.frame + 1
     ui.modal = false
     # la persona pudo haber agrandado o achicado la ventana
-    let w = scar_sdl_ancho()
-    let h = scar_sdl_alto()
+    let w = scar_sdl_width()
+    let h = scar_sdl_height()
     if w > 0 and h > 0 {
         ui.width = w
         ui.height = h
@@ -403,7 +403,7 @@ fn cancel_close(ui: Ui) {
 fn close(ui: Ui) {
     if ui.opened {
         scar_sdl_present()
-        scar_sdl_cerrar()
+        scar_sdl_close()
         ui.opened = false
     }
 }
@@ -411,7 +411,7 @@ fn close(ui: Ui) {
 # ---- acomodo -------------------------------------------------------------------
 
 # Ubica una pieza de w x h: deja su esquina en ui.px / ui.py y corre el cursor.
-fn _lugar(ui: Ui, w: i32, h: i32) {
+fn _spot(ui: Ui, w: i32, h: i32) {
     if ui.clipped {
         scar_sdl_no_clip()
         ui.clipped = false
@@ -419,38 +419,38 @@ fn _lugar(ui: Ui, w: i32, h: i32) {
     if ui.in_row {
         ui.px = ui.row_x
         ui.py = ui.y
-        ui.row_x = ui.row_x + w + _espacio()
+        ui.row_x = ui.row_x + w + _space()
         ui.row_height = max(ui.row_height, h)
     } else {
         ui.px = ui.x
         ui.py = ui.y
-        ui.y = ui.y + h + _espacio()
+        ui.y = ui.y + h + _space()
     }
 }
 
-fn _nuevo_id(ui: Ui) -> i32 {
+fn _new_id(ui: Ui) -> i32 {
     ui.id = ui.id + 1
     return ui.id
 }
 
-fn _encima(x: i32, y: i32, w: i32, h: i32) -> bool {
-    let mx = scar_sdl_raton_x()
-    let my = scar_sdl_raton_y()
+fn _above(x: i32, y: i32, w: i32, h: i32) -> bool {
+    let mx = scar_sdl_pointer_x()
+    let my = scar_sdl_pointer_y()
     return mx >= x and mx < x + w and my >= y and my < y + h
 }
 
 # Clic completo sobre la pieza: se apretó encima y se soltó encima.
-fn _clic(ui: Ui, id: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
+fn _click(ui: Ui, id: i32, x: i32, y: i32, w: i32, h: i32) -> bool {
     if ui.modal {
         return false
     }
-    let encima = _encima(x, y, w, h)
-    if scar_sdl_raton_clic() == 1 and encima {
+    let above = _above(x, y, w, h)
+    if scar_sdl_mouse_click() == 1 and above {
         ui.active = id
     }
-    if scar_sdl_raton_soltado() == 1 and ui.active == id {
+    if scar_sdl_mouse_released() == 1 and ui.active == id {
         ui.active = -1
-        return encima
+        return above
     }
     return false
 }
@@ -465,13 +465,13 @@ fn row(ui: Ui) {
 fn end_row(ui: Ui) {
     if ui.in_row {
         ui.in_row = false
-        ui.y = ui.y + ui.row_height + _espacio()
+        ui.y = ui.y + ui.row_height + _space()
     }
 }
 
 # El borde derecho de donde van las piezas: el de la columna, o el de la
 # ventana menos el margen.
-fn _borde_derecho(ui: Ui) -> i32 {
+fn _right_edge(ui: Ui) -> i32 {
     if ui.in_column {
         return ui.col_x + ui.col_width
     }
@@ -480,27 +480,27 @@ fn _borde_derecho(ui: Ui) -> i32 {
 
 # El ancho que queda para la próxima pieza (lo que sobra de la fila, o el de
 # la columna o la ventana).
-fn _ancho_libre(ui: Ui) -> i32 {
+fn _free_width(ui: Ui) -> i32 {
     if ui.in_row {
-        return max(_borde_derecho(ui) - ui.row_x, 0)
+        return max(_right_edge(ui) - ui.row_x, 0)
     }
-    return max(_borde_derecho(ui) - ui.x, 0)
+    return max(_right_edge(ui) - ui.x, 0)
 }
 
 # gui.free_width(ui) -> i32: cuánto ancho queda para la próxima pieza.
 fn free_width(ui: Ui) -> i32 {
-    return _ancho_libre(ui)
+    return _free_width(ui)
 }
 
 # gui.column(ui, ancho): lo que sigue va en una columna de ese ancho (0 o
 # menos: todo lo que queda a la derecha). Otra gui.column empieza la
 # siguiente, a la derecha de esta y a la misma altura; gui.end_columns(ui)
 # vuelve a usar todo el ancho, debajo de la columna más larga.
-fn column(ui: Ui, ancho: i32) {
+fn column(ui: Ui, width: i32) {
     end_row(ui)
     if ui.in_column {
         ui.col_bottom = max(ui.col_bottom, ui.y)
-        ui.x = ui.col_x + ui.col_width + 2 * _espacio()
+        ui.x = ui.col_x + ui.col_width + 2 * _space()
         ui.y = ui.col_y0
     } else {
         ui.in_column = true
@@ -508,11 +508,11 @@ fn column(ui: Ui, ancho: i32) {
         ui.col_bottom = ui.y
     }
     ui.col_x = ui.x
-    let libre = max(ui.width - ui.padding - ui.x, 0)
-    if ancho <= 0 {
-        ui.col_width = libre
+    let free = max(ui.width - ui.padding - ui.x, 0)
+    if width <= 0 {
+        ui.col_width = free
     } else {
-        ui.col_width = min(ancho, libre)
+        ui.col_width = min(width, free)
     }
 }
 
@@ -527,58 +527,58 @@ fn end_columns(ui: Ui) {
 
 # gui.space(ui, px): un hueco vertical (o horizontal, en una fila).
 fn space(ui: Ui, px: i32) {
-    _lugar(ui, px, px - _espacio())
+    _spot(ui, px, px - _space())
 }
 
 # gui.separator(ui): una línea de lado a lado.
 fn separator(ui: Ui) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, 1)
+    let w = _free_width(ui)
+    _spot(ui, w, 1)
     _rect(ui.px, ui.py, w, 1, ui.c_border)
 }
 
 # ---- texto ---------------------------------------------------------------------
 
 fn label(ui: Ui, s: str) {
-    _lugar(ui, scar_sdl_text_width(s, _tam()), scar_sdl_text_height(_tam()))
-    _escribir(ui.px, ui.py, s, _tam(), ui.c_text)
+    _spot(ui, scar_sdl_text_width(s, _size()), scar_sdl_text_height(_size()))
+    _write(ui.px, ui.py, s, _size(), ui.c_text)
 }
 
 fn label_dim(ui: Ui, s: str) {
-    _lugar(ui, scar_sdl_text_width(s, _tam_chico()), scar_sdl_text_height(_tam_chico()))
-    _escribir(ui.px, ui.py, s, _tam_chico(), ui.c_dim)
+    _spot(ui, scar_sdl_text_width(s, _small_size()), scar_sdl_text_height(_small_size()))
+    _write(ui.px, ui.py, s, _small_size(), ui.c_dim)
 }
 
 fn heading(ui: Ui, s: str) {
-    _lugar(ui, scar_sdl_text_width(s, _tam_titulo()), scar_sdl_text_height(_tam_titulo()))
-    _escribir(ui.px, ui.py, s, _tam_titulo(), ui.c_text)
+    _spot(ui, scar_sdl_text_width(s, _title_size()), scar_sdl_text_height(_title_size()))
+    _write(ui.px, ui.py, s, _title_size(), ui.c_text)
 }
 
 # gui.subheading(ui, s): un texto más grande que el normal, más chico que el título.
 fn subheading(ui: Ui, s: str) {
-    _lugar(ui, scar_sdl_text_width(s, 20), scar_sdl_text_height(20))
-    _escribir(ui.px, ui.py, s, 20, ui.c_text)
+    _spot(ui, scar_sdl_text_width(s, 20), scar_sdl_text_height(20))
+    _write(ui.px, ui.py, s, 20, ui.c_text)
 }
 
 # gui.label_color(ui, s, color): un texto de otro color (gui.color(r, g, b),
 # o uno del tema: ui.c_ok, ui.c_warn, ui.c_bad, ui.c_accent...).
 fn label_color(ui: Ui, s: str, c: i32) {
-    _lugar(ui, scar_sdl_text_width(s, _tam()), scar_sdl_text_height(_tam()))
-    _escribir(ui.px, ui.py, s, _tam(), c)
+    _spot(ui, scar_sdl_text_width(s, _size()), scar_sdl_text_height(_size()))
+    _write(ui.px, ui.py, s, _size(), c)
 }
 
 # gui.badge(ui, s, color): el texto sobre un rectángulo de ese color (un
 # estado: "EN CALMA", "DISPARADO").
 fn badge(ui: Ui, s: str, c: i32) {
-    let w = scar_sdl_text_width(s, _tam_chico()) + 16
-    let h = scar_sdl_text_height(_tam_chico()) + 8
-    _lugar(ui, w, h)
+    let w = scar_sdl_text_width(s, _small_size()) + 16
+    let h = scar_sdl_text_height(_small_size()) + 8
+    _spot(ui, w, h)
     _rect(ui.px, ui.py, w, h, c)
-    _escribir(ui.px + 8, ui.py + 4, s, _tam_chico(), _sobre(c))
+    _write(ui.px + 8, ui.py + 4, s, _small_size(), _over(c))
 }
 
 # El texto que se lee sobre un fondo c: negro sobre lo claro, blanco sobre lo oscuro.
-fn _sobre(c: i32) -> i32 {
+fn _over(c: i32) -> i32 {
     if _r(c) * 299 + _g(c) * 587 + _b(c) * 114 > 150000 {
         return 1315860
     }
@@ -588,10 +588,10 @@ fn _sobre(c: i32) -> i32 {
 # gui.paragraph(ui, s): un texto largo, partido en líneas para que quepa en el
 # ancho que queda (entre palabras; "\n" corta la línea).
 fn paragraph(ui: Ui, s: str) {
-    let w = max(_ancho_libre(ui), 40)
-    let lineas: Vec<str> = vec_new()
-    let mut linea = ""
-    let mut palabra = ""
+    let w = max(_free_width(ui), 40)
+    let lines: Vec<str> = vec_new()
+    let mut line = ""
+    let mut word = ""
     let n = s.len()
     for i in 0..n + 1 {
         let mut c = "\n"
@@ -599,33 +599,33 @@ fn paragraph(ui: Ui, s: str) {
             c = s[i]
         }
         if c == " " or c == "\n" {
-            if palabra.len() > 0 {
-                let mut prueba = palabra
-                if linea.len() > 0 {
-                    prueba = linea + " " + palabra
+            if word.len() > 0 {
+                let mut test = word
+                if line.len() > 0 {
+                    test = line + " " + word
                 }
-                if linea.len() > 0 and scar_sdl_text_width(prueba, _tam()) > w {
-                    lineas.push(linea)
-                    linea = palabra
+                if line.len() > 0 and scar_sdl_text_width(test, _size()) > w {
+                    lines.push(line)
+                    line = word
                 } else {
-                    linea = prueba
+                    line = test
                 }
-                palabra = ""
+                word = ""
             }
-            if c == "\n" and (linea.len() > 0 or i < n) {
-                lineas.push(linea)
-                linea = ""
+            if c == "\n" and (line.len() > 0 or i < n) {
+                lines.push(line)
+                line = ""
             }
         } else {
-            palabra = palabra + c
+            word = word + c
         }
     }
-    let alto_linea = scar_sdl_text_height(_tam()) + 2
-    _lugar(ui, w, max(lineas.len(), 1) * alto_linea)
-    for k in 0..lineas.len() {
-        let mut o = lineas.get(k)
+    let line_height = scar_sdl_text_height(_size()) + 2
+    _spot(ui, w, max(lines.len(), 1) * line_height)
+    for k in 0..lines.len() {
+        let mut o = lines.get(k)
         while let Some(t) = o {
-            _escribir(ui.px, ui.py + k * alto_linea, t, _tam(), ui.c_text)
+            _write(ui.px, ui.py + k * line_height, t, _size(), ui.c_text)
             o = None
         }
     }
@@ -635,48 +635,48 @@ fn paragraph(ui: Ui, s: str) {
 
 # gui.button(ui, s) -> bool: true en el cuadro en que se le hizo clic.
 fn button(ui: Ui, s: str) -> bool {
-    let id = _nuevo_id(ui)
-    let w = scar_sdl_text_width(s, _tam()) + 32
-    let h = _alto_pieza()
-    _lugar(ui, w, h)
+    let id = _new_id(ui)
+    let w = scar_sdl_text_width(s, _size()) + 32
+    let h = _piece_height()
+    _spot(ui, w, h)
     let x = ui.px
     let y = ui.py
-    let hecho = _clic(ui, id, x, y, w, h)
+    let done = _click(ui, id, x, y, w, h)
     let mut c = ui.c_accent
     if ui.active == id {
-        c = _aclarar(c, -20)
+        c = _lighten(c, -20)
     } else {
-        if _encima(x, y, w, h) {
-            c = _aclarar(c, 15)
+        if _above(x, y, w, h) {
+            c = _lighten(c, 15)
         }
     }
     _rect(x, y, w, h, c)
-    _escribir(x + 16, y + 7, s, _tam(), ui.c_on_accent)
-    return hecho
+    _write(x + 16, y + 7, s, _size(), ui.c_on_accent)
+    return done
 }
 
 # gui.checkbox(ui, s, marcada) -> bool: la casilla con su texto; devuelve si
 # queda marcada (cambia con un clic en la casilla o en el texto).
-fn checkbox(ui: Ui, s: str, marcada: bool) -> bool {
-    let id = _nuevo_id(ui)
-    let lado = scar_sdl_text_height(_tam())
-    let w = lado + 8 + scar_sdl_text_width(s, _tam())
-    _lugar(ui, w, lado)
+fn checkbox(ui: Ui, s: str, marked: bool) -> bool {
+    let id = _new_id(ui)
+    let side = scar_sdl_text_height(_size())
+    let w = side + 8 + scar_sdl_text_width(s, _size())
+    _spot(ui, w, side)
     let x = ui.px
     let y = ui.py
-    let mut valor = marcada
-    if _clic(ui, id, x, y, w, lado) {
-        valor = not valor
+    let mut value = marked
+    if _click(ui, id, x, y, w, side) {
+        value = not value
     }
-    if valor {
-        _rect(x, y, lado, lado, ui.c_accent)
-        _rect(x + 5, y + 5, lado - 10, lado - 10, ui.c_on_accent)
+    if value {
+        _rect(x, y, side, side, ui.c_accent)
+        _rect(x + 5, y + 5, side - 10, side - 10, ui.c_on_accent)
     } else {
-        _rect(x, y, lado, lado, ui.c_panel)
-        _borde(x, y, lado, lado, 2, ui.c_border)
+        _rect(x, y, side, side, ui.c_panel)
+        _edge(x, y, side, side, 2, ui.c_border)
     }
-    _escribir(x + lado + 8, y, s, _tam(), ui.c_text)
-    return valor
+    _write(x + side + 8, y, s, _size(), ui.c_text)
+    return value
 }
 
 # gui.text_field(ui, etiqueta, valor) -> str: un campo de texto de una línea. Un
@@ -684,17 +684,17 @@ fn checkbox(ui: Ui, s: str, marcada: bool) -> bool {
 # letra, Enter o Esc lo sueltan (también un clic afuera). Ctrl+V pega el
 # portapapeles del sistema (en una línea), Ctrl+C copia el campo y Ctrl+X lo corta
 # (lo mismo en gui.text_field_wide). Devuelve el texto.
-fn text_field(ui: Ui, etiqueta: str, valor: str) -> str {
-    let id = _nuevo_id(ui)
-    let ancho_etiqueta = scar_sdl_text_width(etiqueta, _tam())
-    let w = ancho_etiqueta + 12 + 220
-    let h = _alto_pieza()
-    _lugar(ui, w, h)
+fn text_field(ui: Ui, label: str, value: str) -> str {
+    let id = _new_id(ui)
+    let label_width = scar_sdl_text_width(label, _size())
+    let w = label_width + 12 + 220
+    let h = _piece_height()
+    _spot(ui, w, h)
     let x = ui.px
     let y = ui.py
-    let cx = x + ancho_etiqueta + 12
-    if scar_sdl_raton_clic() == 1 {
-        if _encima(cx, y, 220, h) {
+    let cx = x + label_width + 12
+    if scar_sdl_mouse_click() == 1 {
+        if _above(cx, y, 220, h) {
             ui.focus = id
         } else {
             if ui.focus == id {
@@ -702,23 +702,23 @@ fn text_field(ui: Ui, etiqueta: str, valor: str) -> str {
             }
         }
     }
-    let mut t = valor
+    let mut t = value
     if ui.focus == id {
-        t = _teclas_campo(ui, t)
-        if scar_sdl_tecla(40) == 1 or scar_sdl_tecla(41) == 1 {
+        t = _field_keys(ui, t)
+        if scar_sdl_key(40) == 1 or scar_sdl_key(41) == 1 {
             ui.focus = -1
         }
     }
-    _escribir(x, y + 7, etiqueta, _tam(), ui.c_text)
+    _write(x, y + 7, label, _size(), ui.c_text)
     _rect(cx, y, 220, h, ui.c_panel)
-    let mut c_borde = ui.c_border
+    let mut c_edge = ui.c_border
     if ui.focus == id {
-        c_borde = ui.c_accent
+        c_edge = ui.c_accent
     }
-    _borde(cx, y, 220, h, 2, c_borde)
-    let usado = _escribir(cx + 8, y + 7, t, _tam(), ui.c_text)
+    _edge(cx, y, 220, h, 2, c_edge)
+    let used = _write(cx + 8, y + 7, t, _size(), ui.c_text)
     if ui.focus == id {
-        _rect(cx + 9 + usado, y + 6, 2, h - 12, ui.c_accent)
+        _rect(cx + 9 + used, y + 6, 2, h - 12, ui.c_accent)
     }
     return t
 }
@@ -727,24 +727,24 @@ fn text_field(ui: Ui, etiqueta: str, valor: str) -> str {
 # que queda; la etiqueta puede ser ""). Como gui.text_field, pero si el texto no cabe se ve el final, y la
 # tecla Enter no le saca el foco (se la deja al programa: `ui.focus == ui.id` justo después de
 # llamarlo dice que tiene el foco, y gui.key_raw(ui, 40) que se apretó Enter).
-fn text_field_wide(ui: Ui, etiqueta: str, valor: str, ancho: i32) -> str {
-    let id = _nuevo_id(ui)
+fn text_field_wide(ui: Ui, label: str, value: str, width: i32) -> str {
+    let id = _new_id(ui)
     let mut ae = 0
-    if len(etiqueta) > 0 {
-        ae = scar_sdl_text_width(etiqueta, _tam()) + 12
+    if len(label) > 0 {
+        ae = scar_sdl_text_width(label, _size()) + 12
     }
-    let mut w = ancho
+    let mut w = width
     if w <= 0 {
-        w = _ancho_libre(ui)
+        w = _free_width(ui)
     }
-    let h = _alto_pieza()
-    _lugar(ui, w, h)
+    let h = _piece_height()
+    _spot(ui, w, h)
     let x = ui.px
     let y = ui.py
     let cx = x + ae
     let cw = max(w - ae, 40)
-    if scar_sdl_raton_clic() == 1 {
-        if _encima(cx, y, cw, h) {
+    if scar_sdl_mouse_click() == 1 {
+        if _above(cx, y, cw, h) {
             ui.focus = id
         } else {
             if ui.focus == id {
@@ -752,33 +752,33 @@ fn text_field_wide(ui: Ui, etiqueta: str, valor: str, ancho: i32) -> str {
             }
         }
     }
-    let mut t = valor + ""
+    let mut t = value + ""
     if ui.focus == id {
-        t = _teclas_campo(ui, t)
-        if scar_sdl_tecla(41) == 1 {
+        t = _field_keys(ui, t)
+        if scar_sdl_key(41) == 1 {
             ui.focus = -1
         }
     }
-    if len(etiqueta) > 0 {
-        _escribir(x, y + 7, etiqueta, _tam(), ui.c_text)
+    if len(label) > 0 {
+        _write(x, y + 7, label, _size(), ui.c_text)
     }
     _rect(cx, y, cw, h, ui.c_panel)
-    let mut c_borde = ui.c_border
+    let mut c_edge = ui.c_border
     if ui.focus == id {
-        c_borde = ui.c_accent
+        c_edge = ui.c_accent
     }
-    _borde(cx, y, cw, h, 2, c_borde)
+    _edge(cx, y, cw, h, 2, c_edge)
     # lo que cabe: el final del texto
     let n = len(t)
     let mut visible = ""
     let mut i = n - 1
-    while i >= 0 and scar_sdl_text_width(visible, _tam()) < cw - 28 {
+    while i >= 0 and scar_sdl_text_width(visible, _size()) < cw - 28 {
         visible = t[i] + visible
         i = i - 1
     }
-    let usado = _escribir(cx + 8, y + 7, visible, _tam(), ui.c_text)
+    let used = _write(cx + 8, y + 7, visible, _size(), ui.c_text)
     if ui.focus == id {
-        _rect(cx + 9 + usado, y + 6, 2, h - 12, ui.c_accent)
+        _rect(cx + 9 + used, y + 6, 2, h - 12, ui.c_accent)
     }
     return t
 }
@@ -788,12 +788,12 @@ fn text_field_wide(ui: Ui, etiqueta: str, valor: str, ancho: i32) -> str {
 # de línea y tabulaciones pasan a espacios: el campo es de una línea), C copia el
 # campo entero y X lo corta. Con Ctrl apretado no se agrega lo tecleado, para que
 # Ctrl+V no deje también una "v".
-fn _teclas_campo(ui: Ui, valor: str) -> str {
-    let mut t = valor
+fn _field_keys(ui: Ui, value: str) -> str {
+    let mut t = value
     let ctrl = (scar_sdl_mods() & 2) != 0
     if ctrl {
         if key_raw(ui, 25) {
-            t = t + _una_linea(scar_sdl_portapapeles())
+            t = t + _one_line(scar_sdl_clipboard())
         }
         if key_raw(ui, 6) {
             scar_sdl_copy(t)
@@ -803,17 +803,17 @@ fn _teclas_campo(ui: Ui, valor: str) -> str {
             t = ""
         }
     } else {
-        t = t + scar_sdl_escrito()
+        t = t + scar_sdl_written()
     }
-    if scar_sdl_tecla(42) == 1 {
-        t = _sin_ultima(t)
+    if scar_sdl_key(42) == 1 {
+        t = _no_last(t)
     }
     return t
 }
 
 # el texto con los saltos de línea y tabulaciones cambiados por espacios, sin
 # espacios al final
-fn _una_linea(s: str) -> str {
+fn _one_line(s: str) -> str {
     let mut r = ""
     let n = len(s)
     let mut i = 0
@@ -827,12 +827,12 @@ fn _una_linea(s: str) -> str {
         i = i + 1
     }
     while len(r) > 0 and r[len(r) - 1] == " " {
-        r = _sin_ultima(r)
+        r = _no_last(r)
     }
     return r
 }
 
-fn _sin_ultima(s: str) -> str {
+fn _no_last(s: str) -> str {
     let mut r = ""
     let n = s.len()
     for i in 0..n - 1 {
@@ -843,156 +843,156 @@ fn _sin_ultima(s: str) -> str {
 
 # gui.slider(ui, etiqueta, valor, min, max) -> f64: arrastrando la
 # perilla (o con un clic en la barra) el valor va de min a max.
-fn slider(ui: Ui, etiqueta: str, valor: f64, min_v: f64, max_v: f64) -> f64 {
-    let id = _nuevo_id(ui)
-    let ancho_etiqueta = scar_sdl_text_width(etiqueta, _tam())
-    let barra = 220
-    let h = _alto_pieza()
-    _lugar(ui, ancho_etiqueta + 12 + barra, h)
+fn slider(ui: Ui, label: str, value: f64, min_v: f64, max_v: f64) -> f64 {
+    let id = _new_id(ui)
+    let label_width = scar_sdl_text_width(label, _size())
+    let bar = 220
+    let h = _piece_height()
+    _spot(ui, label_width + 12 + bar, h)
     let x = ui.px
     let y = ui.py
-    let bx = x + ancho_etiqueta + 12
-    if scar_sdl_raton_clic() == 1 and _encima(bx - 6, y, barra + 12, h) {
+    let bx = x + label_width + 12
+    if scar_sdl_mouse_click() == 1 and _above(bx - 6, y, bar + 12, h) {
         ui.active = id
     }
-    let mut v = valor
-    if ui.active == id and (scar_sdl_raton_abajo() == 1 or scar_sdl_raton_soltado() == 1) {
-        let f = to_f64(min(max(scar_sdl_raton_x() - bx, 0), barra)) / to_f64(barra)
+    let mut v = value
+    if ui.active == id and (scar_sdl_mouse_down() == 1 or scar_sdl_mouse_released() == 1) {
+        let f = to_f64(min(max(scar_sdl_pointer_x() - bx, 0), bar)) / to_f64(bar)
         v = min_v + f * (max_v - min_v)
     }
-    if ui.active == id and scar_sdl_raton_soltado() == 1 {
+    if ui.active == id and scar_sdl_mouse_released() == 1 {
         ui.active = -1
     }
     let mut f = 0.0
     if max_v > min_v {
         f = max(0.0, min(1.0, (v - min_v) / (max_v - min_v)))
     }
-    _escribir(x, y + 7, etiqueta, _tam(), ui.c_text)
-    let medio = y + h / 2
-    _rect(bx, medio - 3, barra, 6, ui.c_border)
-    let px = bx + to_i32(f * to_f64(barra))
-    _rect(bx, medio - 3, px - bx, 6, ui.c_accent)
-    scar_sdl_circulo(px, medio, 9, _r(ui.c_accent), _g(ui.c_accent), _b(ui.c_accent), 255)
+    _write(x, y + 7, label, _size(), ui.c_text)
+    let middle = y + h / 2
+    _rect(bx, middle - 3, bar, 6, ui.c_border)
+    let px = bx + to_i32(f * to_f64(bar))
+    _rect(bx, middle - 3, px - bx, 6, ui.c_accent)
+    scar_sdl_circle(px, middle, 9, _r(ui.c_accent), _g(ui.c_accent), _b(ui.c_accent), 255)
     return v
 }
 
 # gui.radio(ui, "Rojo|Verde|Azul", elegida) -> i32: una de varias, lado a
 # lado; devuelve la elegida (0 la primera).
-fn radio(ui: Ui, lista: str, elegida: i32) -> i32 {
-    let mut nueva = elegida
-    let n = _partes(lista)
-    let mut alto = _alto_pieza()
-    let mut ancho = 0
+fn radio(ui: Ui, list: str, chosen: i32) -> i32 {
+    let mut new = chosen
+    let n = _parts(list)
+    let mut height = _piece_height()
+    let mut width = 0
     for k in 0..n {
-        ancho = ancho + scar_sdl_text_width(_parte(lista, k), _tam()) + 24
+        width = width + scar_sdl_text_width(_part(list, k), _size()) + 24
     }
-    _lugar(ui, ancho, alto)
+    _spot(ui, width, height)
     let y = ui.py
     # primero los clics, después el dibujo: así se ve marcada solo la nueva
-    let primero = ui.id + 1
+    let first = ui.id + 1
     let mut x = ui.px
     for k in 0..n {
-        let id = _nuevo_id(ui)
-        let w = scar_sdl_text_width(_parte(lista, k), _tam()) + 24
-        if _clic(ui, id, x, y, w, alto) {
-            nueva = k
+        let id = _new_id(ui)
+        let w = scar_sdl_text_width(_part(list, k), _size()) + 24
+        if _click(ui, id, x, y, w, height) {
+            new = k
         }
         x = x + w
     }
     x = ui.px
     for k in 0..n {
-        let s = _parte(lista, k)
-        let w = scar_sdl_text_width(s, _tam()) + 24
-        if k == nueva {
-            _rect(x, y, w, alto, ui.c_accent)
-            _escribir(x + 12, y + 7, s, _tam(), ui.c_on_accent)
+        let s = _part(list, k)
+        let w = scar_sdl_text_width(s, _size()) + 24
+        if k == new {
+            _rect(x, y, w, height, ui.c_accent)
+            _write(x + 12, y + 7, s, _size(), ui.c_on_accent)
         } else {
-            _rect(x, y, w, alto, ui.c_panel)
-            _borde(x, y, w, alto, 1, ui.c_border)
-            _escribir(x + 12, y + 7, s, _tam(), ui.c_text)
+            _rect(x, y, w, height, ui.c_panel)
+            _edge(x, y, w, height, 1, ui.c_border)
+            _write(x + 12, y + 7, s, _size(), ui.c_text)
         }
         x = x + w
     }
-    return nueva
+    return new
 }
 
 # gui.tabs(ui, "Uno|Dos|Tres", elegida) -> i32: una barra de pestañas de
 # lado a lado; devuelve la elegida (0 la primera). Lo que se muestra debajo lo
 # decide el programa según ese número.
-fn tabs(ui: Ui, lista: str, elegida: i32) -> i32 {
-    return _pestanas(ui, lista, elegida, false)
+fn tabs(ui: Ui, list: str, chosen: i32) -> i32 {
+    return _tabs(ui, list, chosen, false)
 }
 
 # gui.closable_tabs(ui, "Uno|Dos|Tres", elegida) -> i32: lo mismo, pero cada pestaña
 # trae una "x" a la derecha. Si se hace clic en una x, no cambia la elegida: se avisa con
 # gui.closed_tab(ui), que da el número de la pestaña (o -1 si no se cerró ninguna en
 # este cuadro). Quitarla de la lista es cosa del programa.
-fn closable_tabs(ui: Ui, lista: str, elegida: i32) -> i32 {
-    return _pestanas(ui, lista, elegida, true)
+fn closable_tabs(ui: Ui, list: str, chosen: i32) -> i32 {
+    return _tabs(ui, list, chosen, true)
 }
 
 fn closed_tab(ui: Ui) -> i32 {
     return ui.closed_tab
 }
 
-fn _pestanas(ui: Ui, lista: str, elegida: i32, cerrable: bool) -> i32 {
-    let mut nueva = elegida
+fn _tabs(ui: Ui, list: str, chosen: i32, closable: bool) -> i32 {
+    let mut new = chosen
     ui.closed_tab = -1
-    let n = _partes(lista)
-    let w_total = _ancho_libre(ui)
-    let alto = _alto_pieza() + 4
-    _lugar(ui, w_total, alto)
+    let n = _parts(list)
+    let w_total = _free_width(ui)
+    let height = _piece_height() + 4
+    _spot(ui, w_total, height)
     let y = ui.py
     let mut x = ui.px
     let mut extra = 0
-    if cerrable {
+    if closable {
         extra = 24
     }
     for k in 0..n {
-        let id = _nuevo_id(ui)
-        let w = scar_sdl_text_width(_parte(lista, k), _tam()) + 32 + extra
-        if cerrable {
-            let idx = _nuevo_id(ui)
-            if _clic(ui, idx, x + w - 26, y, 26, alto) {
+        let id = _new_id(ui)
+        let w = scar_sdl_text_width(_part(list, k), _size()) + 32 + extra
+        if closable {
+            let idx = _new_id(ui)
+            if _click(ui, idx, x + w - 26, y, 26, height) {
                 ui.closed_tab = k
             }
-            if _clic(ui, id, x, y, w - 26, alto) {
-                nueva = k
+            if _click(ui, id, x, y, w - 26, height) {
+                new = k
             }
         } else {
-            if _clic(ui, id, x, y, w, alto) {
-                nueva = k
+            if _click(ui, id, x, y, w, height) {
+                new = k
             }
         }
         x = x + w
     }
-    _rect(ui.px, y + alto - 1, w_total, 1, ui.c_border)
+    _rect(ui.px, y + height - 1, w_total, 1, ui.c_border)
     x = ui.px
     for k in 0..n {
-        let s = _parte(lista, k)
-        let w = scar_sdl_text_width(s, _tam()) + 32 + extra
-        if k == nueva {
-            _rect(x, y, w, alto, ui.c_panel)
-            _rect(x, y + alto - 3, w, 3, ui.c_accent)
-            _escribir(x + 16, y + 9, s, _tam(), ui.c_accent)
+        let s = _part(list, k)
+        let w = scar_sdl_text_width(s, _size()) + 32 + extra
+        if k == new {
+            _rect(x, y, w, height, ui.c_panel)
+            _rect(x, y + height - 3, w, 3, ui.c_accent)
+            _write(x + 16, y + 9, s, _size(), ui.c_accent)
         } else {
             let mut c = ui.c_dim
-            if _encima(x, y, w, alto) {
+            if _above(x, y, w, height) {
                 c = ui.c_text
             }
-            _escribir(x + 16, y + 9, s, _tam(), c)
+            _write(x + 16, y + 9, s, _size(), c)
         }
-        if cerrable {
+        if closable {
             let mut cx = ui.c_dim
-            if _encima(x + w - 26, y, 26, alto) {
+            if _above(x + w - 26, y, 26, height) {
                 cx = ui.c_accent
-                _rect(x + w - 24, y + 6, 20, alto - 12, ui.c_border)
+                _rect(x + w - 24, y + 6, 20, height - 12, ui.c_border)
             }
-            _escribir(x + w - 20, y + 9, "x", _tam(), cx)
+            _write(x + w - 20, y + 9, "x", _size(), cx)
         }
         x = x + w
     }
-    return nueva
+    return new
 }
 
 # ---- barra de menús ---------------------------------------------------------------------------------
@@ -1028,26 +1028,26 @@ fn menu_new() -> Menu {
     return Menu { titles: vec_new(), items: vec_new(), open_index: -1, tx: vec_new(), tw: vec_new(), base: 0 }
 }
 
-fn menu_add(m: Menu, titulo: str, opciones: str) {
-    m.titles.push(titulo)
-    m.items.push(opciones)
+fn menu_add(m: Menu, title: str, options: str) {
+    m.titles.push(title)
+    m.items.push(options)
     m.tx.push(0)
     m.tw.push(0)
 }
 
-fn menu_of(codigo: i32) -> i32 {
-    return codigo / 1000
+fn menu_of(code: i32) -> i32 {
+    return code / 1000
 }
 
-fn item_of(codigo: i32) -> i32 {
-    return codigo % 1000
+fn item_of(code: i32) -> i32 {
+    return code % 1000
 }
 
 fn menu_close(m: Menu) {
     m.open_index = -1
 }
 
-fn _menu_titulo(m: Menu, k: i32) -> str {
+fn _title_menu(m: Menu, k: i32) -> str {
     let mut r = ""
     let mut o = m.titles.get(k)
     while let Some(e) = o {
@@ -1057,7 +1057,7 @@ fn _menu_titulo(m: Menu, k: i32) -> str {
     return r
 }
 
-fn _menu_opciones(m: Menu, k: i32) -> str {
+fn _options_menu(m: Menu, k: i32) -> str {
     let mut r = ""
     let mut o = m.items.get(k)
     while let Some(e) = o {
@@ -1076,50 +1076,50 @@ fn _pos_tilde(s: str) -> i32 {
     return 0 - 1
 }
 
-fn _tramo(s: str, desde: i32, hasta: i32) -> str {
+fn _stretch(s: str, start_at: i32, until: i32) -> str {
     let mut r = ""
-    for i in desde..hasta {
+    for i in start_at..until {
         r = r + s[i]
     }
     return r
 }
 
-fn _opcion_texto(s: str) -> str {
+fn _text_option(s: str) -> str {
     let p = _pos_tilde(s)
     if p < 0 {
         return s + ""
     }
-    return _tramo(s, 0, p)
+    return _stretch(s, 0, p)
 }
 
-fn _opcion_atajo(s: str) -> str {
+fn _shortcut_option(s: str) -> str {
     let p = _pos_tilde(s)
     if p < 0 {
         return ""
     }
-    return _tramo(s, p + 1, s.len())
+    return _stretch(s, p + 1, s.len())
 }
 
 # La barra: una tira del ancho de la ventana con los títulos. Va antes que las demás piezas.
 fn menu_bar(ui: Ui, m: Menu) {
     let n = m.titles.len()
-    let w_total = _ancho_libre(ui)
-    let alto = _alto_pieza() + 4
-    _lugar(ui, w_total, alto)
+    let w_total = _free_width(ui)
+    let height = _piece_height() + 4
+    _spot(ui, w_total, height)
     let y = ui.py
     let x0 = ui.px
-    _rect(x0, y, w_total, alto, _aclarar(ui.c_panel, 0 - 4))
-    _rect(x0, y + alto - 1, w_total, 1, ui.c_border)
-    let clic = scar_sdl_raton_clic() == 1
+    _rect(x0, y, w_total, height, _lighten(ui.c_panel, 0 - 4))
+    _rect(x0, y + height - 1, w_total, 1, ui.c_border)
+    let click = scar_sdl_mouse_click() == 1
     let mut x = x0
-    let mut sobre_titulo = false
+    let mut title_over = false
     for k in 0..n {
-        let w = scar_sdl_text_width(_menu_titulo(m, k), _tam()) + 26
+        let w = scar_sdl_text_width(_title_menu(m, k), _size()) + 26
         m.tx.set(k, x)
         m.tw.set(k, w)
-        if _encima(x, y, w, alto) {
-            sobre_titulo = true
-            if clic {
+        if _above(x, y, w, height) {
+            title_over = true
+            if click {
                 if m.open_index == k {
                     m.open_index = 0 - 1
                 } else {
@@ -1133,25 +1133,25 @@ fn menu_bar(ui: Ui, m: Menu) {
         }
         x = x + w
     }
-    if clic and not sobre_titulo and _encima(x0, y, w_total, alto) {
+    if click and not title_over and _above(x0, y, w_total, height) {
         m.open_index = 0 - 1
     }
     x = x0
     for k in 0..n {
-        let t = _menu_titulo(m, k)
+        let t = _title_menu(m, k)
         let w = m.tw.get(k).unwrap_or(0)
         if m.open_index == k {
-            _rect(x, y, w, alto, ui.c_accent)
-            _escribir(x + 13, y + 9, t, _tam(), ui.c_on_accent)
+            _rect(x, y, w, height, ui.c_accent)
+            _write(x + 13, y + 9, t, _size(), ui.c_on_accent)
         } else {
-            if _encima(x, y, w, alto) {
-                _rect(x, y, w, alto, _aclarar(ui.c_panel, 10))
+            if _above(x, y, w, height) {
+                _rect(x, y, w, height, _lighten(ui.c_panel, 10))
             }
-            _escribir(x + 13, y + 9, t, _tam(), ui.c_text)
+            _write(x + 13, y + 9, t, _size(), ui.c_text)
         }
         x = x + w
     }
-    m.base = y + alto
+    m.base = y + height
     ui.modal = m.open_index >= 0
 }
 
@@ -1161,28 +1161,28 @@ fn menu_dropdown(ui: Ui, m: Menu) -> i32 {
     if m.open_index < 0 {
         return 0 - 1
     }
-    if scar_sdl_tecla(41) == 1 {
+    if scar_sdl_key(41) == 1 {
         m.open_index = 0 - 1
         return 0 - 1
     }
     scar_sdl_no_clip()
     ui.clipped = false
     let k = m.open_index
-    let opc = _menu_opciones(m, k)
-    let n = _partes(opc)
-    let fh = scar_sdl_text_height(_tam()) + 10
-    let alto_sep = 11
+    let opc = _options_menu(m, k)
+    let n = _parts(opc)
+    let fh = scar_sdl_text_height(_size()) + 10
+    let height_sep = 11
     let mut wt = 0
     let mut wa = 0
-    let mut alto = 8
+    let mut height = 8
     for i in 0..n {
-        let p = _parte(opc, i)
+        let p = _part(opc, i)
         if p == "-" {
-            alto = alto + alto_sep
+            height = height + height_sep
         } else {
-            wt = max(wt, scar_sdl_text_width(_opcion_texto(p), _tam()))
-            wa = max(wa, scar_sdl_text_width(_opcion_atajo(p), _tam()))
-            alto = alto + fh
+            wt = max(wt, scar_sdl_text_width(_text_option(p), _size()))
+            wa = max(wa, scar_sdl_text_width(_shortcut_option(p), _size()))
+            height = height + fh
         }
     }
     let mut w = wt + 36
@@ -1192,20 +1192,20 @@ fn menu_dropdown(ui: Ui, m: Menu) -> i32 {
     w = max(w, 150)
     let x = max(0, min(m.tx.get(k).unwrap_or(0), ui.width - w))
     let y = m.base
-    _rect(x + 3, y + 3, w, alto, _aclarar(ui.c_bg, 0 - 40))
-    _rect(x, y, w, alto, _aclarar(ui.c_panel, 6))
-    _borde(x, y, w, alto, 1, ui.c_border)
-    let mx = scar_sdl_raton_x()
-    let my = scar_sdl_raton_y()
-    let clic = scar_sdl_raton_clic() == 1
-    let adentro = _encima(x, y, w, alto)
-    let mut elegido = 0 - 1
+    _rect(x + 3, y + 3, w, height, _lighten(ui.c_bg, 0 - 40))
+    _rect(x, y, w, height, _lighten(ui.c_panel, 6))
+    _edge(x, y, w, height, 1, ui.c_border)
+    let mx = scar_sdl_pointer_x()
+    let my = scar_sdl_pointer_y()
+    let click = scar_sdl_mouse_click() == 1
+    let inside = _above(x, y, w, height)
+    let mut chosen = 0 - 1
     let mut fy = y + 4
     for i in 0..n {
-        let p = _parte(opc, i)
+        let p = _part(opc, i)
         if p == "-" {
             _rect(x + 8, fy + 5, w - 16, 1, ui.c_border)
-            fy = fy + alto_sep
+            fy = fy + height_sep
         } else {
             let mut ct = ui.c_text
             let mut ca = ui.c_dim
@@ -1213,23 +1213,23 @@ fn menu_dropdown(ui: Ui, m: Menu) -> i32 {
                 _rect(x + 3, fy, w - 6, fh, ui.c_accent)
                 ct = ui.c_on_accent
                 ca = ui.c_on_accent
-                if clic {
-                    elegido = k * 1000 + i
+                if click {
+                    chosen = k * 1000 + i
                 }
             }
-            _escribir(x + 16, fy + 5, _opcion_texto(p), _tam(), ct)
-            let at = _opcion_atajo(p)
+            _write(x + 16, fy + 5, _text_option(p), _size(), ct)
+            let at = _shortcut_option(p)
             if at.len() > 0 {
-                _escribir(x + w - 14 - scar_sdl_text_width(at, _tam()), fy + 5, at, _tam(), ca)
+                _write(x + w - 14 - scar_sdl_text_width(at, _size()), fy + 5, at, _size(), ca)
             }
             fy = fy + fh
         }
     }
-    if elegido >= 0 {
+    if chosen >= 0 {
         m.open_index = 0 - 1
-        return elegido
+        return chosen
     }
-    if clic and not adentro and my >= m.base {
+    if click and not inside and my >= m.base {
         m.open_index = 0 - 1
     }
     return 0 - 1
@@ -1249,91 +1249,91 @@ fn list_clear(l: List) {
     l.items = vec_new()
 }
 
-# gui.list_box(ui, lista, elegida, filas) -> i32: una lista de `filas` de alto
+# gui.list_box(ui, lista, elegida, filas) -> i32: una lista de `rows` de alto
 # donde se elige una con un clic; devuelve la elegida (-1: ninguna). Si hay
 # más de las que caben, se recorre con la rueda del ratón o con la barra de la
 # derecha (un clic o arrastrándola).
-fn list_box(ui: Ui, l: List, elegida: i32, filas: i32) -> i32 {
+fn list_box(ui: Ui, l: List, chosen: i32, rows: i32) -> i32 {
     let n = l.items.len()
-    let w = _ancho_libre(ui)
-    let fh = scar_sdl_text_height(_tam()) + 10
-    let visibles = max(filas, 1)
-    let h = visibles * fh
-    _lugar(ui, w, h)
+    let w = _free_width(ui)
+    let fh = scar_sdl_text_height(_size()) + 10
+    let visible = max(rows, 1)
+    let h = visible * fh
+    _spot(ui, w, h)
     let x = ui.px
     let y = ui.py
-    if _encima(x, y, w, h) {
-        l.offset = l.offset - 3 * scar_sdl_rueda()
+    if _above(x, y, w, h) {
+        l.offset = l.offset - 3 * scar_sdl_wheel()
     }
     # la barra: una columna de 12 píxeles a la derecha; un clic o arrastrarla lleva la vista hasta ahí
-    let mut ancho_filas = w
-    if n > visibles {
-        ancho_filas = w - 12
-        let bh = max(h * visibles / n, 24)
-        if scar_sdl_raton_clic() == 1 and _encima(x + w - 12, y, 12, h) {
+    let mut rows_width = w
+    if n > visible {
+        rows_width = w - 12
+        let bh = max(h * visible / n, 24)
+        if scar_sdl_mouse_click() == 1 and _above(x + w - 12, y, 12, h) {
             l.dragging = true
         }
-        if l.dragging and scar_sdl_raton_abajo() == 1 {
-            let recorrido = max(h - bh, 1)
-            let pos = max(0, min(scar_sdl_raton_y() - y - bh / 2, recorrido))
-            l.offset = (pos * (n - visibles) + recorrido / 2) / recorrido
+        if l.dragging and scar_sdl_mouse_down() == 1 {
+            let traveled = max(h - bh, 1)
+            let pos = max(0, min(scar_sdl_pointer_y() - y - bh / 2, traveled))
+            l.offset = (pos * (n - visible) + traveled / 2) / traveled
         }
     }
-    if scar_sdl_raton_abajo() == 0 {
+    if scar_sdl_mouse_down() == 0 {
         l.dragging = false
     }
-    l.offset = max(0, min(l.offset, n - visibles))
-    let mut nueva = elegida
-    if nueva >= n {
-        nueva = -1
+    l.offset = max(0, min(l.offset, n - visible))
+    let mut new = chosen
+    if new >= n {
+        new = -1
     }
-    for r in 0..visibles {
-        let id = _nuevo_id(ui)
+    for r in 0..visible {
+        let id = _new_id(ui)
         let k = l.offset + r
-        if k < n and _clic(ui, id, x, y + r * fh, ancho_filas, fh) {
-            nueva = k
+        if k < n and _click(ui, id, x, y + r * fh, rows_width, fh) {
+            new = k
         }
     }
     _rect(x, y, w, h, ui.c_panel)
-    scar_sdl_recorte(x, y, w, h)
-    for r in 0..visibles {
+    scar_sdl_crop(x, y, w, h)
+    for r in 0..visible {
         let k = l.offset + r
         if k < n {
             let fy = y + r * fh
             let mut c = ui.c_text
-            if k == nueva {
-                _rect(x, fy, ancho_filas, fh, ui.c_accent)
+            if k == new {
+                _rect(x, fy, rows_width, fh, ui.c_accent)
                 c = ui.c_on_accent
             } else {
-                if _encima(x, fy, ancho_filas, fh) {
-                    _rect(x, fy, ancho_filas, fh, _aclarar(ui.c_panel, -6))
+                if _above(x, fy, rows_width, fh) {
+                    _rect(x, fy, rows_width, fh, _lighten(ui.c_panel, -6))
                 }
             }
             let mut o = l.items.get(k)
             while let Some(t) = o {
-                _escribir(x + 10, fy + 5, t, _tam(), c)
+                _write(x + 10, fy + 5, t, _size(), c)
                 o = None
             }
         }
     }
     scar_sdl_no_clip()
-    if n > visibles {
+    if n > visible {
         # la barra de desplazamiento: dónde está lo visible en el total
-        let bh = max(h * visibles / n, 24)
-        let by = y + (h - bh) * l.offset / max(n - visibles, 1)
-        _rect(x + w - 12, y, 12, h, _aclarar(ui.c_panel, -8))
+        let bh = max(h * visible / n, 24)
+        let by = y + (h - bh) * l.offset / max(n - visible, 1)
+        _rect(x + w - 12, y, 12, h, _lighten(ui.c_panel, -8))
         let mut cb = ui.c_border
-        if l.dragging or _encima(x + w - 12, y, 12, h) {
+        if l.dragging or _above(x + w - 12, y, 12, h) {
             cb = ui.c_dim
         }
         _rect(x + w - 10, by + 1, 8, bh - 2, cb)
     }
-    _borde(x, y, w, h, 1, ui.c_border)
-    return nueva
+    _edge(x, y, w, h, 1, ui.c_border)
+    return new
 }
 
 # cuántas partes separadas por '|' tiene s
-fn _partes(s: str) -> i32 {
+fn _parts(s: str) -> i32 {
     let mut n = 1
     for i in 0..s.len() {
         if s[i] == "|" {
@@ -1344,15 +1344,15 @@ fn _partes(s: str) -> i32 {
 }
 
 # la parte k (desde 0) de s separada por '|'
-fn _parte(s: str, k: i32) -> str {
-    let mut actual = 0
+fn _part(s: str, k: i32) -> str {
+    let mut current = 0
     let mut r = ""
     for i in 0..s.len() {
         let c = s[i]
         if c == "|" {
-            actual = actual + 1
+            current = current + 1
         } else {
-            if actual == k {
+            if current == k {
                 r = r + c
             }
         }
@@ -1361,10 +1361,10 @@ fn _parte(s: str, k: i32) -> str {
 }
 
 # gui.progress_bar(ui, fraccion): una barra llena de 0.0 a 1.0.
-fn progress_bar(ui: Ui, fraccion: f64) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, 12)
-    let f = max(0.0, min(1.0, fraccion))
+fn progress_bar(ui: Ui, fraction: f64) {
+    let w = _free_width(ui)
+    _spot(ui, w, 12)
+    let f = max(0.0, min(1.0, fraction))
     _rect(ui.px, ui.py, w, 12, ui.c_border)
     _rect(ui.px, ui.py, to_i32(f * to_f64(w)), 12, ui.c_accent)
 }
@@ -1374,29 +1374,29 @@ fn progress_bar(ui: Ui, fraccion: f64) {
 # gui.decimals(x, n) -> str: x con n decimales, redondeado ("3.14" para pi y 2).
 # Para mostrar un f64 sin todos sus dígitos (to_str(x) los muestra todos).
 fn decimals(x: f64, n: i32) -> str {
-    let mut escala = 1.0
+    let mut scale = 1.0
     for i in 0..n {
-        escala = escala * 10.0
+        scale = scale * 10.0
     }
     let mut v = x
-    let mut signo = ""
+    let mut sign = ""
     if v < 0.0 {
-        signo = "-"
+        sign = "-"
         v = 0.0 - v
     }
-    let entero = to_i64(floor(v * escala + 0.5))
-    if entero == 0 {
-        signo = ""          # -0.001 con 2 decimales es "0.00", no "-0.00"
+    let integer = to_i64(floor(v * scale + 0.5))
+    if integer == 0 {
+        sign = ""          # -0.001 con 2 decimales es "0.00", no "-0.00"
     }
     if n <= 0 {
-        return signo + to_str(entero)
+        return sign + to_str(integer)
     }
-    let pot = to_i64(escala)
-    let mut frac = to_str(entero % pot)
+    let pot = to_i64(scale)
+    let mut frac = to_str(integer % pot)
     while frac.len() < n {
         frac = "0" + frac
     }
-    return signo + to_str(entero / pot) + "." + frac
+    return sign + to_str(integer / pot) + "." + frac
 }
 
 # ---- gráficos ------------------------------------------------------------------
@@ -1410,7 +1410,7 @@ fn series_add(s: Series, v: f64) {
     s.values.push(v)
 }
 
-fn _maximo(s: Series) -> f64 {
+fn _max(s: Series) -> f64 {
     let mut m = 0.0
     for i in 0..s.values.len() {
         m = max(m, s.values.get(i).unwrap_or(0.0))
@@ -1419,34 +1419,34 @@ fn _maximo(s: Series) -> f64 {
 }
 
 # gui.bar_chart(ui, serie, alto): una barra por valor (los negativos cuentan como 0).
-fn bar_chart(ui: Ui, s: Series, alto: i32) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, alto)
+fn bar_chart(ui: Ui, s: Series, height: i32) {
+    let w = _free_width(ui)
+    _spot(ui, w, height)
     let x = ui.px
     let y = ui.py
-    _rect(x, y, w, alto, ui.c_panel)
-    _borde(x, y, w, alto, 1, ui.c_border)
+    _rect(x, y, w, height, ui.c_panel)
+    _edge(x, y, w, height, 1, ui.c_border)
     let n = s.values.len()
-    let m = _maximo(s)
+    let m = _max(s)
     if n == 0 or m <= 0.0 {
         return
     }
-    let paso = (w - 8) / n
+    let step = (w - 8) / n
     for i in 0..n {
         let v = max(0.0, s.values.get(i).unwrap_or(0.0))
-        let hb = to_i32(v / m * to_f64(alto - 8))
-        _rect(x + 4 + i * paso + 1, y + alto - 4 - hb, max(paso - 2, 1), hb, ui.c_accent)
+        let hb = to_i32(v / m * to_f64(height - 8))
+        _rect(x + 4 + i * step + 1, y + height - 4 - hb, max(step - 2, 1), hb, ui.c_accent)
     }
 }
 
 # gui.line_chart(ui, serie, alto): los valores unidos por líneas.
-fn line_chart(ui: Ui, s: Series, alto: i32) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, alto)
+fn line_chart(ui: Ui, s: Series, height: i32) {
+    let w = _free_width(ui)
+    _spot(ui, w, height)
     let x = ui.px
     let y = ui.py
-    _rect(x, y, w, alto, ui.c_panel)
-    _borde(x, y, w, alto, 1, ui.c_border)
+    _rect(x, y, w, height, ui.c_panel)
+    _edge(x, y, w, height, 1, ui.c_border)
     let n = s.values.len()
     if n < 2 {
         return
@@ -1467,11 +1467,11 @@ fn line_chart(ui: Ui, s: Series, alto: i32) {
     for i in 0..n {
         let v = s.values.get(i).unwrap_or(0.0)
         let px = x + 4 + i * (w - 8) / (n - 1)
-        let py = y + alto - 4 - to_i32((v - lo) / (hi - lo) * to_f64(alto - 8))
+        let py = y + height - 4 - to_i32((v - lo) / (hi - lo) * to_f64(height - 8))
         if i > 0 {
-            scar_sdl_linea(ax, ay, px, py, _r(c), _g(c), _b(c), 255)
+            scar_sdl_line(ax, ay, px, py, _r(c), _g(c), _b(c), 255)
         }
-        scar_sdl_circulo(px, py, 3, _r(c), _g(c), _b(c), 255)
+        scar_sdl_circle(px, py, 3, _r(c), _g(c), _b(c), 255)
         ax = px
         ay = py
     }
@@ -1484,14 +1484,14 @@ fn line_chart(ui: Ui, s: Series, alto: i32) {
 # dibuja con gui.fill, gui.line y gui.draw_text queda recortado adentro.
 # Las coordenadas son de la ventana: el rectángulo empieza en (l.x, l.y) y
 # mide l.width x l.height.
-fn area(ui: Ui, alto: i32) -> Area {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, alto)
-    _rect(ui.px, ui.py, w, alto, ui.c_panel)
-    _borde(ui.px, ui.py, w, alto, 1, ui.c_border)
-    scar_sdl_recorte(ui.px, ui.py, w, alto)
+fn area(ui: Ui, height: i32) -> Area {
+    let w = _free_width(ui)
+    _spot(ui, w, height)
+    _rect(ui.px, ui.py, w, height, ui.c_panel)
+    _edge(ui.px, ui.py, w, height, 1, ui.c_border)
+    scar_sdl_crop(ui.px, ui.py, w, height)
     ui.clipped = true
-    return Area { x: ui.px, y: ui.py, width: w, height: alto }
+    return Area { x: ui.px, y: ui.py, width: w, height: height }
 }
 
 # gui.fill(ui, x, y, ancho, alto, color): un rectángulo lleno.
@@ -1503,61 +1503,61 @@ fn fill(ui: Ui, x: i32, y: i32, w: i32, h: i32, c: i32) {
 
 # gui.line(ui, x1, y1, x2, y2, color): una línea.
 fn line(ui: Ui, x1: i32, y1: i32, x2: i32, y2: i32, c: i32) {
-    scar_sdl_linea(x1, y1, x2, y2, _r(c), _g(c), _b(c), 255)
+    scar_sdl_line(x1, y1, x2, y2, _r(c), _g(c), _b(c), 255)
 }
 
 # gui.draw_text(ui, x, y, s, tam, color) -> i32: un texto con la esquina de
 # arriba a la izquierda en (x, y); tam es la altura de la letra (13, 16, 20
 # o 28: se usa el más cercano). Devuelve el ancho que ocupó.
-fn draw_text(ui: Ui, x: i32, y: i32, s: str, tam: i32, c: i32) -> i32 {
-    return _escribir(x, y, s, tam, c)
+fn draw_text(ui: Ui, x: i32, y: i32, s: str, size: i32, c: i32) -> i32 {
+    return _write(x, y, s, size, c)
 }
 
 # gui.reserve(ui, ancho, alto) -> Area: deja un hueco de ese tamaño donde iría la
 # próxima pieza (en una fila, a la derecha de la anterior) y no pinta nada: es para armar
 # piezas propias, como las de lib/dashboard.
 fn reserve(ui: Ui, w: i32, h: i32) -> Area {
-    _lugar(ui, w, h)
+    _spot(ui, w, h)
     return Area { x: ui.px, y: ui.py, width: w, height: h }
 }
 
 # gui.circle(ui, x, y, radio, color): un círculo lleno con el centro en (x, y).
 fn circle(ui: Ui, x: i32, y: i32, radio: i32, c: i32) {
-    scar_sdl_circulo(x, y, radio, _r(c), _g(c), _b(c), 255)
+    scar_sdl_circle(x, y, radio, _r(c), _g(c), _b(c), 255)
 }
 
 # gui.frame(ui, x, y, ancho, alto, grosor, color): el borde de un rectángulo.
-fn frame(ui: Ui, x: i32, y: i32, w: i32, h: i32, grosor: i32, c: i32) {
+fn frame(ui: Ui, x: i32, y: i32, w: i32, h: i32, thickness: i32, c: i32) {
     if w > 0 and h > 0 {
-        _borde(x, y, w, h, grosor, c)
+        _edge(x, y, w, h, thickness, c)
     }
 }
 
 # gui.text_height(tam) -> i32: cuánto mide de alto una línea escrita con esa letra.
-fn text_height(tam: i32) -> i32 {
-    return scar_sdl_text_height(tam)
+fn text_height(size: i32) -> i32 {
+    return scar_sdl_text_height(size)
 }
 
 # gui.text_width(s, tam) -> i32: cuánto mide s escrito con esa letra.
-fn text_width(s: str, tam: i32) -> i32 {
-    return scar_sdl_text_width(s, tam)
+fn text_width(s: str, size: i32) -> i32 {
+    return scar_sdl_text_width(s, size)
 }
 
 # gui.hovered(ui, x, y, ancho, alto) -> bool: el ratón está sobre ese rectángulo.
 fn hovered(ui: Ui, x: i32, y: i32, w: i32, h: i32) -> bool {
-    return _encima(x, y, w, h)
+    return _above(x, y, w, h)
 }
 
 # gui.pressed_in(ui, x, y, ancho, alto) -> bool: en este cuadro se apretó el botón del ratón
 # adentro de ese rectángulo (no espera a que se suelte: para piezas que arrastran o ponen un
 # cursor, como lib/editor).
 fn pressed_in(ui: Ui, x: i32, y: i32, w: i32, h: i32) -> bool {
-    return scar_sdl_raton_clic() == 1 and _encima(x, y, w, h) and not ui.modal
+    return scar_sdl_mouse_click() == 1 and _above(x, y, w, h) and not ui.modal
 }
 
 # gui.released(ui) -> bool: en este cuadro se soltó el botón del ratón.
 fn released(ui: Ui) -> bool {
-    return scar_sdl_raton_soltado() == 1
+    return scar_sdl_mouse_released() == 1
 }
 
 # gui.typed(ui) -> str: el texto que escribió la persona en este cuadro ("" si nada).
@@ -1565,18 +1565,18 @@ fn typed(ui: Ui) -> str {
     if ui.modal {
         return ""
     }
-    return scar_sdl_escrito()
+    return scar_sdl_written()
 }
 
 # gui.widget_id(ui) -> i32: un número propio para una pieza hecha a mano (para ui.focus y ui.active).
 fn widget_id(ui: Ui) -> i32 {
-    return _nuevo_id(ui)
+    return _new_id(ui)
 }
 
 # gui.clip(ui, x, y, ancho, alto): lo que se dibuje después queda adentro de ese rectángulo,
 # hasta la próxima pieza.
 fn clip(ui: Ui, x: i32, y: i32, w: i32, h: i32) {
-    scar_sdl_recorte(x, y, w, h)
+    scar_sdl_crop(x, y, w, h)
     ui.clipped = true
 }
 
@@ -1590,76 +1590,76 @@ fn unclip(ui: Ui) {
 # (positivo: hacia arriba, lejos de la persona; 0: no se movió). Junto con
 # gui.hovered, para que una pieza hecha a mano responda a la rueda.
 fn wheel(ui: Ui) -> i32 {
-    return scar_sdl_rueda()
+    return scar_sdl_wheel()
 }
 
 # gui.mouse_x(ui), gui.mouse_y(ui) -> i32: dónde está el ratón, en píxeles de la
 # ventana; gui.mouse_down(ui) -> bool: el botón está apretado ahora (para
 # piezas hechas a mano que se arrastran, como el mapa del sismógrafo).
 fn mouse_x(ui: Ui) -> i32 {
-    return scar_sdl_raton_x()
+    return scar_sdl_pointer_x()
 }
 
 fn mouse_y(ui: Ui) -> i32 {
-    return scar_sdl_raton_y()
+    return scar_sdl_pointer_y()
 }
 
 fn mouse_down(ui: Ui) -> bool {
-    return scar_sdl_raton_abajo() == 1
+    return scar_sdl_mouse_down() == 1
 }
 
 # gui.key(ui, codigo) -> bool: se pulsó esa tecla en este cuadro (el
 # código es el scancode de SDL: Espacio=44, Enter=40, Esc=41, Tab=43,
 # flechas: der=79 izq=80 abajo=81 arriba=82, A=4 ... Z=29, 1=30 ... 0=39).
 # Mientras un campo de texto tiene el foco, las teclas son para el campo.
-fn key(ui: Ui, codigo: i32) -> bool {
-    return ui.focus < 0 and scar_sdl_tecla(codigo) == 1 and not ui.modal
+fn key(ui: Ui, code: i32) -> bool {
+    return ui.focus < 0 and scar_sdl_key(code) == 1 and not ui.modal
 }
 
 # gui.key_raw(ui, codigo) -> bool: como gui.key, pero sin importar quién tiene el foco: para
 # una pieza que toma el teclado ella misma (lib/editor).
-fn key_raw(ui: Ui, codigo: i32) -> bool {
-    return scar_sdl_tecla(codigo) == 1 and not ui.modal
+fn key_raw(ui: Ui, code: i32) -> bool {
+    return scar_sdl_key(code) == 1 and not ui.modal
 }
 
 # gui.clicked_in(ui, x, y, ancho, alto) -> bool: se hizo clic en ese rectángulo
 # (se apretó y se soltó adentro), como un botón invisible.
 fn clicked_in(ui: Ui, x: i32, y: i32, w: i32, h: i32) -> bool {
-    let id = _nuevo_id(ui)
-    return _clic(ui, id, x, y, w, h)
+    let id = _new_id(ui)
+    return _click(ui, id, x, y, w, h)
 }
 
 # ---- señales largas: gui.wave -----------------------------------------------------
 
 # gui.wave_new(cap) -> Wave: una onda centrada en cero de `cap` muestras;
-# gui.wave_level(cap, maximo) -> Wave: barras de 0 a `maximo`.
+# gui.wave_level(cap, maximo) -> Wave: barras de 0 a `max_value`.
 fn wave_new(cap: i32) -> Wave {
-    return _onda(cap, true, 0.0)
+    return _wave(cap, true, 0.0)
 }
 
-fn wave_level(cap: i32, maximo: f64) -> Wave {
-    return _onda(cap, false, maximo)
+fn wave_level(cap: i32, max_value: f64) -> Wave {
+    return _wave(cap, false, max_value)
 }
 
-fn _onda(cap: i32, centrada: bool, maximo: f64) -> Wave {
+fn _wave(cap: i32, centered: bool, max_value: f64) -> Wave {
     let c = max(cap, 1)
-    let valores: Vec<f64> = vec_new(c)
-    let marcas: Vec<i32> = vec_new(c)
+    let values: Vec<f64> = vec_new(c)
+    let marks: Vec<i32> = vec_new(c)
     for i in 0..c {
-        valores.push(0.0)
-        marcas.push(0)
+        values.push(0.0)
+        marks.push(0)
     }
-    return Wave { cap: c, values: valores, marks: marcas, n: 0, centered: centrada, max_v: maximo, threshold: 0.0 }
+    return Wave { cap: c, values: values, marks: marks, n: 0, centered: centered, max_v: max_value, threshold: 0.0 }
 }
 
 # gui.wave_add(onda, valor, marcada): una muestra más.
-fn wave_add(o: Wave, v: f64, marcada: bool) {
-    let lugar = o.n % o.cap
-    o.values.set(lugar, v)
-    if marcada {
-        o.marks.set(lugar, 1)
+fn wave_add(o: Wave, v: f64, marked: bool) {
+    let spot = o.n % o.cap
+    o.values.set(spot, v)
+    if marked {
+        o.marks.set(spot, 1)
     } else {
-        o.marks.set(lugar, 0)
+        o.marks.set(spot, 0)
     }
     o.n = o.n + 1
 }
@@ -1698,10 +1698,10 @@ fn wave_peak(o: Wave) -> f64 {
 # queda, con un rótulo arriba a cada lado ("" para ninguno). Cada columna de
 # píxeles muestra el mínimo y el máximo de las muestras que le tocan, así no
 # se pierde un pico entre dos píxeles aunque haya miles de muestras.
-fn wave(ui: Ui, o: Wave, alto: i32, izquierda: str, derecha: str) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, alto)
-    _onda_dibujar(ui, o, ui.px, ui.py, w, alto, izquierda, derecha, 0.0, 1.0)
+fn wave(ui: Ui, o: Wave, height: i32, left: str, right: str) {
+    let w = _free_width(ui)
+    _spot(ui, w, height)
+    _wave_draw(ui, o, ui.px, ui.py, w, height, left, right, 0.0, 1.0)
 }
 
 # ---- acercarse: gui.Zoom y gui.wave_zoom -----------------------------------------
@@ -1734,72 +1734,72 @@ fn zoom_to(z: Zoom) -> f64 {
 }
 
 # gui.zoom_start(zoom, inicio, fin) / gui.zoom_end(zoom, inicio, fin) -> f64:
-# si todo va de `inicio` a `fin` (una hora, un número de muestra), de dónde a
+# si todo va de `start` a `end` (una hora, un número de muestra), de dónde a
 # dónde va lo que se ve. Para el gui.axis de abajo de las ondas.
-fn zoom_start(z: Zoom, inicio: f64, fin: f64) -> f64 {
-    return inicio + zoom_from(z) * (fin - inicio)
+fn zoom_start(z: Zoom, start: f64, end: f64) -> f64 {
+    return start + zoom_from(z) * (end - start)
 }
 
-fn zoom_end(z: Zoom, inicio: f64, fin: f64) -> f64 {
-    return inicio + zoom_to(z) * (fin - inicio)
+fn zoom_end(z: Zoom, start: f64, end: f64) -> f64 {
+    return start + zoom_to(z) * (end - start)
 }
 
 # Que lo que se ve no se salga del total.
-fn _zoom_limitar(z: Zoom) {
+fn _zoom_limit(z: Zoom) {
     z.factor = max(z.factor, 1.0)
-    let media = 0.5 / z.factor
-    z.center = max(media, min(z.center, 1.0 - media))
+    let mean = 0.5 / z.factor
+    z.center = max(mean, min(z.center, 1.0 - mean))
 }
 
 # La rueda y el arrastre sobre el rectángulo de una onda de `cap` muestras.
-fn _zoom_atender(ui: Ui, z: Zoom, x: i32, y: i32, w: i32, h: i32, cap: i32) {
+fn _zoom_serve(ui: Ui, z: Zoom, x: i32, y: i32, w: i32, h: i32, cap: i32) {
     if z.frame == ui.frame or w < 2 {
         return
     }
-    let mx = scar_sdl_raton_x()
+    let mx = scar_sdl_pointer_x()
     if z.dragging {
-        if scar_sdl_raton_abajo() == 0 {
+        if scar_sdl_mouse_down() == 0 {
             z.dragging = false
             return
         }
         z.center = z.center - to_f64(mx - z.last_x) / to_f64(w) / z.factor
         z.last_x = mx
-        _zoom_limitar(z)
+        _zoom_limit(z)
         z.frame = ui.frame
         return
     }
-    if not _encima(x, y, w, h) {
+    if not _above(x, y, w, h) {
         return
     }
-    if scar_sdl_raton_clic() == 1 and z.factor > 1.0 {
+    if scar_sdl_mouse_click() == 1 and z.factor > 1.0 {
         z.dragging = true
         z.last_x = mx
         z.frame = ui.frame
         return
     }
-    let r = scar_sdl_rueda()
+    let r = scar_sdl_wheel()
     if r == 0 {
         return
     }
     # lo que está bajo el puntero (fracción del total) queda bajo el puntero
     let f = max(0.0, min(to_f64(mx - x) / to_f64(w - 1), 1.0))
-    let punto = zoom_from(z) + f / z.factor
-    let mut tope = z.max_v
-    if tope <= 0.0 {
-        tope = max(1.0, to_f64(cap) / 16.0)
+    let point = zoom_from(z) + f / z.factor
+    let mut max_cap = z.max_v
+    if max_cap <= 0.0 {
+        max_cap = max(1.0, to_f64(cap) / 16.0)
     }
-    let mut nuevo = z.factor
+    let mut fresh = z.factor
     for i in 0..min(abs(r), 20) {
         if r > 0 {
-            nuevo = nuevo * 1.25
+            fresh = fresh * 1.25
         } else {
-            nuevo = nuevo / 1.25
+            fresh = fresh / 1.25
         }
     }
-    nuevo = max(1.0, min(nuevo, tope))
-    z.factor = nuevo
-    z.center = punto - f / nuevo + 0.5 / nuevo
-    _zoom_limitar(z)
+    fresh = max(1.0, min(fresh, max_cap))
+    z.factor = fresh
+    z.center = point - f / fresh + 0.5 / fresh
+    _zoom_limit(z)
     z.frame = ui.frame
 }
 
@@ -1807,16 +1807,16 @@ fn _zoom_atender(ui: Ui, z: Zoom, x: i32, y: i32, w: i32, h: i32, cap: i32) {
 # muestra la parte que dice `zoom`, y la rueda y el arrastre sobre ella lo
 # cambian. Una onda centrada sin escala fija se escala con lo que se ve: al
 # acercarse a algo chico, se ve grande.
-fn wave_zoom(ui: Ui, o: Wave, alto: i32, izquierda: str, derecha: str, z: Zoom) {
-    let w = _ancho_libre(ui)
-    _lugar(ui, w, alto)
-    _zoom_atender(ui, z, ui.px, ui.py, w, alto, o.cap)
-    _onda_dibujar(ui, o, ui.px, ui.py, w, alto, izquierda, derecha, zoom_from(z), zoom_to(z))
+fn wave_zoom(ui: Ui, o: Wave, height: i32, left: str, right: str, z: Zoom) {
+    let w = _free_width(ui)
+    _spot(ui, w, height)
+    _zoom_serve(ui, z, ui.px, ui.py, w, height, o.cap)
+    _wave_draw(ui, o, ui.px, ui.py, w, height, left, right, zoom_from(z), zoom_to(z))
 }
 
 # El valor en la posición `u` (en muestras desde la primera visible del
 # anillo, con decimales): entre dos muestras, la recta que las une.
-fn _onda_en(o: Wave, base: i32, u: f64) -> f64 {
+fn _wave_in(o: Wave, base: i32, u: f64) -> f64 {
     let k = to_i32(floor(u))
     let t = u - floor(u)
     let a = wave_value(o, base + k)
@@ -1828,93 +1828,93 @@ fn _onda_en(o: Wave, base: i32, u: f64) -> f64 {
 
 # La onda en el rectángulo (x0, y0, w, alto), mostrando de la fracción `a` a
 # la `b` de sus `cap` muestras.
-fn _onda_dibujar(ui: Ui, o: Wave, x0: i32, y0: i32, w: i32, alto: i32, izquierda: str, derecha: str, a: f64, b: f64) {
-    let fondo = ui.c_bg
-    _rect(x0, y0, w, alto, fondo)
-    _borde(x0, y0, w, alto, 1, ui.c_border)
-    scar_sdl_recorte(x0, y0, w, alto)
+fn _wave_draw(ui: Ui, o: Wave, x0: i32, y0: i32, w: i32, height: i32, left: str, right: str, a: f64, b: f64) {
+    let background = ui.c_bg
+    _rect(x0, y0, w, height, background)
+    _edge(x0, y0, w, height, 1, ui.c_border)
+    scar_sdl_crop(x0, y0, w, height)
     ui.clipped = true
-    let ancho = w - 2
-    let h = alto - 2
+    let width = w - 2
+    let h = height - 2
     let x = x0 + 1
     let y = y0 + 1
-    if ancho < 2 or h < 4 {
+    if width < 2 or h < 4 {
         return
     }
-    let tinte = _mezclar(fondo, ui.c_bad, 25)
+    let tint = _mix(background, ui.c_bad, 25)
     let base = o.n - o.cap
-    let y_centro = y + h / 2
-    let media = max(h / 2 - 2, 1)
-    # lo que se ve: de la muestra `primera` (con decimales) a `primera + span`
-    let primera = a * to_f64(o.cap)
+    let y_center = y + h / 2
+    let mean = max(h / 2 - 2, 1)
+    # lo que se ve: de la muestra `first` (con decimales) a `first + span`
+    let first = a * to_f64(o.cap)
     let span = max((b - a) * to_f64(o.cap), 1.0)
-    let mut pico = 0.0
-    for k in max(base + to_i32(floor(primera)), max(o.n - o.cap, 0))..min(base + to_i32(floor(primera + span)) + 1, o.n) {
-        pico = max(pico, abs(wave_value(o, k)))
+    let mut peak = 0.0
+    for k in max(base + to_i32(floor(first)), max(o.n - o.cap, 0))..min(base + to_i32(floor(first + span)) + 1, o.n) {
+        peak = max(peak, abs(wave_value(o, k)))
     }
-    if pico == 0.0 {
-        pico = 1.0
+    if peak == 0.0 {
+        peak = 1.0
     }
     if o.centered and o.max_v > 0.0 {
-        pico = o.max_v
+        peak = o.max_v
     }
     if o.centered {
-        _rect(x, y_centro, ancho, 1, _mezclar(fondo, ui.c_border, 70))
+        _rect(x, y_center, width, 1, _mix(background, ui.c_border, 70))
     }
-    let mut tope = o.max_v
-    if tope <= 0.0 {
-        tope = pico
+    let mut max_cap = o.max_v
+    if max_cap <= 0.0 {
+        max_cap = peak
     }
     # muy de cerca (menos muestras que píxeles): la recta entre muestras
-    let de_cerca = span < to_f64(ancho)
-    for col in 0..ancho {
-        let k0 = base + to_i32(floor(primera + to_f64(col) * span / to_f64(ancho)))
-        let k1 = base + to_i32(floor(primera + to_f64(col + 1) * span / to_f64(ancho)))
+    let close_up = span < to_f64(width)
+    for col in 0..width {
+        let k0 = base + to_i32(floor(first + to_f64(col) * span / to_f64(width)))
+        let k1 = base + to_i32(floor(first + to_f64(col + 1) * span / to_f64(width)))
         if k1 > 0 and k0 < o.n {
-            let desde = max(k0, 0)
-            let hasta = max(min(k1, o.n), desde + 1)
-            let mut vmin = wave_value(o, desde)
+            let start_at = max(k0, 0)
+            let until = max(min(k1, o.n), start_at + 1)
+            let mut vmin = wave_value(o, start_at)
             let mut vmax = vmin
-            let mut marcada = false
-            if de_cerca {
-                let u = primera + (to_f64(col) + 0.5) * span / to_f64(ancho)
-                vmin = _onda_en(o, base, u)
+            let mut marked = false
+            if close_up {
+                let u = first + (to_f64(col) + 0.5) * span / to_f64(width)
+                vmin = _wave_in(o, base, u)
                 vmax = vmin
                 if col > 0 and o.centered {
-                    let previo = _onda_en(o, base, u - span / to_f64(ancho))
-                    vmin = min(vmin, previo)
-                    vmax = max(vmax, previo)
+                    let previous = _wave_in(o, base, u - span / to_f64(width))
+                    vmin = min(vmin, previous)
+                    vmax = max(vmax, previous)
                 }
-                marcada = wave_marked(o, base + to_i32(floor(u + 0.5)))
+                marked = wave_marked(o, base + to_i32(floor(u + 0.5)))
             } else {
                 # la columna arranca donde terminó la anterior: con ~1
                 # muestra por píxel, sin esto una onda son puntos sueltos, no
                 # una línea
-                if o.centered and desde > 0 and desde - 1 >= base {
-                    let previo = wave_value(o, desde - 1)
-                    vmin = min(vmin, previo)
-                    vmax = max(vmax, previo)
+                if o.centered and start_at > 0 and start_at - 1 >= base {
+                    let previous = wave_value(o, start_at - 1)
+                    vmin = min(vmin, previous)
+                    vmax = max(vmax, previous)
                 }
-                for k in desde..hasta {
+                for k in start_at..until {
                     let v = wave_value(o, k)
                     vmin = min(vmin, v)
                     vmax = max(vmax, v)
-                    marcada = marcada or wave_marked(o, k)
+                    marked = marked or wave_marked(o, k)
                 }
             }
-            if marcada {
-                _rect(x + col, y, 1, h, tinte)
+            if marked {
+                _rect(x + col, y, 1, h, tint)
             }
             if o.centered {
-                let ya = max(y, min(y_centro - to_i32(vmax * to_f64(media) / pico), y + h - 1))
-                let yb = max(y, min(y_centro - to_i32(vmin * to_f64(media) / pico), y + h - 1))
+                let ya = max(y, min(y_center - to_i32(vmax * to_f64(mean) / peak), y + h - 1))
+                let yb = max(y, min(y_center - to_i32(vmin * to_f64(mean) / peak), y + h - 1))
                 let mut c = ui.c_accent
-                if marcada {
+                if marked {
                     c = ui.c_bad
                 }
                 _rect(x + col, ya, 1, yb - ya + 1, c)
             } else {
-                let hb = to_i32(max(0.0, min(vmax, tope)) * to_f64(h - 1) / tope)
+                let hb = to_i32(max(0.0, min(vmax, max_cap)) * to_f64(h - 1) / max_cap)
                 if hb > 0 {
                     let mut c = ui.c_warn
                     if o.threshold > 0.0 and vmax >= o.threshold {
@@ -1926,76 +1926,76 @@ fn _onda_dibujar(ui: Ui, o: Wave, x0: i32, y0: i32, w: i32, alto: i32, izquierda
         }
     }
     if not o.centered and o.threshold > 0.0 {
-        let yu = y + h - 1 - to_i32(min(o.threshold, tope) * to_f64(h - 1) / tope)
-        _rect(x, yu, ancho, 1, _mezclar(fondo, ui.c_bad, 60))
+        let yu = y + h - 1 - to_i32(min(o.threshold, max_cap) * to_f64(h - 1) / max_cap)
+        _rect(x, yu, width, 1, _mix(background, ui.c_bad, 60))
     }
-    _rotulo_sobre(ui, x + 3, y + 2, izquierda, fondo, false)
-    _rotulo_sobre(ui, x + ancho - 3, y + 2, derecha, fondo, true)
+    _label_over(ui, x + 3, y + 2, left, background, false)
+    _label_over(ui, x + width - 3, y + 2, right, background, true)
 }
 
 # Un texto chico sobre un fondo (para que se lea encima de la onda); a la
 # derecha de x si `al_final` es false, o terminando en x si es true.
-fn _rotulo_sobre(ui: Ui, x: i32, y: i32, s: str, fondo: i32, al_final: bool) {
+fn _label_over(ui: Ui, x: i32, y: i32, s: str, background: i32, al_final: bool) {
     if s.len() == 0 {
         return
     }
-    let w = scar_sdl_text_width(s, _tam_chico())
+    let w = scar_sdl_text_width(s, _small_size())
     let mut x1 = x
     if al_final {
         x1 = x - w - 6
     }
-    _rect(x1, y, w + 6, scar_sdl_text_height(_tam_chico()) + 2, fondo)
-    _escribir(x1 + 3, y + 1, s, _tam_chico(), ui.c_dim)
+    _rect(x1, y, w + 6, scar_sdl_text_height(_small_size()) + 2, background)
+    _write(x1 + 3, y + 1, s, _small_size(), ui.c_dim)
 }
 
 # ---- ejes: gui.axis -----------------------------------------------------------------
 
 # gui.axis(ui, inicio, fin, cada, rotulo): una regla de todo el ancho que queda,
-# que va de `inicio` (a la izquierda) a `fin` (a la derecha), con una marca y
-# su texto en cada múltiplo de `cada`. `rotulo` es la fn que convierte un
+# que va de `start` (a la izquierda) a `end` (a la derecha), con una marca y
+# su texto en cada múltiplo de `each`. `label` es la fn que convierte un
 # valor en su texto (una hora, un número con unidades). Debajo de un
 # gui.wave del mismo ancho, las marcas caen donde corresponde.
-fn axis(ui: Ui, inicio: f64, fin: f64, cada: f64, rotulo: fn(f64) -> str) {
-    let w = _ancho_libre(ui)
-    let alto = scar_sdl_text_height(_tam_chico()) + 8
-    _lugar(ui, w, alto)
-    if fin <= inicio or cada <= 0.0 or w < 2 {
+fn axis(ui: Ui, start: f64, end: f64, each: f64, label: fn(f64) -> str) {
+    let w = _free_width(ui)
+    let height = scar_sdl_text_height(_small_size()) + 8
+    _spot(ui, w, height)
+    if end <= start or each <= 0.0 or w < 2 {
         return
     }
     let x0 = ui.px
     let y0 = ui.py
-    let mut v = (0.0 - floor((0.0 - inicio) / cada)) * cada     # el primer múltiplo desde inicio
-    while v <= fin {
-        let x = x0 + to_i32((v - inicio) / (fin - inicio) * to_f64(w - 1))
+    let mut v = (0.0 - floor((0.0 - start) / each)) * each     # el primer múltiplo desde inicio
+    while v <= end {
+        let x = x0 + to_i32((v - start) / (end - start) * to_f64(w - 1))
         _rect(x, y0, 1, 5, ui.c_dim)
-        let s = rotulo(v)
-        let ws = scar_sdl_text_width(s, _tam_chico())
+        let s = label(v)
+        let ws = scar_sdl_text_width(s, _small_size())
         let xs = max(x0, min(x - ws / 2, x0 + w - ws))
-        _escribir(xs, y0 + 6, s, _tam_chico(), ui.c_dim)
-        v = v + cada
+        _write(xs, y0 + 6, s, _small_size(), ui.c_dim)
+        v = v + each
     }
 }
 
 # gui.axis_step(rango, marcas) -> f64: un paso "redondo" (1, 2 o 5 por una
-# potencia de 10) para que un eje que abarca `rango` tenga más o menos
-# `marcas` marcas. Al acercarse con un gui.Zoom el rango cambia, y las marcas
+# potencia de 10) para que un eje que abarca `range` tenga más o menos
+# `marks` marcas. Al acercarse con un gui.Zoom el rango cambia, y las marcas
 # también.
-fn axis_step(rango: f64, marcas: i32) -> f64 {
-    if rango <= 0.0 or marcas < 1 {
+fn axis_step(range: f64, marks: i32) -> f64 {
+    if range <= 0.0 or marks < 1 {
         return 1.0
     }
-    let bruto = rango / to_f64(marcas)
+    let raw = range / to_f64(marks)
     let mut p = 1.0
-    while p > bruto {
+    while p > raw {
         p = p / 10.0
     }
-    while p * 10.0 <= bruto {
+    while p * 10.0 <= raw {
         p = p * 10.0
     }
-    if bruto >= 5.0 * p {
+    if raw >= 5.0 * p {
         return 5.0 * p
     }
-    if bruto >= 2.0 * p {
+    if raw >= 2.0 * p {
         return 2.0 * p
     }
     return p
@@ -2007,20 +2007,20 @@ fn axis_step(rango: f64, marcas: i32) -> f64 {
 # "ARICA|1.21 m|normal") agrega una fila; gui.table_color(tabla, columna,
 # color) pinta esa celda de la última fila; gui.table_clear(tabla) la deja
 # sin filas (para llenarla de nuevo cuando cambian los datos).
-fn table_new(titulos: str) -> Table {
-    return Table { titles: titulos, columns: _partes(titulos), cells: vec_new(), colors: vec_new() }
+fn table_new(titles: str) -> Table {
+    return Table { titles: titles, columns: _parts(titles), cells: vec_new(), colors: vec_new() }
 }
 
-fn table_row(t: Table, fila: str) {
+fn table_row(t: Table, row: str) {
     for k in 0..t.columns {
-        t.cells.push(_parte(fila, k))
+        t.cells.push(_part(row, k))
         t.colors.push(-1)
     }
 }
 
-fn table_color(t: Table, columna: i32, c: i32) {
-    let i = t.cells.len() - t.columns + columna
-    if columna >= 0 and columna < t.columns and i >= 0 {
+fn table_color(t: Table, column: i32, c: i32) {
+    let i = t.cells.len() - t.columns + column
+    if column >= 0 and column < t.columns and i >= 0 {
         t.colors.set(i, c)
     }
 }
@@ -2030,7 +2030,7 @@ fn table_clear(t: Table) {
     t.colors = vec_new()
 }
 
-fn _celda(t: Table, i: i32) -> str {
+fn _cell(t: Table, i: i32) -> str {
     let mut s = ""
     let mut o = t.cells.get(i)
     while let Some(x) = o {
@@ -2045,47 +2045,47 @@ fn _celda(t: Table, i: i32) -> str {
 # que se hizo clic, o -1.
 fn table(ui: Ui, t: Table) -> i32 {
     let nc = max(t.columns, 1)
-    let filas = t.cells.len() / nc
-    let anchos: Vec<i32> = vec_new()
+    let rows = t.cells.len() / nc
+    let widths: Vec<i32> = vec_new()
     let mut total = 0
     for c in 0..nc {
-        let mut m = scar_sdl_text_width(_parte(t.titles, c), _tam_chico())
-        for f in 0..filas {
-            m = max(m, scar_sdl_text_width(_celda(t, f * nc + c), _tam()))
+        let mut m = scar_sdl_text_width(_part(t.titles, c), _small_size())
+        for f in 0..rows {
+            m = max(m, scar_sdl_text_width(_cell(t, f * nc + c), _size()))
         }
-        anchos.push(m + 28)
+        widths.push(m + 28)
         total = total + m + 28
     }
-    let w = _ancho_libre(ui)
-    let alto_titulo = scar_sdl_text_height(_tam_chico()) + 12
-    let fh = scar_sdl_text_height(_tam()) + 10
-    let h = alto_titulo + filas * fh
-    _lugar(ui, w, h)
+    let w = _free_width(ui)
+    let title_height = scar_sdl_text_height(_small_size()) + 12
+    let fh = scar_sdl_text_height(_size()) + 10
+    let h = title_height + rows * fh
+    _spot(ui, w, h)
     let x0 = ui.px
     let y0 = ui.py
-    let mut elegida = -1
-    for f in 0..filas {
-        let id = _nuevo_id(ui)
-        if _clic(ui, id, x0, y0 + alto_titulo + f * fh, w, fh) {
-            elegida = f
+    let mut chosen = -1
+    for f in 0..rows {
+        let id = _new_id(ui)
+        if _click(ui, id, x0, y0 + title_height + f * fh, w, fh) {
+            chosen = f
         }
     }
     _rect(x0, y0, w, h, ui.c_panel)
-    scar_sdl_recorte(x0, y0, w, h)
+    scar_sdl_crop(x0, y0, w, h)
     ui.clipped = true
     let mut x = x0
     for c in 0..nc {
-        _escribir(x + 14, y0 + 6, _parte(t.titles, c), _tam_chico(), ui.c_dim)
-        x = x + anchos.get(c).unwrap_or(0)
+        _write(x + 14, y0 + 6, _part(t.titles, c), _small_size(), ui.c_dim)
+        x = x + widths.get(c).unwrap_or(0)
     }
-    _rect(x0, y0 + alto_titulo - 1, w, 1, ui.c_border)
-    for f in 0..filas {
-        let fy = y0 + alto_titulo + f * fh
+    _rect(x0, y0 + title_height - 1, w, 1, ui.c_border)
+    for f in 0..rows {
+        let fy = y0 + title_height + f * fh
         if f % 2 == 1 {
-            _rect(x0, fy, w, fh, _aclarar(ui.c_panel, -4))
+            _rect(x0, fy, w, fh, _lighten(ui.c_panel, -4))
         }
-        if _encima(x0, fy, w, fh) {
-            _rect(x0, fy, w, fh, _mezclar(ui.c_panel, ui.c_accent, 15))
+        if _above(x0, fy, w, fh) {
+            _rect(x0, fy, w, fh, _mix(ui.c_panel, ui.c_accent, 15))
         }
         x = x0
         for c in 0..nc {
@@ -2093,10 +2093,10 @@ fn table(ui: Ui, t: Table) -> i32 {
             if col < 0 {
                 col = ui.c_text
             }
-            _escribir(x + 14, fy + 5, _celda(t, f * nc + c), _tam(), col)
-            x = x + anchos.get(c).unwrap_or(0)
+            _write(x + 14, fy + 5, _cell(t, f * nc + c), _size(), col)
+            x = x + widths.get(c).unwrap_or(0)
         }
     }
-    _borde(x0, y0, w, h, 1, ui.c_border)
-    return elegida
+    _edge(x0, y0, w, h, 1, ui.c_border)
+    return chosen
 }

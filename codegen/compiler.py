@@ -102,6 +102,10 @@ def _cc_command(out_binary, c_path):
         # probados con las revisiones puestas (un motor de ajedrez, un cálculo
         # largo): un error ahí deja de ser un panic con mensaje.
         cmd += ["-DSCAR_FAST", "-fwrapv"]
+    elif os.environ.get("SCAR_FAST") == "wrap":
+        # scar build --wrap: solo sin revisar desbordes de enteros (dan la vuelta); los
+        # índices fuera de rango siguen siendo un panic que dice archivo y línea.
+        cmd += ["-DSCAR_NO_INT_CHECK", "-fwrapv"]
     cmd += ["-o", out_binary, c_path, "-lm"]
     return cmd
 
@@ -176,6 +180,7 @@ def compile_file(path, out_binary, library=False):
     program = load_program(path)  # módulos: resuelve los `use`
 
     errors = type_check(program)
+    error_messages.print_warnings(path, program)
     if errors:
         for e in errors:
             print(f"  {error_messages.type_label()}: {e}")
@@ -227,7 +232,7 @@ def compile_file(path, out_binary, library=False):
         flag = f"-l{lib}"
         if flag not in cc_cmd:
             cc_cmd.append(flag)
-    # las librerías de SCAR que compiló instalar.sh (native/lib/)
+    # las librerías de SCAR que compiló install.sh (native/lib/)
     cc_cmd += native_libs.link_flags(codegen.extern_libs - codegen.pipe_isolated_libs)
     try:
         result = subprocess.run(cc_cmd, capture_output=True, text=True)

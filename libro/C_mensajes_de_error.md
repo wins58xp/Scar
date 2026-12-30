@@ -64,15 +64,15 @@ fn main() {
 Un número no es verdadero ni falso: escribe la comparación que quieres
 (`if x != 0`).
 
-### `'doble' espera 1 argumento(s), se dieron 2`
+### `'double' espera 1 argumento(s), se dieron 2`
 
 ```scar-error
-fn doble(x: i32) -> i32 {
+fn double(x: i32) -> i32 {
     return x * 2
 }
 
 fn main() {
-    print(doble(1, 2))
+    print(double(1, 2))
 }
 ```
 
@@ -81,81 +81,81 @@ La llamada no coincide con la firma de la función.
 ### `puede llegar al final sin 'return'`
 
 ```scar-error
-fn signo(n: i32) -> str {
+fn sign(n: i32) -> str {
     if n > 0 {
         return "positivo"
     }
 }
 
 fn main() {
-    print(signo(3))
+    print(sign(3))
 }
 ```
 
 ```
-ERROR DE TIPO: 'signo' declara que devuelve str pero puede llegar al final sin 'return' (falta un 'return' al final, o un 'else' que también retorne) (línea 1)
+ERROR DE TIPO: 'sign' declara que devuelve str pero puede llegar al final sin 'return' (falta un 'return' al final, o un 'else' que también retorne) (línea 1)
 ```
 
 Una función que devuelve algo tiene que devolverlo en **todos** los caminos.
 Agrega el `return` que falta, o un `else`. Si ese camino es imposible, di por
 qué con `panic(...)` (§5.8).
 
-### `'saluda()' no devuelve nada: no se puede usar como valor`
+### `'greets()' no devuelve nada: no se puede usar como valor`
 
 ```scar-error
-fn saluda(nombre: str) {
-    print("hola,", nombre)
+fn greets(name: str) {
+    print("hola,", name)
 }
 
 fn main() {
-    let r = saluda("Ana")
+    let r = greets("Ana")
 }
 ```
 
 ```
-ERROR DE TIPO: 'saluda()' no devuelve nada: no se puede usar como valor (va solo, en su propia línea) (línea 6)
+ERROR DE TIPO: 'greets()' no devuelve nada: no se puede usar como valor (va solo, en su propia línea) (línea 6)
 ```
 
 Una función sin `->` no devuelve nada, y lo mismo los métodos que cambian algo
 en su lugar (`v.push(x)`, `a.accumulate(b, k)`, `v.fill(x)`, `a.copy_from(b)`). Se llaman solos,
-en su propia línea: `saluda("Ana")`. Si necesitas un valor, la función tiene que
-declararlo (`fn saluda(nombre: str) -> str`) y devolverlo con `return`.
+en su propia línea: `greets("Ana")`. Si necesitas un valor, la función tiene que
+declararlo (`fn greets(name: str) -> str`) y devolverlo con `return`.
 
 ### `el match no cubre todas las variantes`
 
 ```scar-error
 enum Color {
-    Rojo
-    Verde
-    Azul
+    Network
+    Green
+    Blue
 }
 
 fn main() {
-    let c = Color.Rojo
+    let c = Color.Network
     match c {
-        Rojo => print("rojo")
-        Verde => print("verde")
+        Network => print("rojo")
+        Green => print("verde")
     }
 }
 ```
 
 ```
-ERROR DE TIPO: el match no cubre todas las variantes de 'Color': falta Azul (agrega un brazo para cada una, o '_') (línea 9)
+ERROR DE TIPO: el match no cubre todas las variantes de 'Color': falta Blue (agrega un brazo para cada una, o '_') (línea 9)
 ```
 
 Un `match` tiene que decir qué hacer con cada variante: agrega el brazo que
 falta, o `_ => ...` para "todas las demás" (§5.2).
 
-### `'?' usado dentro de 'leer', que no devuelve Result`
+### `'?' usado dentro de 'read', que no devuelve Result`
 
 ```scar-error
-fn leer() -> i32 {
+fn read() -> i32 {
     let n = int("42")?
     return n
 }
 
 fn main() {
-    print(leer())
+    print(read())
 }
 ```
 
@@ -166,18 +166,18 @@ mira el `Result` con `match` ahí mismo (§5.7).
 ### `uso de 'p' después de haber sido movida`
 
 ```scar-error
-struct Punto {
+struct Point {
     x: f64
     y: f64
 }
 
-task mostrar(p: Punto) {
+task show(p: Point) {
     print(p.x)
 }
 
 fn main() {
-    let p = Punto { x: 1.0, y: 2.0 }
-    let h = spawn mostrar(p)
+    let p = Point { x: 1.0, y: 2.0 }
+    let h = spawn show(p)
     print(p.y)
     h.join()
 }
@@ -214,9 +214,9 @@ struct P {
 
 fn main() {
     let ps: Vec<P> = [P { n: 1 }]
-    let otra: Vec<P> = vec_new()
+    let another: Vec<P> = vec_new()
     for p in ps {
-        otra.push(p)
+        another.push(p)
     }
 }
 ```
@@ -258,8 +258,11 @@ estándar (`lib/`). Revisa el nombre, y que el archivo esté en la misma carpeta
 
 Estos errores no se pueden ver antes de correr, porque dependen de los datos.
 El programa termina con un **panic**: un mensaje que empieza con `[PANIC]`, y
-código de salida 1. En una tarea, el panic cancela a sus hijas y llega a quien
-la espera con `join` (§9.5).
+código de salida 1. Debajo dice dónde pasó (`en f (programa.scar:12)`) y desde
+dónde se llamó, una línea por cada función de afuera (`llamada desde main
+(programa.scar:30)`); las llamadas iguales seguidas, como en una recursión, van en
+una línea. En una tarea, el panic cancela a sus hijas y llega a quien la espera
+con `join` (§9.5).
 
 ### Desborde de un entero
 
@@ -273,6 +276,7 @@ fn main() {
 
 ```
 [PANIC] main murió: desbordamiento de i32: 2147483647 + 1
+  en main (programa.scar:3)
 ```
 
 Un `i32` va de -2147483648 a 2147483647. SCAR no deja que una cuenta dé la
@@ -290,6 +294,7 @@ fn main() {
 
 ```
 [PANIC] main murió: división por cero (10 / 0)
+  en main (programa.scar:4)
 ```
 
 Entre enteros, dividir por cero es un error. Con `f64` no: da `inf` o `nan`.
@@ -305,6 +310,7 @@ fn main() {
 
 ```
 [PANIC] main murió: índice fuera de rango: 10 (longitud 4)
+  en main (programa.scar:3)
 ```
 
 Revisa el largo antes con `len(s)`. Para un `Vec`, `get(i)` no falla: da un
@@ -322,6 +328,7 @@ fn main() {
 
 ```
 [PANIC] main murió: deadlock: todas las tareas están esperando un canal o un join() y ninguna puede seguir (un send() a un canal lleno o un recv() de uno vacío que nadie va a llenar; ¿falta un ch.close() o una tarea que lea?)
+  en main (programa.scar:3)
 ```
 
 Todas las tareas están esperando algo que ninguna va a hacer. SCAR lo detecta y

@@ -36,20 +36,20 @@ def main():
              "vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo "
              "corredor. Año, ñandú, pingüino. ").encode("utf-8")
     data_ = {
-        "vacio": b"",
-        "uno": b"\x07",
-        "ceros": bytes(100000),
-        "azar": bytes(rand.randrange(256) for _ in range(70000)),
-        "texto": text_ * 120,
-        "filas": b"".join(bytes([0] + [(x * 3 + y) % 256 for x in range(300)]) for y in range(60)),
-        "ciclo": bytes(range(256)) * 40,
-        "poco_azar": bytes(rand.choice(b"abcab") for _ in range(20000)),
+        "empty": b"",
+        "one": b"\x07",
+        "zeros": bytes(100000),
+        "random": bytes(rand.randrange(256) for _ in range(70000)),
+        "text": text_ * 120,
+        "rows": b"".join(bytes([0] + [(x * 3 + y) % 256 for x in range(300)]) for y in range(60)),
+        "cycle": bytes(range(256)) * 40,
+        "low_random": bytes(rand.choice(b"abcab") for _ in range(20000)),
     }
     variants = {"n0": dict(level=0), "n1": dict(level=1), "n6": dict(level=6), "n9": dict(level=9),
-                 "fijo": dict(level=6, strategy=zlib.Z_FIXED),
+                 "fixed": dict(level=6, strategy=zlib.Z_FIXED),
                  "huffman": dict(level=6, strategy=zlib.Z_HUFFMAN_ONLY),
                  "rle": dict(level=6, strategy=zlib.Z_RLE),
-                 "filtrado": dict(level=9, strategy=zlib.Z_FILTERED)}
+                 "filtered": dict(level=9, strategy=zlib.Z_FILTERED)}
 
     bad_list = []
     n = 0
@@ -66,16 +66,16 @@ def main():
             for var, options in variants.items():
                 c = zlib.compressobj(**options)
                 write_(f"z_{key_}_{var}.z", c.compress(d) + c.flush())
-        base = zlib.compress(data_["texto"], 9)
+        base = zlib.compress(data_["text"], 9)
         bad_ones = {
-            "malo_sin_final.z": base[:-4],
-            "malo_cortado.z": base[:len(base) // 2],
-            "malo_adler.z": base[:-1] + bytes([base[-1] ^ 1]),
-            "malo_encabezado.z": bytes([0x78, 0x9D]) + base[2:],
-            "malo_no_deflate.z": bytes([0x79, 0x9C - 0x1F]) + base[2:],
-            "malo_diccionario.z": bytes([0x78, 0xBB, 0, 0, 0, 1]) + base[2:],
-            "malo_tipo3.z": bytes([0x78, 0x9C, 0x07, 0, 0, 0, 0, 1]),
-            "malo_vacio.z": b"",
+            "bad_sin_final.z": base[:-4],
+            "bad_cortado.z": base[:len(base) // 2],
+            "bad_adler.z": base[:-1] + bytes([base[-1] ^ 1]),
+            "bad_encabezado.z": bytes([0x78, 0x9D]) + base[2:],
+            "bad_no_deflate.z": bytes([0x79, 0x9C - 0x1F]) + base[2:],
+            "bad_diccionario.z": bytes([0x78, 0xBB, 0, 0, 0, 1]) + base[2:],
+            "bad_tipo3.z": bytes([0x78, 0x9C, 0x07, 0, 0, 0, 0, 1]),
+            "bad_vacio.z": b"",
         }
         for name_, content in bad_ones.items():
             write_(name_, content)
@@ -99,7 +99,7 @@ def main():
         scar_size = zlib_size = 0
         for line_ in r.stdout.splitlines():
             p = line_.split(" ")
-            if p[0] == "SUMAS":
+            if p[0] == "SUMS":
                 d = data_[p[1][5:-4]]
                 n += 2
                 if int(p[2]) != signed_(zlib.crc32(d)):
@@ -124,7 +124,7 @@ def main():
                 name_ = p[1]
                 seen_set.add(name_)
                 n += 1
-                if name_.startswith("malo_"):
+                if name_.startswith("bad_"):
                     bad_list.append(f"{name_}: tenía que dar Err")
                     continue
                 key_ = name_[2:].rsplit("_", 1)[0]
@@ -134,7 +134,7 @@ def main():
             elif p[0] == "ERR":
                 seen_set.add(p[1])
                 n += 1
-                if not p[1].startswith("malo_"):
+                if not p[1].startswith("bad_"):
                     bad_list.append("inesperado: " + line_)
         missing = set(names_) - seen_set
         if missing:

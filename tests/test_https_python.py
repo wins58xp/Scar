@@ -89,16 +89,16 @@ def make_handler(state):
                 text_ = ""
                 if requested_type.startswith("application/json") and body_:
                     d = json.loads(body_.decode("utf-8"))
-                    text_ = f"{d['nombre']}|{d['n']}"
+                    text_ = f"{d['name']}|{d['n']}"
                 else:
                     text_ = body_.decode("utf-8", "replace")
-                doc = {"metodo": self.command, "ruta": path_, "x_prueba": self.headers.get("X-Prueba", ""),
-                       "tipo": requested_type, "cuerpo": text_}
+                doc = {"method": self.command, "path": path_, "x_test": self.headers.get("X-Test", ""),
+                       "kind": requested_type, "body": text_}
                 data_ = json.dumps(doc, ensure_ascii=False).encode("utf-8")
                 if self.command == "HEAD":
-                    return self.respond(200, b"", "application/json; charset=utf-8", [("X-Servidor", "scar-test")],
+                    return self.respond(200, b"", "application/json; charset=utf-8", [("X-Server", "scar-test")],
                                           send_body=False, length_=1234)
-                return self.respond(200, data_, "application/json; charset=utf-8", [("X-Servidor", "scar-test")])
+                return self.respond(200, data_, "application/json; charset=utf-8", [("X-Server", "scar-test")])
             if base == "/binario":
                 return self.respond(200, body_, "application/octet-stream")
             redir = {"/r301": 301, "/r302": 302, "/r303": 303, "/r307": 307, "/r308": 308}
@@ -126,21 +126,21 @@ def make_handler(state):
                 return self.respond(404, b"no hay")
             if base == "/vacio":
                 return self.respond(204)
-            if base == "/inestable":
-                n = state.count("inestable")
+            if base == "/unstable":
+                n = state.count("unstable")
                 if n <= 2:
                     return self.respond(503, b"ocupado")
                 return self.respond(200, b"por fin")
-            if base == "/inestable_post":
-                state.count("inestable_post")
+            if base == "/unstable_post":
+                state.count("unstable_post")
                 return self.respond(503, b"ocupado")
-            if base == "/inestable_sin":
-                state.count("inestable_sin")
+            if base == "/unstable_without":
+                state.count("unstable_without")
                 return self.respond(503, b"ocupado")
             if base == "/grande":
                 return self.respond(200, bytes((i * 7) % 251 for i in range(3000000)), "application/octet-stream")
             if base == "/cabeceras":
-                return self.respond(200, b"x", extra=[("X-Uno", "1"), ("X-Dos", "2"), ("X-Uno", "3")])
+                return self.respond(200, b"x", extra=[("X-One", "1"), ("X-Two", "2"), ("X-One", "3")])
             return self.respond(404, b"?")
 
         do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = serve
@@ -192,7 +192,7 @@ def expected_(p, pp, ppo, closed_ok=True):
         "14": f"200 OK /eco?via=a_http http://127.0.0.1:{pp}/eco?via=a_http",
         "15": "ERR conexion",
         "16": "ERR https: cabecera inválida: X-Malo",
-        "17": "200 OK X-Uno=1;X-Dos=2;X-Uno=3;",
+        "17": "200 OK X-One=1;X-Two=2;X-One=3;",
         "18": "ERR https: esquema no soportado 'ftp' en ftp://127.0.0.1/x",
     }
     return e
@@ -222,10 +222,10 @@ def main():
             return skip("no se pudo compilar native/scarhttp.c: falta libcurl con sus archivos de desarrollo; "
                           + (r.stderr.strip().splitlines() or ["?"])[0][:80])
         key_, cert = make_certificate(tmp, "a", "127.0.0.1", "IP:127.0.0.1,DNS:localhost")
-        clave2, cert2 = make_certificate(tmp, "b", "otro", "DNS:otro.ejemplo")
+        key2, cert2 = make_certificate(tmp, "b", "otro", "DNS:otro.ejemplo")
         state = State()
         s1 = server_(state, cert, key_)
-        s2 = server_(state, cert2, clave2)
+        s2 = server_(state, cert2, key2)
         s3 = server_(state)
         state.plain_port = s3.server_address[1]
         free = socket.socket()
@@ -233,9 +233,9 @@ def main():
         closed_port = free.getsockname()[1]
         free.close()
         p, po, pp = s1.server_address[1], s2.server_address[1], s3.server_address[1]
-        cases = {"base": f"https://127.0.0.1:{p}", "base_otro": f"https://127.0.0.1:{po}", "plano": f"http://127.0.0.1:{pp}",
-                 "cerrado": f"https://127.0.0.1:{closed_port}", "ca": cert, "ca_otro": cert2}
-        with open(os.path.join(tmp, "casos.json"), "w") as f:
+        cases = {"base": f"https://127.0.0.1:{p}", "other_base": f"https://127.0.0.1:{po}", "plain": f"http://127.0.0.1:{pp}",
+                 "closed": f"https://127.0.0.1:{closed_port}", "ca": cert, "other_ca": cert2}
+        with open(os.path.join(tmp, "cases.json"), "w") as f:
             json.dump(cases, f)
         env = dict(os.environ, LIBRARY_PATH=tmp + os.pathsep + os.environ.get("LIBRARY_PATH", ""),
                    LD_LIBRARY_PATH=tmp + os.pathsep + os.environ.get("LD_LIBRARY_PATH", ""), SCAR_HTTPS_CA=cert,
@@ -272,7 +272,7 @@ def main():
     for k in sorted(set(esp) | set(got), key=lambda x: (int("".join(c for c in x if c.isdigit())), x)):
         if esp.get(k) != got.get(k):
             errors_.append(f"{k}: lib={got.get(k)!r} esperado={esp.get(k)!r}")
-    for k, n in (("inestable", 3), ("inestable_post", 1), ("inestable_sin", 1)):
+    for k, n in (("unstable", 3), ("unstable_post", 1), ("unstable_without", 1)):
         if state.counts_.get(k) != n:
             errors_.append(f"cuenta de {k}: {state.counts_.get(k)} (esperado {n})")
     if errors_:

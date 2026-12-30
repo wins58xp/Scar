@@ -1,24 +1,24 @@
 # lib/zlib contra el zlib de Python: lo corre tests/test_zlib_python.py, que
 # deja en la carpeta arg(0) unos datos (orig_*.bin), esos mismos datos
 # comprimidos por zlib con varios niveles y estrategias (z_*.z) y flujos
-# dañados (malo_*.z), más indice.txt con los nombres. Este programa comprime
+# dañados (bad_*.z), más indice.txt con los nombres. Este programa comprime
 # cada orig con lib/zlib (scar_*.z, y sin comprimir scarg_*.z), descomprime
-# cada z_ y malo_ (des_*.bin o un ERR), y escribe las sumas de control.
+# cada z_ y bad_ (des_*.bin o un ERR), y escribe las sumas de control.
 
 use "zlib"
 use "text"
 use "image"
 
-fn guardar(ruta: str, bytes: Vec<i32>) -> bool {
-    let mut bien = false
-    match file_open(ruta, "w") {
+fn save(path: str, bytes: Vec<i32>) -> bool {
+    let mut good = false
+    match file_open(path, "w") {
         Ok(f) => {
-            bien = f.write_bytes(bytes).is_ok()
+            good = f.write_bytes(bytes).is_ok()
             f.close()
         }
         Err(e) => {}
     }
-    return bien
+    return good
 }
 
 fn main() -> i32 {
@@ -30,11 +30,11 @@ fn main() -> i32 {
             return 2
         }
     }
-    let mut indice = ""
+    let mut index = ""
     match file_open(dir + "/indice.txt", "r") {
         Ok(f) => {
             match f.read_all() {
-                Ok(s) => { indice = s + "" }
+                Ok(s) => { index = s + "" }
                 Err(e) => {}
             }
             f.close()
@@ -44,54 +44,54 @@ fn main() -> i32 {
             return 2
         }
     }
-    let nombres = text.lines(indice)
-    for i in 0..nombres.len() {
-        let mut nombre = ""
-        match nombres.get(i) {
-            Some(x) => { nombre = x + "" }
+    let names = text.lines(index)
+    for i in 0..names.len() {
+        let mut name = ""
+        match names.get(i) {
+            Some(x) => { name = x + "" }
             None => {}
         }
-        let ruta = dir + "/" + nombre
-        match image.read_bytes(ruta) {
+        let path = dir + "/" + name
+        match image.read_bytes(path) {
             Ok(b) => {
-                if text.starts_with(nombre, "orig_") {
-                    let base = text.substr(nombre, 5, len(nombre) - 4)
+                if text.starts_with(name, "orig_") {
+                    let base = text.substr(name, 5, len(name) - 4)
                     let n = b.len()
-                    let mut copia1: Vec<i32> = vec_new(n)
-                    let mut copia2: Vec<i32> = vec_new(n)
-                    let mut copia3: Vec<i32> = vec_new(n)
+                    let mut copy1: Vec<i32> = vec_new(n)
+                    let mut copy2: Vec<i32> = vec_new(n)
+                    let mut copy3: Vec<i32> = vec_new(n)
                     for k in 0..n {
                         let x = b.get(k).unwrap_or(0)
-                        copia1.push(x)
-                        copia2.push(x)
-                        copia3.push(x)
+                        copy1.push(x)
+                        copy2.push(x)
+                        copy3.push(x)
                     }
-                    print("SUMAS", nombre, zlib.crc32(copia1), zlib.adler32(copia2))
+                    print("SUMS", name, zlib.crc32(copy1), zlib.adler32(copy2))
                     let z = zlib.compress(b)
-                    let largo = z.len()
-                    if not guardar(dir + "/scar_" + base + ".z", z) {
+                    let length = z.len()
+                    if not save(dir + "/scar_" + base + ".z", z) {
                         print("ERR no se pudo guardar scar_" + base)
                     }
-                    let g = zlib.compress_stored(copia3)
-                    if not guardar(dir + "/scarg_" + base + ".z", g) {
+                    let g = zlib.compress_stored(copy3)
+                    if not save(dir + "/scarg_" + base + ".z", g) {
                         print("ERR no se pudo guardar scarg_" + base)
                     }
-                    print("COMPRIME", nombre, n, largo)
+                    print("COMPRIME", name, n, length)
                 } else {
                     match zlib.decompress(b) {
                         Ok(v) => {
                             let n = v.len()
-                            if guardar(dir + "/des_" + nombre + ".bin", v) {
-                                print("DESC", nombre, n)
+                            if save(dir + "/des_" + name + ".bin", v) {
+                                print("DESC", name, n)
                             } else {
-                                print("ERR", nombre, "no se pudo guardar")
+                                print("ERR", name, "no se pudo guardar")
                             }
                         }
-                        Err(e) => { print("ERR", nombre, e) }
+                        Err(e) => { print("ERR", name, e) }
                     }
                 }
             }
-            Err(e) => { print("ERR", nombre, e) }
+            Err(e) => { print("ERR", name, e) }
         }
     }
     return 0

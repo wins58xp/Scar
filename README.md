@@ -1,6 +1,13 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/scar-nous-dark.svg">
+    <img src="logo/scar-nous.svg" width="200" alt="El logo de SCAR Nous: la cara de un schnauzer, mitad gris y mitad negra">
+  </picture>
+</p>
+
 # SCAR
 
-[![SCAR Nous: una tarea y una región de memoria son la misma cosa. Ver el video](portada.jpg)](https://github.com/wins58xp/Scar/blob/video/scar-nous.mp4)
+[![SCAR Nous: una tarea y una región de memoria son la misma cosa. Ver el video](https://raw.githubusercontent.com/wins58xp/Scar/video/preview.webp)](https://github.com/wins58xp/Scar/blob/video/scar-nous.mp4)
 
 **SCAR** es un lenguaje de programación donde **una tarea y una región de
 memoria son la misma cosa**. Todo lo que una tarea crea es suyo, y se libera

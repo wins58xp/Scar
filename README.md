@@ -18,8 +18,8 @@ tarea falla, cancela a las que creó y el error sube hasta quien la espera:
 nada queda corriendo suelto (concurrencia estructurada).
 
 Las tareas son livianas: el programa reparte todas las que lances entre los
-núcleos del procesador, así que puede tener cien mil vivas a la vez. Y la
-memoria que se suelta no vuelve al sistema operativo cada vez: queda en una
+núcleos del procesador, y puedes tener millones vivas a la vez, según la memoria
+de tu equipo. Y la memoria que se suelta no vuelve al sistema operativo cada vez: queda en una
 lista del hilo para reusarla, con un tope, así que un programa que corre horas
 no crece.
 
